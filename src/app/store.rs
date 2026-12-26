@@ -69,6 +69,8 @@ pub struct AppStore {
     /// Mốc tin đã xoá trong phiên, tránh khôi phục preview từ bản đồng bộ cũ.
     cleared_thread_ts: HashMap<String, i64>,
     pub active: Option<String>,
+    /// Last non-cloud conversation opened so clicking Messages on the Rail can cleanly exit Cloud.
+    pub last_non_cloud_thread: Option<String>,
     pub messages: Vec<api::Message>,
     pub messages_rev: u64,
     pub loading_threads: bool,
@@ -388,6 +390,7 @@ impl AppStore {
             threads: Vec::new(),
             cleared_thread_ts: HashMap::new(),
             active: None,
+            last_non_cloud_thread: None,
             messages: Vec::new(),
             messages_rev: 0,
             loading_threads: false,
@@ -1064,6 +1067,7 @@ impl AppStore {
         self.wallpaper = Default::default();
         self.cleared_thread_ts.clear();
         self.active = None;
+        self.last_non_cloud_thread = None;
         self.messages.clear();
         self.loading_threads = false;
         self.loading_chat = false;

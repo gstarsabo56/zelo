@@ -243,6 +243,64 @@ pub enum SidebarEntry {
     },
 }
 
+/// Danh sách `thread_id` đang hiển thị đúng theo thứ tự trên cột hội thoại sidebar
+/// (dùng chung cho điều hướng bàn phím `Alt+Up` / `Alt+Down`).
+pub fn visible_thread_ids_in_order(s: &AppStore) -> Vec<String> {
+    let draft_timestamps: HashMap<String, i64> = s
+        .thread_drafts
+        .iter()
+        .filter(|(_, d)| !d.is_empty())
+        .map(|(k, d)| (k.clone(), d.updated_at))
+        .collect();
+    let visible_pool: Vec<api::Thread> = s
+        .threads
+        .iter()
+        .filter(|th| {
+            !th.hidden
+                && (is_active_conversation(th, s.active.as_deref())
+                    || draft_timestamps.contains_key(&th.id))
+        })
+        .cloned()
+        .collect();
+    let mut entries = build_sidebar_entries(
+        &visible_pool,
+        s.side_tab == 1,
+        s.stranger_filter,
+        s.only_unread,
+        s.only_groups,
+        s.label_filter,
+    );
+    if s.shell_settings.strangers_pinned {
+        pin_strangers_group(&mut entries);
+    }
+    promote_draft_entries(&mut entries, &draft_timestamps);
+    entries
+        .into_iter()
+        .filter_map(|e| match e {
+            SidebarEntry::Thread(th) => Some(th.id),
+            SidebarEntry::StrangersGroup { .. } => None,
+        })
+        .collect()
+}
+
+/// Chọn hội thoại kế trước (`delta < 0`) hoặc kế tiếp (`delta > 0`) trong danh sách hiển thị.
+pub fn adjacent_thread_id(ids: &[String], active: Option<&str>, delta: isize) -> Option<String> {
+    if ids.is_empty() || delta == 0 {
+        return None;
+    }
+    if let Some(cur) = active {
+        if let Some(idx) = ids.iter().position(|id| id == cur) {
+            let next = (idx as isize + delta).clamp(0, (ids.len() - 1) as isize) as usize;
+            return (next != idx).then(|| ids[next].clone());
+        }
+    }
+    if delta > 0 {
+        ids.first().cloned()
+    } else {
+        ids.last().cloned()
+    }
+}
+
 /// Dựng danh sách mục hiển thị cho tab `Ưu tiên`, `Khác` hoặc bộ lọc `Người lạ`, `Chưa đọc`, `Nhóm`, `Thẻ`.
 pub fn build_sidebar_entries(
     visible_pool: &[api::Thread],
@@ -584,6 +642,7 @@ pub struct SidebarView {
     search_loading: bool,
     search_cursor: usize,
     search_quick_targets: Vec<(String, bool)>,
+    search_quick_scroll_indices: Vec<usize>,
     phone_lookup_seq: u64,
     phone_lookup_query: String,
     phone_lookup_loading: bool,
@@ -632,7 +691,10 @@ impl SidebarView {
             if matches!(ev, AppEvent::FocusGlobalSearch) {
                 let input = this.search_input.clone();
                 cx.defer_in(window, move |_, window, cx| {
-                    input.update(cx, |inp, cx| inp.focus(window, cx));
+                    input.update(cx, |inp, cx| {
+                        inp.focus(window, cx);
+                        inp.select_all(window, cx);
+                    });
                 });
             }
         }));
@@ -686,6 +748,7 @@ impl SidebarView {
             search_loading: false,
             search_cursor: 0,
             search_quick_targets: Vec::new(),
+            search_quick_scroll_indices: Vec::new(),
             phone_lookup_seq: 0,
             phone_lookup_query: String::new(),
             phone_lookup_loading: false,
@@ -1093,6 +1156,7 @@ impl SidebarView {
         let trimmed_empty = val.trim().is_empty();
         if trimmed_empty {
             self.search_quick_targets.clear();
+            self.search_quick_scroll_indices.clear();
         }
         self.store.update(cx, |s, cx| {
             s.search = val.clone();
@@ -1204,6 +1268,7 @@ impl SidebarView {
         self.search_loading = false;
         self.search_cursor = 0;
         self.search_quick_targets.clear();
+        self.search_quick_scroll_indices.clear();
         self.phone_lookup_seq = self.phone_lookup_seq.wrapping_add(1);
         self.phone_lookup_query.clear();
         self.phone_lookup_loading = false;
@@ -1232,6 +1297,7 @@ impl SidebarView {
         self.search_loading = false;
         self.search_cursor = 0;
         self.search_quick_targets.clear();
+        self.search_quick_scroll_indices.clear();
         self.last_search_sync.clear();
         self.search_input.update(cx, |st, cx| {
             st.set_value("", window, cx);
@@ -1402,6 +1468,7 @@ impl SidebarView {
                         if len > 0 {
                             cx.stop_propagation();
                             this.search_cursor = (this.search_cursor + 1).min(len - 1);
+                            this.scroll_search_cursor_into_view();
                             cx.notify();
                         }
                     }
@@ -1409,6 +1476,7 @@ impl SidebarView {
                         if !this.search_quick_targets.is_empty() {
                             cx.stop_propagation();
                             this.search_cursor = this.search_cursor.saturating_sub(1);
+                            this.scroll_search_cursor_into_view();
                             cx.notify();
                         }
                     }
@@ -2170,6 +2238,7 @@ impl SidebarView {
         // --- Trường hợp 1: Chưa nhập từ khoá -> Lọc nhanh (Nhắc bạn / Biểu cảm) & Tìm gần đây ---
         if q.is_empty() {
             self.search_quick_targets.clear();
+            self.search_quick_scroll_indices.clear();
             self.search_cursor = 0;
             let mentions_on = active_msg_filter == Some("mentions");
             let reacts_on = active_msg_filter == Some("reactions");
@@ -2552,6 +2621,8 @@ impl SidebarView {
             && phone_candidate.is_none()
             && !self.search_loading;
 
+        let mut scroll_child_ix = 0usize;
+
         // 0) Tìm tài khoản Zalo qua số điện thoại chính thức (`/api/friend/profile/get`, #33)
         if let Some(phone_digits) = phone_candidate {
             let searched_same = self.phone_lookup_query == phone_digits;
@@ -2746,6 +2817,7 @@ impl SidebarView {
                 }
             }
             scroll = scroll.child(phone_sec);
+            scroll_child_ix += 1;
         }
 
         // 1) Mục ưu tiên nếu vừa nhập đúng PIN 4 số: Hội thoại ẩn (N)
@@ -2765,6 +2837,7 @@ impl SidebarView {
                         pal,
                     )),
             );
+            scroll_child_ix += 1;
 
             for th in pin_unlock_matches {
                 let tid = th.id.clone();
@@ -2851,10 +2924,14 @@ impl SidebarView {
                                 ),
                         ),
                 );
+                scroll_child_ix += 1;
             }
         }
 
         if nothing {
+            self.search_quick_targets.clear();
+            self.search_quick_scroll_indices.clear();
+            self.search_cursor = 0;
             let msg = if lang.is_en() {
                 format!("No results found for \"{q}\"")
             } else {
@@ -2866,6 +2943,7 @@ impl SidebarView {
 
         // Cập nhật danh sách mục tiêu chọn nhanh bằng phím mũi tên Lên/Xuống + Enter.
         let mut quick_targets: Vec<(String, bool)> = Vec::new();
+        let mut quick_scroll_indices: Vec<usize> = Vec::new();
         for th in matched_threads.iter().take(30) {
             quick_targets.push((th.id.clone(), false));
         }
@@ -2898,10 +2976,12 @@ impl SidebarView {
                         pal,
                     )),
             );
+            scroll_child_ix += 1;
             for th in matched_threads.iter().take(30) {
                 let is_active =
                     quick_idx == kb_cursor || active_id.as_deref() == Some(th.id.as_str());
                 quick_idx += 1;
+                quick_scroll_indices.push(scroll_child_ix);
                 let t_labels = resolve_label_colors(&th.label_ids, label_color_map);
                 let row = render_thread_row(
                     &self.store,
@@ -2915,6 +2995,7 @@ impl SidebarView {
                     cx,
                 );
                 scroll = scroll.child(row);
+                scroll_child_ix += 1;
             }
         }
 
@@ -2935,9 +3016,11 @@ impl SidebarView {
                         pal,
                     )),
             );
+            scroll_child_ix += 1;
             for f in matched_friends {
                 let is_kb_sel = quick_idx == kb_cursor;
                 quick_idx += 1;
+                quick_scroll_indices.push(scroll_child_ix);
                 let uid = f.uid.clone();
                 let av = render_avatar(
                     &self.store,
@@ -3003,8 +3086,10 @@ impl SidebarView {
                                 ),
                         ),
                 );
+                scroll_child_ix += 1;
             }
         }
+        self.search_quick_scroll_indices = quick_scroll_indices;
 
         // 4) Tin nhắn toàn cục khớp (tải nền + phân lô 20)
         if scope == 0 || scope == 3 {
@@ -5497,6 +5582,51 @@ impl SidebarView {
             return true;
         }
         false
+    }
+
+    fn scroll_search_cursor_into_view(&self) {
+        if let Some(&child_ix) = self.search_quick_scroll_indices.get(self.search_cursor) {
+            self.search_scroll.scroll_to_item(child_ix);
+        }
+    }
+
+    /// Cuộn cột hội thoại sidebar tới dòng chứa `tid` khi chuyển hội thoại bằng phím tắt `Alt+Up`/`Alt+Down`.
+    pub fn scroll_thread_into_view(&self, tid: &str, cx: &App) {
+        let s = self.store.read(cx);
+        let draft_timestamps: HashMap<String, i64> = s
+            .thread_drafts
+            .iter()
+            .filter(|(_, d)| !d.is_empty())
+            .map(|(k, d)| (k.clone(), d.updated_at))
+            .collect();
+        let visible_pool: Vec<api::Thread> = s
+            .threads
+            .iter()
+            .filter(|th| {
+                !th.hidden
+                    && (is_active_conversation(th, s.active.as_deref())
+                        || draft_timestamps.contains_key(&th.id))
+            })
+            .cloned()
+            .collect();
+        let mut entries = build_sidebar_entries(
+            &visible_pool,
+            s.side_tab == 1,
+            s.stranger_filter,
+            s.only_unread,
+            s.only_groups,
+            s.label_filter,
+        );
+        if s.shell_settings.strangers_pinned {
+            pin_strangers_group(&mut entries);
+        }
+        promote_draft_entries(&mut entries, &draft_timestamps);
+        if let Some(pos) = entries.iter().position(|e| match e {
+            SidebarEntry::Thread(th) => th.id == tid,
+            SidebarEntry::StrangersGroup { .. } => false,
+        }) {
+            self.thread_scroll.scroll_to_item(pos, ScrollStrategy::Nearest);
+        }
     }
 }
 

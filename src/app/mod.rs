@@ -900,14 +900,84 @@ pub fn reveal_in_folder(path: &str) {
     }));
 }
 
+/// Kiểm tra tổ hợp thoát ứng dụng nhấn hai lần trong cửa sổ xác nhận (`QUIT_CONFIRM_WINDOW`).
+/// Trả `true` và xoá mốc khi nhấn lần 2 hợp lệ; ngược lại lưu `now` và trả `false`.
+pub fn confirm_quit_window(
+    now: std::time::Instant,
+    last_press: &mut Option<std::time::Instant>,
+) -> bool {
+    crate::system::quit_press_confirmed(now, last_press)
+}
+
+/// Luồng xác nhận thoát hai lần dùng chung cho cả `AppQuit` (`main.rs`) và phím tắt `quit_app` (`ui/mod.rs`).
+pub fn request_quit_with_confirm(store: &gpui::Entity<AppStore>, cx: &mut gpui::App) {
+    let no_visible_window = cx.windows().is_empty();
+    store.update(cx, |s, cx| {
+        if no_visible_window || crate::system::register_quit_press() {
+            cx.emit(AppEvent::QuitApp);
+        } else {
+            let lang = s.lang();
+            s.show_toast(
+                crate::i18n::t(lang, "Nhấn lần nữa để thoát", "Press again to quit"),
+                false,
+                cx,
+            );
+        }
+    });
+}
+
+/// Bật/tắt hộp thoại Thiết lập dùng chung cho `OpenSettings` (`main.rs`) và phím tắt `open_settings` (`ui/mod.rs`).
+pub fn toggle_settings_modal(store: &gpui::Entity<AppStore>, cx: &mut gpui::App) {
+    store.update(cx, |s, cx| {
+        if s.logged_in {
+            s.settings_open = !s.settings_open;
+            if s.settings_open {
+                s.sticker_open = false;
+            }
+            cx.notify();
+        }
+    });
+}
+
 pub fn is_openable_local(path: &str) -> bool {
     !path.trim().is_empty() && Path::new(path.trim()).exists()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::prepare_clipboard_image_bytes;
+    use super::{confirm_quit_window, prepare_clipboard_image_bytes};
     use gpui::ImageFormat;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn confirm_quit_window_requires_second_press_within_window() {
+        let t0 = Instant::now();
+        let mut last = None;
+
+        // First press arms the window and does not quit.
+        assert!(!confirm_quit_window(t0, &mut last));
+        assert_eq!(last, Some(t0));
+
+        // Second press within 2s confirms and resets state.
+        let t1 = t0 + Duration::from_millis(900);
+        assert!(confirm_quit_window(t1, &mut last));
+        assert_eq!(last, None);
+
+        // Next press starts a fresh confirmation window.
+        let t2 = t1 + Duration::from_millis(100);
+        assert!(!confirm_quit_window(t2, &mut last));
+        assert_eq!(last, Some(t2));
+
+        // Expired press (> 2s) does not quit and refreshes timestamp.
+        let t3 = t2 + crate::system::QUIT_CONFIRM_WINDOW + Duration::from_millis(50);
+        assert!(!confirm_quit_window(t3, &mut last));
+        assert_eq!(last, Some(t3));
+
+        // Exact boundary (== QUIT_CONFIRM_WINDOW) still confirms.
+        let t4 = t3 + crate::system::QUIT_CONFIRM_WINDOW;
+        assert!(confirm_quit_window(t4, &mut last));
+        assert_eq!(last, None);
+    }
 
     #[test]
     fn clipboard_image_prepare_keeps_valid_png_and_gif_and_converts_others() {

@@ -1463,6 +1463,13 @@ fn select_thread_inner(store: Entity<AppStore>, tid: String, scroll_bottom: bool
         // (hoặc làm mới hoàn toàn nếu hội thoại mới chưa có nháp).
         s.switch_composer_draft(&tid, now_ms());
         let next_draft = s.draft.clone();
+        let is_cloud_tid = s
+            .resolve_cloud_id()
+            .is_some_and(|cid| cid == tid)
+            || s.threads.iter().any(|t| t.id == tid && t.cloud);
+        if !is_cloud_tid {
+            s.last_non_cloud_thread = Some(tid.clone());
+        }
         s.active = Some(tid.clone());
         cx.emit(AppEvent::ComposerSetDraft(next_draft));
         cx.emit(AppEvent::FocusComposer);

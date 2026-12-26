@@ -49,15 +49,84 @@ pub use crate::ui::bubbles::recalled_orig_text;
 #[allow(unused_imports)]
 pub use crate::ui::reaction::QUICK_REACTIONS;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 enum ChatListEntry {
-    TopPad,
+    TopPad(f32),
     LoadOlder,
     GroupGreeting,
     Empty,
     Row(Row),
     Upload { done: i64, tot: i64 },
     BottomPad,
+}
+
+const CHAT_TOP_PAD_BASE_PX: f32 = 12.0;
+const CHAT_PINNED_BAR_PAD_PX: f32 = 50.0;
+const CHAT_SEARCH_BAR_PAD_PX: f32 = 48.0;
+
+/// Khoảng đệm đầu danh sách tin nhắn theo các thanh phủ nổi đang mở (`pinned_bar` / `search_bar`)
+/// để tin nhắn đầu tiên và tin nhảy tới không bao giờ bị che khuất.
+fn compute_chat_top_pad_px(has_pinned_bar: bool, has_search_bar: bool) -> f32 {
+    CHAT_TOP_PAD_BASE_PX
+        + if has_pinned_bar {
+            CHAT_PINNED_BAR_PAD_PX
+        } else {
+            0.0
+        }
+        + if has_search_bar {
+            CHAT_SEARCH_BAR_PAD_PX
+        } else {
+            0.0
+        }
+}
+
+/// Khoá neo ổn định cho một tin nhắn — dùng đồng nhất khi lưu `prev_first_msg_id`
+/// và khi định vị lại đúng tin nhắn đó sau khi chèn tin cũ lên đầu danh sách.
+fn msg_anchor_key(m: &api::Message) -> String {
+    if !m.id.is_empty() {
+        format!("id:{}", m.id)
+    } else if !m.cli_id.is_empty() {
+        format!("cli:{}", m.cli_id)
+    } else {
+        format!("ts:{}:{}:{}", m.ts, m.sender_uid, m.kind)
+    }
+}
+
+/// Tìm chỉ số phần tử trong `entries` (`ChatListEntry`) chứa tin nhắn `msg_idx`,
+/// khớp cả hàng tin đơn lẫn hàng gom cụm album/sticker (`run.contains`),
+/// tự động tính đúng mọi phần tử đầu danh sách (`TopPad`, `LoadOlder`, `GroupGreeting`, mốc ngày/giờ).
+fn find_entry_index_for_msg(entries: &[ChatListEntry], msg_idx: usize) -> Option<usize> {
+    entries.iter().position(|entry| match entry {
+        ChatListEntry::Row(Row::Msg { idx, run, .. }) => *idx == msg_idx || run.contains(&msg_idx),
+        _ => false,
+    })
+}
+
+/// Hướng bước kết quả tìm kiếm trong hội thoại theo phím mũi tên:
+/// `chat_search_hits` sắp giảm dần theo thời gian (index 0 là tin mới nhất),
+/// nên phím Lên (`up`) đi tới tin cũ hơn (`+1`) và phím Xuống (`down`) đi tới tin mới hơn (`-1`).
+fn chat_search_key_delta(key: &str) -> Option<isize> {
+    match key {
+        "up" => Some(1),
+        "down" => Some(-1),
+        _ => None,
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct ChatEntriesCacheKey {
+    tid: String,
+    msg_count: usize,
+    messages_rev: u64,
+    first_msg_id: String,
+    last_msg_id: String,
+    is_group: bool,
+    has_older: bool,
+    loading_chat: bool,
+    has_created_card_now: bool,
+    hydrated_sys_count: usize,
+    upload_pair: Option<(i64, i64)>,
+    top_pad_bits: u32,
 }
 
 /// View trung tâm của khung hội thoại (GPUI Entity).
@@ -79,20 +148,14 @@ pub struct ChatPaneView {
     prev_has_greeting: bool,
     prev_first_msg_id: String,
     /// Bộ nhớ đệm danh sách mục đã gộp (`build_rows`) để tránh tính lại mỗi frame khi cuộn 120Hz+.
-    cached_entries_key: (
-        String,
-        usize,
-        u64,
-        String,
-        String,
-        bool,
-        bool,
-        bool,
-        bool,
-        usize,
-        Option<(i64, i64)>,
-    ),
+    cached_entries_key: ChatEntriesCacheKey,
     cached_entries: Rc<Vec<ChatListEntry>>,
+    /// Chờ cuộn tới tin nhắn `msg_idx` ở ngay khung render kế tiếp khi `cached_entries` vừa cập nhật.
+    pending_jump_msg_idx: Option<usize>,
+    /// Bộ đếm thế hệ nhảy tin để huỷ callback căn giữa cũ khi người dùng bấm liên tiếp.
+    jump_gen: Rc<Cell<u64>>,
+    /// Khoảng đệm đầu gần nhất (px) để căn vị trí nhảy tin nằm dưới thanh ghim/tìm kiếm.
+    last_top_pad_px: f32,
     /// Đánh dấu người dùng đang cuộn lên trên (dùng hiển thị FAB "Xuống cuối").
     is_scrolled_up: bool,
     /// Khoảng mục đang hiển thị gần nhất để xoá hover tin nhắn ngay khi kéo thanh cuộn / dịch chuyển danh sách.
@@ -254,19 +317,24 @@ impl ChatPaneView {
                 cx.notify();
             }
             AppEvent::ScrollChatToIndex(msg_idx) => {
-                let (has_older, rows) = {
+                let cache_fresh = {
                     let s = store.read(cx);
-                    let is_group = s.active_thread().map(|th| th.group).unwrap_or(false);
-                    (s.has_older, build_rows(&s.messages, is_group))
+                    s.active.as_deref() == Some(this.cached_entries_key.tid.as_str())
+                        && s.messages_rev == this.cached_entries_key.messages_rev
+                        && !this.cached_entries.is_empty()
                 };
-                if let Some(pos) = rows.iter().position(|r| match r {
-                    Row::Msg { idx, run, .. } => *idx == *msg_idx || run.contains(msg_idx),
-                    _ => false,
-                }) {
-                    // +1 cho TopPad, +1 nữa nếu có nút LoadOlder phía trên
-                    let target_ix = 1 + usize::from(has_older) + pos;
-                    this.list_state.pause_following_tail();
-                    this.list_state.scroll_to_reveal_item(target_ix);
+                if cache_fresh {
+                    if let Some(target_ix) =
+                        find_entry_index_for_msg(&this.cached_entries, *msg_idx)
+                    {
+                        let top_pad_px = this.last_top_pad_px;
+                        this.pending_jump_msg_idx = None;
+                        this.scroll_to_entry_centered(target_ix, top_pad_px, window, cx);
+                    }
+                } else {
+                    // Danh sách tin nhắn vừa thay đổi (vd vừa nạp thêm trang lịch sử cũ):
+                    // giữ lại chỉ số mục tiêu để `render_pane` cuộn ngay sau khi dựng lại `cached_entries`.
+                    this.pending_jump_msg_idx = Some(*msg_idx);
                 }
                 cx.notify();
             }
@@ -307,20 +375,14 @@ impl ChatPaneView {
             prev_has_older: false,
             prev_has_greeting: false,
             prev_first_msg_id: String::new(),
-            cached_entries_key: (
-                String::new(),
-                0,
-                0,
-                String::new(),
-                String::new(),
-                false,
-                false,
-                false,
-                false,
-                0,
-                None,
-            ),
+            cached_entries_key: ChatEntriesCacheKey {
+                top_pad_bits: CHAT_TOP_PAD_BASE_PX.to_bits(),
+                ..Default::default()
+            },
             cached_entries: Rc::new(Vec::new()),
+            pending_jump_msg_idx: None,
+            jump_gen: Rc::new(Cell::new(0)),
+            last_top_pad_px: CHAT_TOP_PAD_BASE_PX,
             is_scrolled_up: false,
             last_scroll_sig: None,
             last_scroll_seq: 0,
@@ -350,6 +412,8 @@ impl ChatPaneView {
             self.prev_has_older = false;
             self.prev_has_greeting = false;
             self.prev_first_msg_id.clear();
+            self.pending_jump_msg_idx = None;
+            self.jump_gen.set(self.jump_gen.get().wrapping_add(1));
             if !self.chat_search_input.read(cx).value().is_empty() {
                 self.chat_search_input.update(cx, |inp, cx| {
                     inp.set_value("", window, cx);
@@ -375,6 +439,55 @@ impl ChatPaneView {
         }
         self.last_search_open = search_open;
         thread_switched
+    }
+
+    /// Cuộn `list_state` tới mục `target_ix` và căn tin nhắn vào khoảng giữa vùng hiển thị
+    /// không bị che (dưới thanh ghim/tìm kiếm `top_pad_px` và trên khung soạn tin `composer_height`).
+    fn scroll_to_entry_centered(
+        &mut self,
+        target_ix: usize,
+        top_pad_px: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.is_scrolled_up = true;
+        self.list_state.pause_following_tail();
+        self.list_state.scroll_to(ListOffset {
+            item_ix: target_ix,
+            offset_in_item: px(0.0),
+        });
+        let next_gen = self.jump_gen.get().wrapping_add(1);
+        self.jump_gen.set(next_gen);
+        let gen_cell = self.jump_gen.clone();
+        let list_state = self.list_state.clone();
+        let composer_h = self.composer_height.clone();
+        let weak = cx.entity().downgrade();
+        window.on_next_frame(move |_window, cx| {
+            if gen_cell.get() != next_gen {
+                return;
+            }
+            let vp = list_state.viewport_bounds();
+            let vp_h = logical(vp.size.height);
+            if vp_h <= 1.0 {
+                return;
+            }
+            if let Some(item_b) = list_state.bounds_for_item(target_ix) {
+                let item_h = logical(item_b.size.height);
+                let cur_rel_top = logical(item_b.top() - vp.top());
+                let bottom_inset = composer_h.get().max(48.0);
+                let usable_h = (vp_h - top_pad_px - bottom_inset).max(0.0);
+                let desired_rel_top = top_pad_px + ((usable_h - item_h).max(0.0) * 0.42);
+                let clipped_top = cur_rel_top < desired_rel_top - 1.0;
+                let clipped_bottom = cur_rel_top + item_h > vp_h - bottom_inset + 1.0;
+                if clipped_top || clipped_bottom {
+                    let delta = cur_rel_top - desired_rel_top;
+                    if delta.abs() > 1.0 {
+                        list_state.scroll_by(px(delta));
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    }
+                }
+            }
+        });
     }
 
     /// Dựng toàn bộ khung hội thoại, nhận khe `composer` và khe `picker` nổi phía trên composer.
@@ -428,7 +541,7 @@ impl ChatPaneView {
             let first_msg_id = s
                 .messages
                 .first()
-                .map(|m| format!("{}:{}:{}", m.id, m.cli_id, m.ts))
+                .map(msg_anchor_key)
                 .unwrap_or_default();
             (
                 s.lang(),
@@ -576,11 +689,13 @@ impl ChatPaneView {
         };
         let has_greeting_now =
             !has_older && is_group && !loading_chat && !has_created_card_now && msg_count <= 20;
-        let cache_key = (
-            tid.clone(),
+        let top_pad_px = compute_chat_top_pad_px(pinned_bar.is_some(), search_bar.is_some());
+        self.last_top_pad_px = top_pad_px;
+        let cache_key = ChatEntriesCacheKey {
+            tid: tid.clone(),
             msg_count,
             messages_rev,
-            first_msg_id.clone(),
+            first_msg_id: first_msg_id.clone(),
             last_msg_id,
             is_group,
             has_older,
@@ -588,7 +703,8 @@ impl ChatPaneView {
             has_created_card_now,
             hydrated_sys_count,
             upload_pair,
-        );
+            top_pad_bits: top_pad_px.to_bits(),
+        };
         let entries_rebuilt = self.cached_entries_key != cache_key;
         if entries_rebuilt {
             let rows = {
@@ -596,7 +712,7 @@ impl ChatPaneView {
                 build_rows(&s.messages, is_group)
             };
             let mut entries: Vec<ChatListEntry> = Vec::with_capacity(rows.len() + 5);
-            entries.push(ChatListEntry::TopPad);
+            entries.push(ChatListEntry::TopPad(top_pad_px));
             if has_older {
                 entries.push(ChatListEntry::LoadOlder);
             } else if has_greeting_now {
@@ -669,23 +785,13 @@ impl ChatPaneView {
                 let prev_id = self.prev_first_msg_id.as_str();
                 let prev_msg_idx = {
                     let s = self.store.read(cx);
-                    s.messages.iter().position(|m| {
-                        let key = if !m.id.is_empty() {
-                            m.id.as_str()
-                        } else {
-                            m.cli_id.as_str()
-                        };
-                        key == prev_id
-                    })
+                    s.messages
+                        .iter()
+                        .position(|m| msg_anchor_key(m) == prev_id)
                 };
                 let anchor_ix = prev_msg_idx
                     .and_then(|target_idx| {
-                        self.cached_entries.iter().position(|entry| match entry {
-                            ChatListEntry::Row(Row::Msg { idx, run, .. }) => {
-                                *idx == target_idx || run.contains(&target_idx)
-                            }
-                            _ => false,
-                        })
+                        find_entry_index_for_msg(&self.cached_entries, target_idx)
                     })
                     .unwrap_or_else(|| (insert_at + added).min(total_entries.saturating_sub(1)));
                 self.list_state.scroll_to(ListOffset {
@@ -717,7 +823,11 @@ impl ChatPaneView {
                 self.list_state.scroll_to_end();
             }
         }
-        if scroll_seq != self.last_scroll_seq {
+        if let Some(pending_idx) = self.pending_jump_msg_idx.take() {
+            if let Some(target_ix) = find_entry_index_for_msg(&self.cached_entries, pending_idx) {
+                self.scroll_to_entry_centered(target_ix, top_pad_px, window, cx);
+            }
+        } else if scroll_seq != self.last_scroll_seq {
             self.last_scroll_seq = scroll_seq;
             self.is_scrolled_up = false;
             self.list_state.set_follow_mode(FollowMode::Tail);
@@ -742,7 +852,7 @@ impl ChatPaneView {
                 return div().into_any_element();
             };
             match entry {
-                ChatListEntry::TopPad => div().w_full().h(px(12.0)).into_any_element(),
+                ChatListEntry::TopPad(pad_h) => div().w_full().h(px(*pad_h)).into_any_element(),
                 ChatListEntry::BottomPad => div().w_full().h(px(bottom_pad_h)).into_any_element(),
                 ChatListEntry::LoadOlder => {
                     let st_older = store_item.clone();
@@ -1838,18 +1948,12 @@ impl ChatPaneView {
                     .flex_1()
                     .min_w(px(0.0))
                     .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                        if ev.keystroke.key == "down"
-                            && !this.store.read(cx).chat_search_hits.is_empty()
-                        {
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            chat_actions::chat_search_step(this.store.clone(), 1, cx);
-                        } else if ev.keystroke.key == "up"
-                            && !this.store.read(cx).chat_search_hits.is_empty()
-                        {
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            chat_actions::chat_search_step(this.store.clone(), -1, cx);
+                        if let Some(delta) = chat_search_key_delta(ev.keystroke.key.as_str()) {
+                            if !this.store.read(cx).chat_search_hits.is_empty() {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                                chat_actions::chat_search_step(this.store.clone(), delta, cx);
+                            }
                         } else if ev.keystroke.key == "escape" {
                             // `Esc` đóng thanh tìm kiếm và trả focus về ô soạn tin (#192).
                             // `Enter` (kèm `Shift` để lùi) nhảy kết quả được xử lý qua
@@ -3395,4 +3499,114 @@ fn render_connection_banner(state: &ConnectionState, lang: Lang, pal: Palette) -
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CHAT_PINNED_BAR_PAD_PX, CHAT_SEARCH_BAR_PAD_PX, CHAT_TOP_PAD_BASE_PX, ChatListEntry,
+        chat_search_key_delta, compute_chat_top_pad_px, find_entry_index_for_msg, msg_anchor_key,
+    };
+    use crate::api::Message;
+    use crate::ui::rows::Row;
+
+    fn sample_msg(id: &str, cli_id: &str, ts: i64, sender_uid: &str, kind: &str) -> Message {
+        Message {
+            id: id.to_string(),
+            cli_id: cli_id.to_string(),
+            ts,
+            sender_uid: sender_uid.to_string(),
+            kind: kind.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn row_msg(idx: usize, run: Vec<usize>) -> ChatListEntry {
+        ChatListEntry::Row(Row::Msg {
+            idx,
+            run,
+            mine: false,
+            system: false,
+            show_avatar: true,
+            show_sender: false,
+            first_of_group: true,
+            last_of_group: true,
+        })
+    }
+
+    #[test]
+    fn msg_anchor_key_is_consistent_across_prepend_lookup() {
+        let m_server = sample_msg("srv_100", "cli_100", 1_700_000_010_000, "u1", "text");
+        let m_pending = sample_msg("", "cli_200", 1_700_000_020_000, "u1", "text");
+        let m_fallback = sample_msg("", "", 1_700_000_030_000, "u2", "system");
+
+        assert_eq!(msg_anchor_key(&m_server), "id:srv_100");
+        assert_eq!(msg_anchor_key(&m_pending), "cli:cli_200");
+        assert_eq!(msg_anchor_key(&m_fallback), "ts:1700000030000:u2:system");
+
+        // Save previous first message anchor before prepending older history.
+        let before = vec![m_server.clone(), m_pending.clone()];
+        let saved_key = before.first().map(msg_anchor_key).unwrap();
+
+        // Prepend two older messages and verify lookup resolves to the exact shifted index (2).
+        let after = vec![
+            sample_msg("srv_098", "cli_098", 1_700_000_001_000, "u2", "text"),
+            sample_msg("srv_099", "cli_099", 1_700_000_005_000, "u2", "text"),
+            m_server,
+            m_pending,
+            m_fallback,
+        ];
+        let found = after.iter().position(|m| msg_anchor_key(m) == saved_key);
+        assert_eq!(found, Some(2));
+    }
+
+    #[test]
+    fn find_entry_index_for_msg_handles_headers_dividers_single_and_album_rows() {
+        let entries = vec![
+            ChatListEntry::TopPad(CHAT_TOP_PAD_BASE_PX),
+            ChatListEntry::LoadOlder,
+            ChatListEntry::GroupGreeting,
+            ChatListEntry::Row(Row::Day { ts: 1_700_000_000_000 }),
+            row_msg(0, vec![0]),
+            ChatListEntry::Row(Row::Time { ts: 1_700_002_000_000 }),
+            // Album / sticker cluster merging msg indices 1, 2, 3 (idx stores last = 3).
+            row_msg(3, vec![1, 2, 3]),
+            row_msg(4, vec![4]),
+            ChatListEntry::BottomPad,
+        ];
+
+        assert_eq!(find_entry_index_for_msg(&entries, 0), Some(4));
+        assert_eq!(find_entry_index_for_msg(&entries, 1), Some(6));
+        assert_eq!(find_entry_index_for_msg(&entries, 2), Some(6));
+        assert_eq!(find_entry_index_for_msg(&entries, 3), Some(6));
+        assert_eq!(find_entry_index_for_msg(&entries, 4), Some(7));
+        assert_eq!(find_entry_index_for_msg(&entries, 99), None);
+    }
+
+    #[test]
+    fn compute_chat_top_pad_px_covers_all_overlay_combinations() {
+        assert_eq!(
+            compute_chat_top_pad_px(false, false),
+            CHAT_TOP_PAD_BASE_PX
+        );
+        assert_eq!(
+            compute_chat_top_pad_px(true, false),
+            CHAT_TOP_PAD_BASE_PX + CHAT_PINNED_BAR_PAD_PX
+        );
+        assert_eq!(
+            compute_chat_top_pad_px(false, true),
+            CHAT_TOP_PAD_BASE_PX + CHAT_SEARCH_BAR_PAD_PX
+        );
+        assert_eq!(
+            compute_chat_top_pad_px(true, true),
+            CHAT_TOP_PAD_BASE_PX + CHAT_PINNED_BAR_PAD_PX + CHAT_SEARCH_BAR_PAD_PX
+        );
+    }
+
+    #[test]
+    fn chat_search_key_delta_aligns_up_with_older_and_down_with_newer() {
+        assert_eq!(chat_search_key_delta("up"), Some(1));
+        assert_eq!(chat_search_key_delta("down"), Some(-1));
+        assert_eq!(chat_search_key_delta("left"), None);
+    }
 }

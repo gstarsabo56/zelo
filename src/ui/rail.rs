@@ -200,6 +200,64 @@ fn rail_nav_btn(
     btn.into_any_element()
 }
 
+/// Chuyển về tab Tin nhắn (`rail_tab = 0`). Nếu đang mở Cloud (`My Documents`),
+/// tự thoát Cloud về hội thoại gần nhất không phải Cloud (hoặc hội thoại đầu tiên / bỏ chọn)
+/// để nút Tin nhắn trên Rail sáng trở lại.
+pub(crate) fn switch_to_messages_tab(
+    store: &Entity<AppStore>,
+    is_double_click: bool,
+    cx: &mut App,
+) {
+    let exit_target: Option<Option<String>> = store.update(cx, |s, cx| {
+        let was_chat = s.rail_tab == 0;
+        let cloud_id = chat_actions::resolve_cloud_id(s);
+        let cloud_active = cloud_id
+            .as_deref()
+            .is_some_and(|cid| s.active.as_deref() == Some(cid));
+        s.chat_menu = false;
+        s.show_info = false;
+        s.rail_tab = 0;
+        if cloud_active {
+            let next_tid = s
+                .last_non_cloud_thread
+                .as_ref()
+                .filter(|tid| {
+                    cloud_id.as_deref() != Some(tid.as_str())
+                        && s.threads
+                            .iter()
+                            .any(|t| t.id == **tid && !t.cloud && !t.hidden)
+                })
+                .cloned()
+                .or_else(|| {
+                    s.threads
+                        .iter()
+                        .find(|t| {
+                            !t.cloud
+                                && !t.hidden
+                                && cloud_id.as_deref() != Some(t.id.as_str())
+                                && (!t.last.trim().is_empty() || t.pinned || t.unread > 0)
+                        })
+                        .map(|t| t.id.clone())
+                });
+            if next_tid.is_none() {
+                s.active = None;
+                s.messages.clear();
+            }
+            cx.notify();
+            return Some(next_tid);
+        }
+        if was_chat && is_double_click {
+            s.stranger_filter = false;
+            cx.emit(AppEvent::ScrollSidebarTop);
+        }
+        cx.notify();
+        None
+    });
+    if let Some(Some(tid)) = exit_target {
+        chat_actions::select_thread(store.clone(), tid, cx);
+    }
+}
+
 /// Dựng thanh điều hướng dọc 64px bên trái (đúng 4 tab + avatar trên cùng + Cloud & Thiết lập dưới cùng).
 pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App) -> AnyElement {
     let (
@@ -345,17 +403,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                     hit
                 })
                 .unwrap_or(false);
-            st0.update(cx, |s, cx| {
-                let was_chat = s.rail_tab == 0;
-                s.chat_menu = false;
-                s.show_info = false;
-                s.rail_tab = 0;
-                if was_chat && is_double {
-                    s.stranger_filter = false;
-                    cx.emit(AppEvent::ScrollSidebarTop);
-                }
-                cx.notify();
-            });
+            switch_to_messages_tab(&st0, is_double, cx);
         },
     );
 
@@ -448,6 +496,12 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         move |_, cx| match chat_actions::resolve_cloud_id(st_cloud.read(cx)) {
             Some(cid) => {
                 st_cloud.update(cx, |s, cx| {
+                    if let Some(cur) = s.active.as_ref().filter(|id| id.as_str() != cid.as_str()) {
+                        let cur_is_cloud = s.threads.iter().any(|t| t.id == *cur && t.cloud);
+                        if !cur_is_cloud {
+                            s.last_non_cloud_thread = Some(cur.clone());
+                        }
+                    }
                     s.chat_menu = false;
                     s.show_info = false;
                     s.rail_tab = 0;

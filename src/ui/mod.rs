@@ -59,6 +59,18 @@ pub(crate) const MOBILE_BP: f64 = COMPACT_SIDEBAR_BP;
 /// Ngưỡng chuyển bảng Thông tin hội thoại (Info) sang ngăn kéo nổi phủ mép phải khung chat.
 const OVERLAY_INFO_BP: f64 = 1160.0;
 
+/// Ánh xạ phím tắt `Cmd/Ctrl+1..4` sang `AppStore.rail_tab`:
+/// `1` -> Tin nhắn (`0`), `2` -> Danh bạ (`1`), `3` -> Thông báo (`2`), `4` -> Thu hồi/Thùng rác (`4`).
+pub(crate) fn rail_tab_for_digit_shortcut(digit: u8) -> Option<usize> {
+    match digit {
+        1 => Some(0),
+        2 => Some(1),
+        3 => Some(2),
+        4 => Some(4),
+        _ => None,
+    }
+}
+
 /// Hành động tìm kiếm kích hoạt bởi phím tắt `Ctrl/Cmd+F` / `Ctrl/Cmd+Shift+F` (#192).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FindShortcutAction {
@@ -703,6 +715,33 @@ impl RootShell {
         });
     }
 
+    /// Mở tìm kiếm toàn cục (`find_global` / `quick_switch`) tương thích cả mobile (< 900px)
+    /// và desktop thu gọn, đồng thời luôn phát `FocusGlobalSearch` để focus & chọn toàn bộ ô tìm.
+    fn open_global_search(&mut self, cx: &mut Context<Self>) {
+        let (is_mobile, has_active, desktop_collapsed) = {
+            let s = self.store.read(cx);
+            let is_mobile = s.mobile_layout || (s.viewport.0 > 100.0 && s.viewport.0 < MOBILE_BP);
+            (is_mobile, s.active.is_some(), s.desktop_sidebar_collapsed)
+        };
+        if is_mobile && has_active {
+            self.mobile_back_to_list(cx);
+        }
+        self.store.update(cx, |s, cx| {
+            s.rail_tab = 0;
+            s.search_open = true;
+            if is_mobile || desktop_collapsed {
+                s.show_info = false;
+            }
+            cx.notify();
+        });
+        if !is_mobile && desktop_collapsed {
+            self.open_floating_drawer(cx);
+        }
+        self.store.update(cx, |_, cx| {
+            cx.emit(AppEvent::FocusGlobalSearch);
+        });
+    }
+
     /// Mở ngăn kéo Rail + Sidebar nổi khi đang thu gọn (desktop đã thu gọn).
     fn open_floating_drawer(&mut self, cx: &mut Context<Self>) {
         if self.store.read(cx).mobile_layout {
@@ -815,15 +854,12 @@ impl RootShell {
                 cx.notify();
                 return;
             }
-            let (is_narrow, was_collapsed, was_drawer) = {
+            // Do `MOBILE_BP == COMPACT_SIDEBAR_BP`, nhánh này chỉ chạy trên desktop (`!compact_layout`).
+            let (was_collapsed, was_drawer) = {
                 let s = self.store.read(cx);
-                (
-                    s.compact_layout,
-                    s.desktop_sidebar_collapsed,
-                    s.collapsed_drawer_open,
-                )
+                (s.desktop_sidebar_collapsed, s.collapsed_drawer_open)
             };
-            if !is_narrow && !was_collapsed {
+            if !was_collapsed {
                 self.nav_hovered = false;
                 self.droplet_hovered = false;
                 self.store.update(cx, |s, cx| {
@@ -836,9 +872,6 @@ impl RootShell {
                 self.store.update(cx, |s, _| s.shell_settings = updated);
             } else if was_drawer {
                 self.begin_close_floating_drawer(cx);
-            } else if is_narrow {
-                // Màn hẹp (< 900px): bấm giọt mở ngăn kéo nổi (Rail + Sidebar) đồng nhất với desktop thu gọn
-                self.open_floating_drawer(cx);
             } else {
                 self.store.update(cx, |s, cx| {
                     s.set_desktop_sidebar_collapsed(false);
@@ -871,8 +904,6 @@ impl RootShell {
         }
 
         let key = event.keystroke.key.as_str();
-        let ctrl_or_cmd = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-        let shift = event.keystroke.modifiers.shift;
         let hotkeys = self.store.read(cx).shell_settings.hotkeys.clone();
         let mods = &event.keystroke.modifiers;
         let matches_hotkey = |combo: &str| {
@@ -986,38 +1017,27 @@ impl RootShell {
             return;
         }
 
-        if matches_hotkey(&hotkeys.quit_app) {
-            self.store.update(cx, |_, cx| {
-                cx.emit(AppEvent::QuitApp);
-            });
+        // `mod+q` đã được `main.rs` bind toàn cục tới `AppQuit` (dùng cùng `request_quit_with_confirm`),
+        // bỏ qua ở đây nếu trùng để tránh đếm đúp 2 lần trong cùng một phím bấm.
+        let default_quit_bound = matches_hotkey("mod+q");
+        if matches_hotkey(&hotkeys.quit_app) && !default_quit_bound {
+            crate::app::request_quit_with_confirm(&self.store, cx);
             cx.stop_propagation();
             return;
         }
 
         if matches_hotkey(&hotkeys.toggle_sidebar) {
-            let (logged_in, is_mobile, rail_tab, has_active, compact, drawer_open) = {
+            let (logged_in, is_mobile, rail_tab, has_active) = {
                 let s = self.store.read(cx);
-                (
-                    s.logged_in,
-                    s.mobile_layout,
-                    s.rail_tab,
-                    s.active.is_some(),
-                    s.compact_layout,
-                    s.collapsed_drawer_open,
-                )
+                (s.logged_in, s.mobile_layout, s.rail_tab, s.active.is_some())
             };
             if logged_in {
                 if is_mobile {
                     if rail_tab == 0 && has_active {
                         self.mobile_back_to_list(cx);
                     }
-                } else if compact {
-                    if drawer_open {
-                        self.begin_close_floating_drawer(cx);
-                    } else {
-                        self.open_floating_drawer(cx);
-                    }
                 } else {
+                    // Desktop (`>= MOBILE_BP`): thu gọn hoặc mở lại cột sidebar docked.
                     let next_collapsed = self.store.update(cx, |s, cx| {
                         let next = !s.desktop_sidebar_collapsed;
                         s.set_desktop_sidebar_collapsed(next);
@@ -1041,14 +1061,9 @@ impl RootShell {
         let find_in_chat_match = matches_hotkey(&hotkeys.find_in_chat);
         let find_global_match = matches_hotkey(&hotkeys.find_global);
         if find_in_chat_match || find_global_match {
-            let (logged_in, has_active, rail_tab, need_drawer) = {
+            let (logged_in, has_active, rail_tab) = {
                 let s = self.store.read(cx);
-                (
-                    s.logged_in,
-                    s.active.is_some(),
-                    s.rail_tab,
-                    s.compact_layout || s.desktop_sidebar_collapsed,
-                )
+                (s.logged_in, s.active.is_some(), s.rail_tab)
             };
             if logged_in {
                 match resolve_configured_find_shortcut(
@@ -1069,20 +1084,7 @@ impl RootShell {
                         });
                     }
                     Some(FindShortcutAction::GlobalSearch) => {
-                        self.store.update(cx, |s, cx| {
-                            s.rail_tab = 0;
-                            s.search_open = true;
-                            if need_drawer {
-                                s.show_info = false;
-                            }
-                            cx.notify();
-                        });
-                        if need_drawer {
-                            self.open_floating_drawer(cx);
-                        }
-                        self.store.update(cx, |_, cx| {
-                            cx.emit(AppEvent::FocusGlobalSearch);
-                        });
+                        self.open_global_search(cx);
                     }
                     None => {}
                 }
@@ -1092,25 +1094,8 @@ impl RootShell {
         }
 
         if matches_hotkey(&hotkeys.quick_switch) {
-            let (logged_in, need_drawer) = {
-                let s = self.store.read(cx);
-                (
-                    s.logged_in,
-                    s.compact_layout || s.desktop_sidebar_collapsed,
-                )
-            };
-            if logged_in {
-                self.store.update(cx, |s, cx| {
-                    s.rail_tab = 0;
-                    s.search_open = true;
-                    if need_drawer {
-                        s.show_info = false;
-                    }
-                    cx.notify();
-                });
-                if need_drawer {
-                    self.open_floating_drawer(cx);
-                }
+            if self.store.read(cx).logged_in {
+                self.open_global_search(cx);
                 cx.stop_propagation();
             }
             return;
@@ -1140,21 +1125,109 @@ impl RootShell {
             return;
         }
 
-        if matches_hotkey(&hotkeys.open_settings)
-            || (ctrl_or_cmd && shift && key.eq_ignore_ascii_case("p"))
-        {
-            if self.store.read(cx).logged_in {
-                self.store.update(cx, |s, cx| {
-                    s.settings_open = !s.settings_open;
-                    if s.settings_open {
-                        s.sticker_open = false;
-                    }
-                    cx.notify();
-                });
-                cx.stop_propagation();
-            }
-            let _ = window;
+        // `mod+,` đã được `main.rs` bind toàn cục tới `OpenSettings` (cùng hàm `toggle_settings_modal`);
+        // chỉ xử lý ở đây khi người dùng gán tổ hợp tuỳ chỉnh trong Hotkey Studio.
+        let default_settings_bound = matches_hotkey("mod+,");
+        if matches_hotkey(&hotkeys.open_settings) && !default_settings_bound {
+            crate::app::toggle_settings_modal(&self.store, cx);
+            cx.stop_propagation();
+            return;
         }
+
+        // Chuyển nhanh tab Rail bằng `Cmd/Ctrl+1..4` (khi không có modal chặn).
+        let primary_mod = if cfg!(target_os = "macos") {
+            mods.platform && !mods.control
+        } else {
+            mods.control && !mods.platform
+        };
+        if primary_mod && !mods.alt && !mods.shift {
+            let digit = match key {
+                "1" => Some(1u8),
+                "2" => Some(2u8),
+                "3" => Some(3u8),
+                "4" => Some(4u8),
+                _ => None,
+            };
+            if let Some(target_tab) = digit.and_then(rail_tab_for_digit_shortcut) {
+                let can_switch = {
+                    let s = self.store.read(cx);
+                    s.logged_in && !s.has_blocking_modal()
+                };
+                if can_switch {
+                    match target_tab {
+                        0 => rail::switch_to_messages_tab(&self.store, false, cx),
+                        1 => {
+                            self.store.update(cx, |s, cx| {
+                                s.chat_menu = false;
+                                s.show_info = false;
+                                s.rail_tab = 1;
+                                cx.notify();
+                            });
+                            crate::app::social_actions::load_contacts_now(self.store.clone(), cx);
+                            crate::app::social_actions::load_friend_requests_now(
+                                self.store.clone(),
+                                cx,
+                            );
+                        }
+                        2 => {
+                            self.store.update(cx, |s, cx| {
+                                s.chat_menu = false;
+                                s.show_info = false;
+                                s.rail_tab = 2;
+                                cx.notify();
+                            });
+                            crate::app::social_actions::load_notifications_now(
+                                self.store.clone(),
+                                cx,
+                            );
+                        }
+                        4 => {
+                            self.store.update(cx, |s, cx| {
+                                s.chat_menu = false;
+                                s.show_info = false;
+                                s.rail_tab = 4;
+                                cx.notify();
+                            });
+                            chat_actions::refresh_hidden_msgs_now(self.store.clone(), cx);
+                        }
+                        _ => {}
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        }
+
+        // Điều hướng hội thoại kế trước/kế tiếp bằng `Alt+Up` / `Alt+Down` trên tab Tin nhắn.
+        if mods.alt && !mods.control && !mods.platform && !mods.shift && matches!(key, "up" | "down") {
+            let delta: isize = if key == "up" { -1 } else { 1 };
+            let next_tid = {
+                let s = self.store.read(cx);
+                let has_popup = s.msg_menu.is_some()
+                    || s.thread_menu.is_some()
+                    || s.side_ctx.is_some()
+                    || s.chat_menu
+                    || s.side_filter_open
+                    || s.react_for.is_some()
+                    || s.sticker_open
+                    || s.search_open
+                    || s.chat_search_open;
+                if s.logged_in && s.rail_tab == 0 && !s.has_blocking_modal() && !has_popup {
+                    let ids = sidebar::visible_thread_ids_in_order(s);
+                    sidebar::adjacent_thread_id(&ids, s.active.as_deref(), delta)
+                } else {
+                    None
+                }
+            };
+            if let Some(tid) = next_tid {
+                chat_actions::select_thread(self.store.clone(), tid.clone(), cx);
+                self.sidebar
+                    .update(cx, |sb, cx| sb.scroll_thread_into_view(&tid, cx));
+                cx.stop_propagation();
+                return;
+            }
+        }
+        let _ = window;
     }
 }
 
@@ -2688,7 +2761,35 @@ impl Render for RootShell {
 
 #[cfg(test)]
 mod find_shortcut_tests {
-    use super::{resolve_configured_find_shortcut, resolve_find_shortcut, FindShortcutAction};
+    use super::{
+        rail_tab_for_digit_shortcut, resolve_configured_find_shortcut, resolve_find_shortcut,
+        sidebar::adjacent_thread_id, FindShortcutAction,
+    };
+
+    #[test]
+    fn rail_tab_digit_shortcuts_map_1_through_4_only() {
+        assert_eq!(rail_tab_for_digit_shortcut(1), Some(0));
+        assert_eq!(rail_tab_for_digit_shortcut(2), Some(1));
+        assert_eq!(rail_tab_for_digit_shortcut(3), Some(2));
+        assert_eq!(rail_tab_for_digit_shortcut(4), Some(4));
+        assert_eq!(rail_tab_for_digit_shortcut(0), None);
+        assert_eq!(rail_tab_for_digit_shortcut(5), None);
+        assert_eq!(rail_tab_for_digit_shortcut(9), None);
+    }
+
+    #[test]
+    fn adjacent_thread_navigation_clamps_and_handles_missing_active() {
+        let ids = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert_eq!(adjacent_thread_id(&ids, Some("a"), -1), None);
+        assert_eq!(adjacent_thread_id(&ids, Some("a"), 1), Some("b".into()));
+        assert_eq!(adjacent_thread_id(&ids, Some("b"), -1), Some("a".into()));
+        assert_eq!(adjacent_thread_id(&ids, Some("b"), 1), Some("c".into()));
+        assert_eq!(adjacent_thread_id(&ids, Some("c"), 1), None);
+        assert_eq!(adjacent_thread_id(&ids, None, 1), Some("a".into()));
+        assert_eq!(adjacent_thread_id(&ids, None, -1), Some("c".into()));
+        assert_eq!(adjacent_thread_id(&ids, Some("cloud"), 1), Some("a".into()));
+        assert_eq!(adjacent_thread_id(&[], Some("a"), 1), None);
+    }
 
     #[test]
     fn ctrl_or_cmd_f_without_active_thread_opens_global_search() {
