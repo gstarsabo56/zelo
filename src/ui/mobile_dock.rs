@@ -24,7 +24,7 @@ use crate::app::{AppEvent, AppStore, chat_actions, social_actions};
 use crate::i18n::t;
 use crate::ui::common::render_avatar;
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{Palette, palette};
 use crate::ui::zoom::{logical, px};
 
 /// Khoảng cách đáy cửa sổ tới mép dưới capsule.
@@ -59,14 +59,14 @@ const CANVAS_PAD_TOP: f32 = 14.5;
 /// Khoảng thừa ngang 2 bên canvas để phản lực đẩy mép (`pushL`, `pushR`) không bị cắt.
 const CANVAS_BLEED_X: f32 = 10.0;
 
-/// Ánh xạ `AppStore.rail_tab` (0=Tin nhắn, 1=Danh bạ, 4=Lịch sử, 2=Thông báo) sang vị trí 0..=3 trên dock.
+/// Ánh xạ `AppStore.rail_tab` (0=Tin nhắn, 1=Danh bạ, 2=Thông báo, 4=Thùng rác) sang vị trí 0..=3 trên dock.
 #[inline]
 pub fn rail_tab_to_dock_slot(rail_tab: usize) -> usize {
     match rail_tab {
         0 => 0,
         1 => 1,
-        4 => 2,
-        2 => 3,
+        2 => 2,
+        4 => 3,
         _ => 0,
     }
 }
@@ -402,35 +402,29 @@ pub struct MobileDockView {
     dock_hovered: bool,
     peek_hide_seq: u64,
     prev_chat_unread: i64,
-    prev_trash_count: i64,
     prev_notif_unread: i64,
     chat_badge_gen: u64,
-    trash_badge_gen: u64,
     notif_badge_gen: u64,
     _sub: Subscription,
 }
 
 impl MobileDockView {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        let (slot, chat_u, trash_c, notif_u) = {
+        let (slot, chat_u, notif_u) = {
             let s = store.read(cx);
-            let trash_c = s.hidden_msgs_cache.iter().filter(|i| i.trashed).count() as i64;
             (
                 rail_tab_to_dock_slot(s.rail_tab),
                 s.unread_total(),
-                trash_c,
                 s.unread_notifications_count() as i64,
             )
         };
         let sub = cx.observe(&store, |this, store, cx| {
-            let (is_mobile, in_chat, chat_u, trash_c, notif_u) = {
+            let (is_mobile, in_chat, chat_u, notif_u) = {
                 let s = store.read(cx);
-                let trash_c = s.hidden_msgs_cache.iter().filter(|i| i.trashed).count() as i64;
                 (
                     s.mobile_layout,
                     s.rail_tab == 0 && s.active.is_some(),
                     s.unread_total(),
-                    trash_c,
                     s.unread_notifications_count() as i64,
                 )
             };
@@ -443,11 +437,6 @@ impl MobileDockView {
                 incoming = true;
             }
             this.prev_chat_unread = chat_u;
-            if trash_c > this.prev_trash_count {
-                this.trash_badge_gen = this.trash_badge_gen.wrapping_add(1);
-                incoming = true;
-            }
-            this.prev_trash_count = trash_c;
             if notif_u > this.prev_notif_unread {
                 this.notif_badge_gen = this.notif_badge_gen.wrapping_add(1);
                 incoming = true;
@@ -476,10 +465,8 @@ impl MobileDockView {
             dock_hovered: false,
             peek_hide_seq: 0,
             prev_chat_unread: chat_u,
-            prev_trash_count: trash_c,
             prev_notif_unread: notif_u,
             chat_badge_gen: 0,
-            trash_badge_gen: 0,
             notif_badge_gen: 0,
             _sub: sub,
         }
@@ -594,13 +581,14 @@ impl MobileDockView {
         badge_bg: Hsla,
         badge_ring: Hsla,
         badge_bounce_gen: u64,
+        subtle_badge: bool,
         reduce_motion: bool,
         pal: Palette,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let icon_color = if active {
             if pal.is_dark {
-                hex(0xffffff)
+                pal.badge_fg
             } else {
                 pal.accent_fg
             }
@@ -636,39 +624,67 @@ impl MobileDockView {
             );
 
         if let Some(label) = badge {
-            let badge_w_est = match label.len() {
-                1 => 18.5,
-                2 => 22.0,
-                _ => 27.0,
+            let pill = if subtle_badge {
+                div()
+                    .min_w(px(15.5))
+                    .h(px(15.5))
+                    .px(px(4.0))
+                    .rounded_full()
+                    .bg(if pal.is_dark { pal.surface3 } else { pal.surface2 })
+                    .border_1()
+                    .border_color(if pal.is_dark { pal.border_strong } else { pal.border })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(9.0))
+                    .line_height(px(9.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
+                    .text_color(pal.muted)
+                    .child(label.clone())
+            } else {
+                div()
+                    .min_w(px(18.5))
+                    .h(px(18.5))
+                    .px(px(5.0))
+                    .rounded_full()
+                    .bg(badge_bg)
+                    .border(px(1.5))
+                    .border_color(badge_ring)
+                    .shadow(vec![BoxShadow {
+                        color: pal.scrim.alpha(0.28),
+                        offset: point(px(0.0), px(2.0)),
+                        blur_radius: px(6.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.5))
+                    .line_height(px(11.0))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
+                    .text_color(pal.badge_fg)
+                    .child(label.clone())
+            };
+            let badge_w_est = if subtle_badge {
+                match label.len() {
+                    1 => 15.5,
+                    2 => 19.0,
+                    _ => 24.0,
+                }
+            } else {
+                match label.len() {
+                    1 => 18.5,
+                    2 => 22.0,
+                    _ => 27.0,
+                }
             };
             // Căn tâm badge đúng tại `center + BADGE_OFFSET_X` (`+12.5px`) khớp mép trên-phải của nét icon.
             let left_px = NAV_BTN_W * 0.5 + BADGE_OFFSET_X - badge_w_est * 0.5;
-            let pill = div()
-                .min_w(px(18.5))
-                .h(px(18.5))
-                .px(px(5.0))
-                .rounded_full()
-                .bg(badge_bg)
-                .border(px(1.5))
-                .border_color(badge_ring)
-                .shadow(vec![BoxShadow {
-                    color: hexa(0x000000, 0.28),
-                    offset: point(px(0.0), px(2.0)),
-                    blur_radius: px(6.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }])
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(10.5))
-                .line_height(px(11.0))
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
-                .text_color(hex(0xffffff))
-                .child(label);
 
-            let badge_wrap: AnyElement = if !reduce_motion && badge_bounce_gen > 0 {
+            let badge_wrap: AnyElement = if !subtle_badge && !reduce_motion && badge_bounce_gen > 0 {
                 div()
                     .absolute()
                     .top(px(BADGE_TOP_Y))
@@ -842,15 +858,9 @@ impl Render for MobileDockView {
         let badge_bg = if drop_primary {
             pal.accent
         } else {
-            hex(0xf04452)
+            pal.danger
         };
-        let badge_ring = if pal.is_oled {
-            hex(0x090b10)
-        } else if pal.is_dark {
-            hex(0x151d2b)
-        } else {
-            hex(0xffffff)
-        };
+        let badge_ring = pal.dock_bg.alpha(1.0);
 
         // Chụp tham số lò xo cho lớp vẽ GPUI canvas.
         let s_cx = self.spring.cx;
@@ -882,20 +892,14 @@ impl Render for MobileDockView {
                 let shadow_alpha_outer = if pal.is_dark { 0.34 } else { 0.11 };
                 let shadow_alpha_inner = if pal.is_dark { 0.24 } else { 0.08 };
                 if let Some(sh1) = build_polygon_path(origin, ox, 5.5, &outline, None) {
-                    window.paint_path(sh1, hexa(0x000000, shadow_alpha_outer));
+                    window.paint_path(sh1, pal.scrim.alpha(shadow_alpha_outer));
                 }
                 if let Some(sh2) = build_polygon_path(origin, ox, 2.5, &outline, None) {
-                    window.paint_path(sh2, hexa(0x000000, shadow_alpha_inner));
+                    window.paint_path(sh2, pal.scrim.alpha(shadow_alpha_inner));
                 }
 
                 // 2. Thân kính bán trong suốt (Dark / OLED / Light).
-                let fill_col = if pal.is_oled {
-                    hexa(0x090b10, 0.93)
-                } else if pal.is_dark {
-                    hexa(0x151d2b, 0.88)
-                } else {
-                    hexa(0xffffff, 0.94)
-                };
+                let fill_col = pal.dock_bg;
                 if let Some(fill_path) = build_polygon_path(origin, ox, 0.0, &outline, None) {
                     window.paint_path(fill_path, fill_col);
                 }
@@ -949,9 +953,9 @@ impl Render for MobileDockView {
 
                 // 4. Viền specular nổi sắc nét trên cả Dark / OLED / Light.
                 let (top_stroke, bot_stroke, stroke_w) = if pal.is_dark {
-                    (hexa(0xffffff, 0.28), hexa(0xffffff, 0.12), 1.05)
+                    (pal.dock_border, pal.border, 1.05)
                 } else {
-                    (hexa(0x0f172a, 0.20), hexa(0x0f172a, 0.13), 1.15)
+                    (pal.dock_border, pal.border, 1.15)
                 };
                 if let Some(rim_path) =
                     build_polygon_path(origin, ox, 0.0, &outline, Some(stroke_w))
@@ -980,9 +984,9 @@ impl Render for MobileDockView {
         let ind_left = s_cx - ind_w * 0.5 - s_push_l * 0.25 + s_push_r * 0.25;
         let ind_top = ((DOCK_HEIGHT_PX - ind_h) * 0.5).round() - 1.2 - (s_lift * 0.85).clamp(0.0, 1.8);
         let (pill_bg, pill_border) = if pal.is_dark {
-            (hexa(0xffffff, 0.11), hexa(0xffffff, 0.18))
+            (pal.hover_subtle, pal.dock_border)
         } else {
-            (hexa(pal.accent_rgb, 0.11), hexa(pal.accent_rgb, 0.22))
+            (pal.accent_soft, pal.accent_border)
         };
         let active_pill = div()
             .absolute()
@@ -995,7 +999,7 @@ impl Render for MobileDockView {
             .border_1()
             .border_color(pill_border);
 
-        // 4 nút điều hướng theo đúng thứ tự thuận tay: Tin nhắn · Danh bạ · Lịch sử · Thông báo.
+        // 4 nút điều hướng khớp thứ tự Desktop Rail: Tin nhắn · Danh bạ · Thông báo · Thùng rác.
         let view_close_0 = cx.entity().clone();
         let st0 = self.store.clone();
         let tab_chat = Self::render_nav_btn(
@@ -1007,6 +1011,7 @@ impl Render for MobileDockView {
             badge_bg,
             badge_ring,
             self.chat_badge_gen,
+            false,
             reduce_motion,
             pal,
             move |_, cx| {
@@ -1049,6 +1054,7 @@ impl Render for MobileDockView {
             badge_bg,
             badge_ring,
             0,
+            false,
             reduce_motion,
             pal,
             move |_, cx| {
@@ -1067,47 +1073,21 @@ impl Render for MobileDockView {
         );
 
         let view_close_2 = cx.entity().clone();
-        let st4 = self.store.clone();
-        let tab_history = Self::render_nav_btn(
-            "mdock-tab-history",
-            t(lang, "Lịch sử & Đã xoá", "History & Trash"),
-            IconKind::History,
-            active_slot == 2,
-            format_dock_badge(trash_count),
-            badge_bg,
-            badge_ring,
-            self.trash_badge_gen,
-            reduce_motion,
-            pal,
-            move |_, cx| {
-                view_close_2.update(cx, |this, cx| {
-                    this.close_avatar_menu(cx);
-                });
-                st4.update(cx, |s, cx| {
-                    s.chat_menu = false;
-                    s.show_info = false;
-                    s.rail_tab = 4;
-                    cx.notify();
-                });
-                chat_actions::refresh_hidden_msgs_now(st4.clone(), cx);
-            },
-        );
-
-        let view_close_3 = cx.entity().clone();
         let st2 = self.store.clone();
         let tab_notifs = Self::render_nav_btn(
             "mdock-tab-notifs",
             t(lang, "Thông báo", "Notifications"),
             IconKind::Bell,
-            active_slot == 3,
+            active_slot == 2,
             format_dock_badge(unseen_notifs),
             badge_bg,
             badge_ring,
             self.notif_badge_gen,
+            false,
             reduce_motion,
             pal,
             move |_, cx| {
-                view_close_3.update(cx, |this, cx| {
+                view_close_2.update(cx, |this, cx| {
                     this.close_avatar_menu(cx);
                 });
                 st2.update(cx, |s, cx| {
@@ -1117,6 +1097,34 @@ impl Render for MobileDockView {
                     cx.notify();
                 });
                 social_actions::load_notifications_now(st2.clone(), cx);
+            },
+        );
+
+        let view_close_3 = cx.entity().clone();
+        let st4 = self.store.clone();
+        let tab_trash = Self::render_nav_btn(
+            "mdock-tab-history",
+            t(lang, "Thùng rác", "Trash"),
+            IconKind::History,
+            active_slot == 3,
+            format_dock_badge(trash_count),
+            badge_bg,
+            badge_ring,
+            0,
+            true,
+            reduce_motion,
+            pal,
+            move |_, cx| {
+                view_close_3.update(cx, |this, cx| {
+                    this.close_avatar_menu(cx);
+                });
+                st4.update(cx, |s, cx| {
+                    s.chat_menu = false;
+                    s.show_info = false;
+                    s.rail_tab = 4;
+                    cx.notify();
+                });
+                chat_actions::refresh_hidden_msgs_now(st4.clone(), cx);
             },
         );
 
@@ -1136,10 +1144,8 @@ impl Render for MobileDockView {
         let av_open = self.avatar_menu_open;
         let av_ring_col = if av_open {
             pal.accent_fg
-        } else if pal.is_dark {
-            hexa(0xffffff, 0.36)
         } else {
-            hexa(0x0f172a, 0.16)
+            pal.dock_border
         };
         let avatar_tip = SharedString::from(display_name.clone());
         let mut avatar_btn = div()
@@ -1197,7 +1203,7 @@ impl Render for MobileDockView {
                             .bottom(px(-1.0))
                             .size(px(10.5))
                             .rounded_full()
-                            .bg(hex(0x22c55e))
+                            .bg(pal.online_dot)
                             .border(px(1.8))
                             .border_color(badge_ring),
                     ),
@@ -1242,28 +1248,18 @@ impl Render for MobileDockView {
             .child(active_pill)
             .child(tab_chat)
             .child(tab_contacts)
-            .child(tab_history)
             .child(tab_notifs)
+            .child(tab_trash)
             .child(divider)
             .child(avatar_btn);
 
         if av_open {
-            let pop_bg = if pal.is_oled {
-                hexa(0x0b0d12, 0.96)
-            } else if pal.is_dark {
-                hexa(0x161e2c, 0.96)
-            } else {
-                hexa(0xffffff, 0.97)
-            };
-            let pop_border = if pal.is_dark {
-                hexa(0xffffff, 0.18)
-            } else {
-                pal.border_strong
-            };
+            let pop_bg = pal.glass;
+            let pop_border = pal.border_strong;
             let pop_hover = if pal.is_dark {
-                hexa(0xffffff, 0.09)
+                pal.hover_subtle
             } else {
-                hexa(pal.accent_rgb, 0.09)
+                pal.accent_soft
             };
 
             let st_profile = self.store.clone();
@@ -1271,6 +1267,9 @@ impl Render for MobileDockView {
             let uid_p = my_uid;
             let name_p = me_name;
             let av_p = avatar;
+
+            let st_cloud = self.store.clone();
+            let view_cloud = cx.entity().clone();
 
             let st_settings = self.store.clone();
             let view_settings = cx.entity().clone();
@@ -1288,7 +1287,7 @@ impl Render for MobileDockView {
                 .border_1()
                 .border_color(pop_border)
                 .shadow(vec![BoxShadow {
-                    color: hexa(0x000000, if pal.is_dark { 0.52 } else { 0.16 }),
+                    color: pal.scrim,
                     offset: point(px(0.0), px(12.0)),
                     blur_radius: px(32.0),
                     spread_radius: px(0.0),
@@ -1368,6 +1367,67 @@ impl Render for MobileDockView {
                 )
                 .child(
                     div()
+                        .id("mdock-menu-my-documents")
+                        .w_full()
+                        .px(px(9.0))
+                        .py(px(8.0))
+                        .rounded(px(10.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(9.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pop_hover))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            view_cloud.update(cx, |this, cx| {
+                                this.close_avatar_menu(cx);
+                            });
+                            match chat_actions::resolve_cloud_id(st_cloud.read(cx)) {
+                                Some(cid) => {
+                                    st_cloud.update(cx, |s, cx| {
+                                        if let Some(cur) = s
+                                            .active
+                                            .as_ref()
+                                            .filter(|id| id.as_str() != cid.as_str())
+                                        {
+                                            let cur_is_cloud =
+                                                s.threads.iter().any(|t| t.id == *cur && t.cloud);
+                                            if !cur_is_cloud {
+                                                s.last_non_cloud_thread = Some(cur.clone());
+                                            }
+                                        }
+                                        s.chat_menu = false;
+                                        s.show_info = false;
+                                        s.rail_tab = 0;
+                                        cx.notify();
+                                    });
+                                    chat_actions::select_thread(st_cloud.clone(), cid, cx);
+                                }
+                                None => st_cloud.update(cx, |s, cx| {
+                                    let lang = s.lang();
+                                    s.show_toast(
+                                        t(
+                                            lang,
+                                            "Chưa tìm thấy hội thoại Cloud / My Documents",
+                                            "Cloud / My Documents chat not found",
+                                        ),
+                                        true,
+                                        cx,
+                                    );
+                                }),
+                            }
+                        })
+                        .child(icon(IconKind::Cloud, 15.5, pal.accent_fg))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text)
+                                .child(t(lang, "Tài liệu của tôi", "My Documents")),
+                        ),
+                )
+                .child(
+                    div()
                         .id("mdock-menu-settings")
                         .w_full()
                         .px(px(9.0))
@@ -1406,7 +1466,7 @@ impl Render for MobileDockView {
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text)
-                                        .child(t(lang, "Cài đặt", "Settings")),
+                                        .child(t(lang, "Thiết lập", "Settings")),
                                 ),
                         )
                         .when(has_update_notice, |d| {
@@ -1547,5 +1607,13 @@ mod tests {
 
         s.group_popup_open = true;
         assert!(s.has_blocking_modal());
+    }
+
+    #[test]
+    fn dock_slot_order_matches_desktop_rail() {
+        assert_eq!(rail_tab_to_dock_slot(0), 0);
+        assert_eq!(rail_tab_to_dock_slot(1), 1);
+        assert_eq!(rail_tab_to_dock_slot(2), 2);
+        assert_eq!(rail_tab_to_dock_slot(4), 3);
     }
 }

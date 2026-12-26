@@ -88,7 +88,7 @@ impl SettingsTab {
         match self {
             Self::General => t(lang, "Chung", "General"),
             Self::Privacy => t(lang, "Riêng tư", "Privacy"),
-            Self::Sound => t(lang, "Âm thanh & Cuộc gọi", "Audio & Calls"),
+            Self::Sound => t(lang, "Âm thanh", "Audio"),
             Self::QuickReply => t(lang, "Phản hồi nhanh", "Quick Reply"),
             Self::System => t(lang, "Hệ thống", "System"),
             Self::CaptureOcr => t(lang, "Chụp & OCR", "Capture & OCR"),
@@ -1928,120 +1928,14 @@ impl SettingsModalView {
         let is_preset_med = cur_w == 26 && cur_h == 96 && cur_full == 64;
         let is_preset_big = cur_w == 32 && cur_h == 116 && cur_full == 80;
 
-        let stepper_row = |id_prefix: &'static str,
-                           label: &'static str,
-                           val_text: String,
-                           ratio: f32,
-                           can_dec: bool,
-                           can_inc: bool,
-                           on_dec: Box<dyn Fn(&mut Window, &mut App) + 'static>,
-                           on_inc: Box<dyn Fn(&mut Window, &mut App) + 'static>|
-         -> AnyElement {
-            let pct = (ratio.clamp(0.0, 1.0) * 100.0).round();
-            let id_dec = ElementId::Name(SharedString::from(format!("{id_prefix}-dec")));
-            let id_inc = ElementId::Name(SharedString::from(format!("{id_prefix}-inc")));
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .w(px(78.0))
-                        .flex_shrink_0()
-                        .text_size(px(12.0))
-                        .text_color(pal.text2)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(6.0))
-                        .rounded_full()
-                        .bg(pal.surface3)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(pct / 100.0))
-                                .rounded_full()
-                                .bg(pal.accent),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(42.0))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.text)
-                        .child(val_text),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .id(id_dec)
-                                .size(px(24.0))
-                                .rounded(px(6.0))
-                                .bg(pal.surface2)
-                                .border_1()
-                                .border_color(pal.border)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(if can_dec { pal.text } else { pal.faint })
-                                .when(can_dec, |el| {
-                                    el.cursor_pointer()
-                                        .hover(move |s| s.bg(pal.surface3))
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            on_dec(window, cx);
-                                        })
-                                })
-                                .child("−"),
-                        )
-                        .child(
-                            div()
-                                .id(id_inc)
-                                .size(px(24.0))
-                                .rounded(px(6.0))
-                                .bg(pal.surface2)
-                                .border_1()
-                                .border_color(pal.border)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(if can_inc { pal.text } else { pal.faint })
-                                .when(can_inc, |el| {
-                                    el.cursor_pointer()
-                                        .hover(move |s| s.bg(pal.surface3))
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            on_inc(window, cx);
-                                        })
-                                })
-                                .child("+"),
-                        ),
-                )
-                .into_any_element()
-        };
+        const DROPLET_WIDTH_STEPS: &[i16] =
+            &[16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42];
+        const DROPLET_HEIGHT_STEPS: &[i16] = &[64, 72, 84, 96, 108, 116, 128, 140, 156];
+        const DROPLET_FULLNESS_STEPS: &[i16] = &[30, 35, 45, 55, 64, 72, 80, 86, 92];
 
-        let st_w_dec = self.store.clone();
-        let st_w_inc = self.store.clone();
-        let st_h_dec = self.store.clone();
-        let st_h_inc = self.store.clone();
-        let st_f_dec = self.store.clone();
-        let st_f_inc = self.store.clone();
+        let st_w = self.store.clone();
+        let st_h = self.store.clone();
+        let st_full = self.store.clone();
 
         let card = div()
             .id("sidebar-config-popup-card")
@@ -2371,78 +2265,75 @@ impl SettingsModalView {
                                             ),
                                     ),
                             )
-                            .child(stepper_row(
-                                "scfg-w",
-                                t(lang, "Độ rộng", "Width"),
-                                format!("{cur_w}px"),
-                                (cur_w as f32 - 16.0) / (42.0 - 16.0),
-                                cur_w > 16,
-                                cur_w < 42,
-                                Box::new(move |window, cx| {
+                            .child(SteppedSlider {
+                                id: "scfg-w".into(),
+                                label: t(lang, "Độ rộng", "Width"),
+                                inline: false,
+                                percent_input_max: None,
+                                scale: Scale::Progressive,
+                                steps: DROPLET_WIDTH_STEPS,
+                                value: cur_w as i16,
+                                default: 20,
+                                format: |v, _| format!("{v}px"),
+                                release_only: false,
+                                disabled: false,
+                                pal,
+                                lang,
+                                on_change: Rc::new(move |v, cx| {
                                     apply_shell_patch(
-                                        &st_w_dec,
-                                        json!({ "sidebar_droplet_width": cur_w.saturating_sub(2).max(16) }),
-                                        Some(window),
+                                        &st_w,
+                                        json!({ "sidebar_droplet_width": v.clamp(16, 42) }),
+                                        None,
                                         cx,
                                     );
                                 }),
-                                Box::new(move |window, cx| {
+                            })
+                            .child(SteppedSlider {
+                                id: "scfg-h".into(),
+                                label: t(lang, "Độ cao", "Height"),
+                                inline: false,
+                                percent_input_max: None,
+                                scale: Scale::Progressive,
+                                steps: DROPLET_HEIGHT_STEPS,
+                                value: cur_h as i16,
+                                default: 84,
+                                format: |v, _| format!("{v}px"),
+                                release_only: false,
+                                disabled: false,
+                                pal,
+                                lang,
+                                on_change: Rc::new(move |v, cx| {
                                     apply_shell_patch(
-                                        &st_w_inc,
-                                        json!({ "sidebar_droplet_width": (cur_w + 2).min(42) }),
-                                        Some(window),
+                                        &st_h,
+                                        json!({ "sidebar_droplet_height": v.clamp(64, 156) }),
+                                        None,
                                         cx,
                                     );
                                 }),
-                            ))
-                            .child(stepper_row(
-                                "scfg-h",
-                                t(lang, "Độ cao", "Height"),
-                                format!("{cur_h}px"),
-                                (cur_h as f32 - 64.0) / (156.0 - 64.0),
-                                cur_h > 64,
-                                cur_h < 156,
-                                Box::new(move |window, cx| {
+                            })
+                            .child(SteppedSlider {
+                                id: "scfg-full".into(),
+                                label: t(lang, "Độ bầu", "Roundness"),
+                                inline: false,
+                                percent_input_max: None,
+                                scale: Scale::Progressive,
+                                steps: DROPLET_FULLNESS_STEPS,
+                                value: cur_full as i16,
+                                default: 35,
+                                format: |v, _| format!("{v}%"),
+                                release_only: false,
+                                disabled: false,
+                                pal,
+                                lang,
+                                on_change: Rc::new(move |v, cx| {
                                     apply_shell_patch(
-                                        &st_h_dec,
-                                        json!({ "sidebar_droplet_height": cur_h.saturating_sub(4).max(64) }),
-                                        Some(window),
+                                        &st_full,
+                                        json!({ "sidebar_droplet_fullness": v.clamp(30, 92) }),
+                                        None,
                                         cx,
                                     );
                                 }),
-                                Box::new(move |window, cx| {
-                                    apply_shell_patch(
-                                        &st_h_inc,
-                                        json!({ "sidebar_droplet_height": (cur_h + 4).min(156) }),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
-                            ))
-                            .child(stepper_row(
-                                "scfg-full",
-                                t(lang, "Độ bầu", "Roundness"),
-                                format!("{cur_full}%"),
-                                (cur_full as f32 - 30.0) / (92.0 - 30.0),
-                                cur_full > 30,
-                                cur_full < 92,
-                                Box::new(move |window, cx| {
-                                    apply_shell_patch(
-                                        &st_f_dec,
-                                        json!({ "sidebar_droplet_fullness": cur_full.saturating_sub(5).max(30) }),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
-                                Box::new(move |window, cx| {
-                                    apply_shell_patch(
-                                        &st_f_inc,
-                                        json!({ "sidebar_droplet_fullness": (cur_full + 5).min(92) }),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
-                            )),
+                            }),
                     )
                     // 3. Màu giọt khi có tin chưa đọc
                     .child(
@@ -3345,31 +3236,7 @@ impl SettingsModalView {
                     )
                     .child(dd_wrap)
             })
-            // 4. Tỷ lệ hiển thị
-            .child(appearance_row(
-                IconKind::ZoomIn,
-                zoom_label,
-                true,
-                pal,
-                div().child(SteppedSlider {
-                    id: "set-ui-zoom".into(),
-                    label: zoom_label,
-                    inline: true,
-                    percent_input_max: Some(window_state::ShellSettings::MAX_ZOOM),
-                    scale: Scale::Progressive,
-                    steps: window_state::ShellSettings::ZOOM_STEPS,
-                    value: cfg.ui_zoom,
-                    default: window_state::ShellSettings::DEFAULT_ZOOM,
-                    format: |value, _| format!("{value}%"),
-                    // Keep the track stationary while dragging. Apply the scale on release.
-                    release_only: true,
-                    disabled: false,
-                    pal,
-                    lang,
-                    on_change: Rc::new(move |value, cx| zoom::set_percent(&zoom_store, value, cx)),
-                }),
-            ))
-            // 5. Màu chủ đạo (Primary) kèm chọn mã màu tuỳ chỉnh
+            // 4. Màu chủ đạo (Primary) kèm chọn mã màu tuỳ chỉnh
             .child({
                 let cur_pri_rgb = crate::ui::theme::parse_hex_rgb(&cfg.primary_color)
                     .unwrap_or(0x0b7cff);
@@ -3790,6 +3657,30 @@ impl SettingsModalView {
                             .child(hex_wrap),
                     )
             })
+            // 5. Tỷ lệ hiển thị (đặt dưới các thiết lập giao diện dùng hằng ngày)
+            .child(appearance_row(
+                IconKind::ZoomIn,
+                zoom_label,
+                true,
+                pal,
+                div().child(SteppedSlider {
+                    id: "set-ui-zoom".into(),
+                    label: zoom_label,
+                    inline: true,
+                    percent_input_max: Some(window_state::ShellSettings::MAX_ZOOM),
+                    scale: Scale::Progressive,
+                    steps: window_state::ShellSettings::ZOOM_STEPS,
+                    value: cfg.ui_zoom,
+                    default: window_state::ShellSettings::DEFAULT_ZOOM,
+                    format: |value, _| format!("{value}%"),
+                    // Keep the track stationary while dragging. Apply the scale on release.
+                    release_only: true,
+                    disabled: false,
+                    pal,
+                    lang,
+                    on_change: Rc::new(move |value, cx| zoom::set_percent(&zoom_store, value, cx)),
+                }),
+            ))
             // 6. Ẩn danh sách chat: 2 chế độ trên 1 dòng + nút Chi tiết mở popup cấu hình riêng
             .child({
                 let cur_mode = cfg.sidebar_reveal_mode.as_str();
@@ -4417,7 +4308,8 @@ impl SettingsModalView {
         let st_seen = self.store.clone();
 
         let pin_row = {
-            use crate::app::app_lock::{IdleTimer, INTERVALS};
+            use crate::app::app_lock::IdleTimer;
+            const AUTO_LOCK_STEPS: &[i16] = &[1, 5, 15, 30];
 
             let lock = &self.store.read(cx).app_lock;
             let timer = lock.timer;
@@ -4606,34 +4498,8 @@ impl SettingsModalView {
                         )),
                 );
                 if timer.enabled {
-                    let mut seg_wrap = div()
-                        .w(px(232.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.0))
-                        .p(px(3.0))
-                        .rounded(px(9.0))
-                        .bg(pal.control_track)
-                        .border_1()
-                        .border_color(pal.border);
-                    for minutes in INTERVALS {
-                        let store = self.store.clone();
-                        seg_wrap = seg_wrap.child(seg_btn(
-                            ("pin-idle", minutes as usize),
-                            None,
-                            minutes.to_string(),
-                            timer.minutes == minutes,
-                            pal,
-                            move |_, cx| {
-                                super::app_lock::set_timer(
-                                    &store,
-                                    IdleTimer { minutes, ..timer },
-                                    cx,
-                                );
-                            },
-                        ));
-                    }
+                    let st_idle = self.store.clone();
+                    let idle_lbl = t(lang, "Tự khoá sau", "Auto-lock after");
                     card = card.child(
                         div()
                             .w_full()
@@ -4650,13 +4516,45 @@ impl SettingsModalView {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(pal.muted)
-                                    .child(t(
-                                        lang,
-                                        "Tự khoá sau (phút)",
-                                        "Auto-lock after (minutes)",
-                                    )),
+                                    .child(idle_lbl),
                             )
-                            .child(seg_wrap),
+                            .child(
+                                div()
+                                    .w(px(248.0))
+                                    .max_w_full()
+                                    .flex_shrink_0()
+                                    .child(SteppedSlider {
+                                        id: "pin-idle-slider".into(),
+                                        label: idle_lbl,
+                                        inline: true,
+                                        percent_input_max: None,
+                                        scale: Scale::Uniform,
+                                        steps: AUTO_LOCK_STEPS,
+                                        value: timer.minutes as i16,
+                                        default: IdleTimer::default().minutes as i16,
+                                        format: |v, lang| {
+                                            if lang.is_en() {
+                                                format!("{v}m")
+                                            } else {
+                                                format!("{v}p")
+                                            }
+                                        },
+                                        release_only: false,
+                                        disabled: busy,
+                                        pal,
+                                        lang,
+                                        on_change: Rc::new(move |minutes, cx| {
+                                            super::app_lock::set_timer(
+                                                &st_idle,
+                                                IdleTimer {
+                                                    minutes: minutes.max(1) as u8,
+                                                    ..timer
+                                                },
+                                                cx,
+                                            );
+                                        }),
+                                    }),
+                            ),
                     );
                 }
             }

@@ -56,34 +56,54 @@ const QUICK_SYMBOLS: &[&str] = &[
 ];
 
 
-/// Trích đoạn `@query` ở cuối `draft` nếu người dùng đang gõ mention trong nhóm.
-/// Trả `(byte_index_of_at, query)`.
-pub fn trailing_mention_query(draft: &str) -> Option<(usize, &str)> {
-    let at = draft.rfind('@')?;
+/// Kẹp vị trí byte về ranh giới ký tự UTF-8 hợp lệ (`<= s.len()`).
+#[inline]
+fn clamp_char_boundary(s: &str, byte_idx: usize) -> usize {
+    let mut i = byte_idx.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Trích đoạn `@query` ngay trước con trỏ `cursor_byte` trong `draft`.
+/// Trả `(trigger_start, cursor_end, query)` bảo đảm ranh giới UTF-8 hợp lệ.
+pub fn mention_query_at_cursor(draft: &str, cursor_byte: usize) -> Option<(usize, usize, &str)> {
+    let end = clamp_char_boundary(draft, cursor_byte);
+    let prefix = &draft[..end];
+    let at = prefix.rfind('@')?;
     if at > 0 {
-        let prev = draft[..at].chars().last()?;
+        let prev = prefix[..at].chars().last()?;
         if !prev.is_whitespace() {
             return None;
         }
     }
-    let q = &draft[at + 1..];
+    let q = &prefix[at + 1..];
     if q.contains('\n') || q.chars().count() > 32 {
         return None;
     }
-    Some((at, q))
+    Some((at, end, q))
 }
 
-/// Trích đoạn `:query` ở cuối `draft` khi người dùng đang gõ mã emoji shortcode (vd `:gri`, `:fire`, `:h`).
-/// Trả `(byte_index_of_colon, partial_after_colon)`.
-pub fn trailing_shortcode_query(draft: &str) -> Option<(usize, &str)> {
-    let colon = draft.rfind(':')?;
+/// Trích đoạn `@query` ở cuối `draft` nếu người dùng đang gõ mention trong nhóm.
+/// Trả `(byte_index_of_at, query)`.
+pub fn trailing_mention_query(draft: &str) -> Option<(usize, &str)> {
+    mention_query_at_cursor(draft, draft.len()).map(|(at, _, q)| (at, q))
+}
+
+/// Trích đoạn `:query` ngay trước con trỏ `cursor_byte` khi người dùng đang gõ mã emoji shortcode.
+/// Trả `(trigger_start, cursor_end, partial_after_colon)` bảo đảm ranh giới UTF-8 hợp lệ.
+pub fn shortcode_query_at_cursor(draft: &str, cursor_byte: usize) -> Option<(usize, usize, &str)> {
+    let end = clamp_char_boundary(draft, cursor_byte);
+    let prefix = &draft[..end];
+    let colon = prefix.rfind(':')?;
     if colon > 0 {
-        let prev = draft[..colon].chars().last()?;
+        let prev = prefix[..colon].chars().last()?;
         if !prev.is_whitespace() {
             return None;
         }
     }
-    let after = &draft[colon + 1..];
+    let after = &prefix[colon + 1..];
     if after.is_empty()
         || after.len() > 24
         || after.contains(char::is_whitespace)
@@ -95,7 +115,13 @@ pub fn trailing_shortcode_query(draft: &str) -> Option<(usize, &str)> {
     if after.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    Some((colon, after))
+    Some((colon, end, after))
+}
+
+/// Trích đoạn `:query` ở cuối `draft` khi người dùng đang gõ mã emoji shortcode (vd `:gri`, `:fire`, `:h`).
+/// Trả `(byte_index_of_colon, partial_after_colon)`.
+pub fn trailing_shortcode_query(draft: &str) -> Option<(usize, &str)> {
+    shortcode_query_at_cursor(draft, draft.len()).map(|(colon, _, after)| (colon, after))
 }
 
 /// Gấp chữ tiếng Việt có dấu về ASCII thường để khớp linh hoạt cả gõ có dấu lẫn không dấu.
@@ -602,14 +628,15 @@ fn find_group_mention_byte_ranges(
 /// Dựng danh sách ứng viên `@mention` khớp truy vấn (có hỗ trợ tìm không dấu tiếng Việt).
 fn compute_mention_candidates(
     draft: &str,
+    cursor_byte: usize,
     is_group: bool,
     group_members: &[api::GroupMember],
     aliases: &std::collections::HashMap<String, String>,
-) -> Option<(usize, String, bool, Vec<api::GroupMember>)> {
+) -> Option<(usize, usize, String, bool, Vec<api::GroupMember>)> {
     if !is_group {
         return None;
     }
-    let (at, q) = trailing_mention_query(draft)?;
+    let (at, end, q) = mention_query_at_cursor(draft, cursor_byte)?;
     let ql = q.to_lowercase();
     let q_ascii = fold_vi_ascii(q);
     let include_all = ql.is_empty()
@@ -663,7 +690,7 @@ fn compute_mention_candidates(
     if !include_all && list.is_empty() {
         None
     } else {
-        Some((at, q.to_string(), include_all, list))
+        Some((at, end, q.to_string(), include_all, list))
     }
 }
 
@@ -1070,23 +1097,26 @@ impl ComposerView {
     fn active_mention_context(
         &self,
         cx: &App,
-    ) -> Option<(String, usize, String, bool, Vec<api::GroupMember>)> {
-        let draft = self.draft_input.read(cx).value().to_string();
+    ) -> Option<(String, usize, usize, String, bool, Vec<api::GroupMember>)> {
+        let (draft, cursor_byte) = {
+            let inp = self.draft_input.read(cx);
+            (inp.value().to_string(), inp.selected_range().end)
+        };
         let (is_group, members, aliases) = {
             let s = self.store.read(cx);
             let grp = s.active_thread().map(|t| t.group).unwrap_or(false);
             (grp, s.group_info.members.clone(), s.user_aliases.clone())
         };
-        let (at, q, include_all, list) =
-            compute_mention_candidates(&draft, is_group, &members, &aliases)?;
+        let (at, end, q, include_all, list) =
+            compute_mention_candidates(&draft, cursor_byte, is_group, &members, &aliases)?;
         if self.mention_dismissed_at == Some(at) {
             return None;
         }
-        Some((draft, at, q, include_all, list))
+        Some((draft, at, end, q, include_all, list))
     }
 
     fn try_accept_active_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((draft, at, _q, include_all, members)) = self.active_mention_context(cx) else {
+        let Some((draft, at, end, _q, include_all, members)) = self.active_mention_context(cx) else {
             return false;
         };
         let total = usize::from(include_all) + members.len();
@@ -1094,20 +1124,23 @@ impl ComposerView {
             return false;
         }
         let sel = self.mention_sel_idx.min(total - 1);
-        let base = &draft[..at];
-        let next_draft = if include_all && sel == 0 {
-            format!("{base}@All ")
+        let replacement = if include_all && sel == 0 {
+            "@All ".to_string()
         } else {
             let m_idx = if include_all { sel - 1 } else { sel };
             let Some(m) = members.get(m_idx) else {
                 return false;
             };
-            format!("{base}@{} ", m.name)
+            format!("@{} ", m.name)
         };
+        let safe_at = clamp_char_boundary(&draft, at);
+        let safe_end = clamp_char_boundary(&draft, end).max(safe_at);
+        let next_draft = format!("{}{replacement}{}", &draft[..safe_at], &draft[safe_end..]);
+        let next_cursor = safe_at + replacement.len();
         self.mention_sel_idx = 0;
         self.mention_last_query.clear();
         self.mention_dismissed_at = None;
-        self.set_draft_and_focus(next_draft, window, cx);
+        self.set_draft_with_cursor(next_draft, next_cursor, window, cx);
         true
     }
 
@@ -1212,15 +1245,24 @@ impl ComposerView {
         }
     }
 
-    fn set_draft_and_focus(&mut self, next: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_draft_with_cursor(
+        &mut self,
+        next: String,
+        cursor_byte: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let next_empty = next.is_empty();
+        let safe_cursor = clamp_char_boundary(&next, cursor_byte);
         self.suppress_change = true;
         self.draft_input.update(cx, |s, cx| {
             if next.is_empty() {
                 s.clean(window, cx);
             } else {
                 s.set_value(next.clone(), window, cx);
-                move_cursor_to_end(s, window, cx);
+                let safe_off = safe_cursor.min(s.text().len());
+                let pos = s.text().offset_to_position(safe_off);
+                s.set_cursor_position(pos, window, cx);
             }
             s.focus(window, cx);
         });
@@ -1245,6 +1287,11 @@ impl ComposerView {
         let input = self.draft_input.clone();
         sync_editor_decorations(&store, &input, &mut self.last_emoji_spans, &self.had_editor_decorations, cx);
         cx.notify();
+    }
+
+    fn set_draft_and_focus(&mut self, next: String, window: &mut Window, cx: &mut Context<Self>) {
+        let end = next.len();
+        self.set_draft_with_cursor(next, end, window, cx);
     }
 
     fn toggle_code(
@@ -1419,7 +1466,7 @@ impl ComposerView {
     }
 
     fn move_mention_selection(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        let Some((_draft, _at, _q, include_all, members)) = self.active_mention_context(cx) else {
+        let Some((_draft, _at, _end, _q, include_all, members)) = self.active_mention_context(cx) else {
             return false;
         };
         let total = usize::from(include_all) + members.len();
@@ -1437,7 +1484,7 @@ impl ComposerView {
     }
 
     fn dismiss_active_mention(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((_draft, at, _q, _include_all, _members)) = self.active_mention_context(cx) else {
+        let Some((_draft, at, _end, _q, _include_all, _members)) = self.active_mention_context(cx) else {
             return false;
         };
         self.mention_dismissed_at = Some(at);
@@ -1498,6 +1545,21 @@ impl ComposerView {
                     s.sticker_open = false;
                     cx.notify();
                 });
+                cx.stop_propagation();
+                return;
+            }
+            let cleared_reply = self.store.update(cx, |s, cx| {
+                if s.reply_to.is_some() {
+                    s.reply_to = None;
+                    s.sync_active_draft(chat_actions::now_ms());
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            });
+            if cleared_reply {
+                window.prevent_default();
                 cx.stop_propagation();
                 return;
             }
@@ -1809,6 +1871,7 @@ impl ComposerView {
         &self,
         draft: &str,
         at_pos: usize,
+        cursor_end: usize,
         include_all: bool,
         members: &[api::GroupMember],
         selected_idx: usize,
@@ -1816,7 +1879,10 @@ impl ComposerView {
         pal: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let base = draft[..at_pos].to_string();
+        let safe_at = clamp_char_boundary(draft, at_pos);
+        let safe_end = clamp_char_boundary(draft, cursor_end).max(safe_at);
+        let base = draft[..safe_at].to_string();
+        let tail = draft[safe_end..].to_string();
         let mut list = div()
             .flex()
             .flex_col()
@@ -1851,7 +1917,9 @@ impl ComposerView {
             );
 
         if include_all {
-            let all_draft = format!("{base}@All ");
+            let replacement = "@All ";
+            let all_draft = format!("{base}{replacement}{tail}");
+            let all_cursor = safe_at + replacement.len();
             let is_sel = selected_idx == 0;
             list = list.child(
                 div()
@@ -1879,7 +1947,7 @@ impl ComposerView {
                         cx.stop_propagation();
                         this.mention_sel_idx = 0;
                         this.mention_dismissed_at = None;
-                        this.set_draft_and_focus(all_draft.clone(), window, cx);
+                        this.set_draft_with_cursor(all_draft.clone(), all_cursor, window, cx);
                     }))
                     .child(
                         div()
@@ -1929,7 +1997,9 @@ impl ComposerView {
             let mname = m.name.clone();
             // `compute_mention_candidates` đã đổi `name` sang alias nếu có.
             let label = m.name.clone();
-            let next_draft = format!("{base}@{mname} ");
+            let replacement = format!("@{mname} ");
+            let next_draft = format!("{base}{replacement}{tail}");
+            let next_cursor = safe_at + replacement.len();
             let mut row = div()
                 .id(SharedString::from(format!("mn-{idx}-{}", m.uid)))
                 .flex()
@@ -1955,7 +2025,7 @@ impl ComposerView {
                     cx.stop_propagation();
                     this.mention_sel_idx = 0;
                     this.mention_dismissed_at = None;
-                    this.set_draft_and_focus(next_draft.clone(), window, cx);
+                    this.set_draft_with_cursor(next_draft.clone(), next_cursor, window, cx);
                 }))
                 .child(render_avatar(
                     &self.store,
@@ -3264,13 +3334,20 @@ impl Render for ComposerView {
         }
         let can_send = !draft.trim().is_empty() || !pending_att.is_empty();
 
+        let cursor_byte = self.draft_input.read(cx).selected_range().end;
         let mention_ctx = if is_group && draft.contains('@') {
             let s = self.store.read(cx);
-            compute_mention_candidates(&draft, is_group, &s.group_info.members, &s.user_aliases)
+            compute_mention_candidates(
+                &draft,
+                cursor_byte,
+                is_group,
+                &s.group_info.members,
+                &s.user_aliases,
+            )
         } else {
             None
         };
-        if let Some((at_pos, ref q, include_all, ref list)) = mention_ctx {
+        if let Some((at_pos, _end, ref q, include_all, ref list)) = mention_ctx {
             let query_key = format!("{at_pos}:{q}");
             if self.mention_last_query != query_key {
                 self.mention_last_query = query_key;
@@ -3288,7 +3365,8 @@ impl Render for ComposerView {
             self.mention_last_query.clear();
             self.mention_dismissed_at = None;
         }
-        let mention_ctx = mention_ctx.filter(|(at_pos, _, _, _)| self.mention_dismissed_at != Some(*at_pos));
+        let mention_ctx =
+            mention_ctx.filter(|(at_pos, _, _, _, _)| self.mention_dismissed_at != Some(*at_pos));
 
         let store_paste = self.store.clone();
         let input_paste = self.draft_input.clone();
@@ -3366,14 +3444,29 @@ impl Render for ComposerView {
             .capture_action(cx.listener(|this, _: &Escape, _window, cx| {
                 if this.dismiss_active_mention(cx) {
                     cx.stop_propagation();
+                    return;
+                }
+                let cleared_reply = this.store.update(cx, |s, cx| {
+                    if s.reply_to.is_some() {
+                        s.reply_to = None;
+                        s.sync_active_draft(chat_actions::now_ms());
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if cleared_reply {
+                    cx.stop_propagation();
                 }
             }));
 
         // Gợi ý @mention trong nhóm (hỗ trợ cả @All + chọn nhanh bằng ↑↓ / Tab / Enter).
-        if let Some((at_pos, _q, include_all, members)) = mention_ctx {
+        if let Some((at_pos, cursor_end, _q, include_all, members)) = mention_ctx {
             root = root.child(self.render_mention_popup(
                 &draft,
                 at_pos,
+                cursor_end,
                 include_all,
                 &members,
                 self.mention_sel_idx,
@@ -3735,6 +3828,36 @@ mod tests {
         assert_eq!(trailing_shortcode_query("https://zalo.me"), None);
         assert_eq!(trailing_shortcode_query(":fire:"), None);
         assert_eq!(trailing_shortcode_query("hello :"), None);
+    }
+
+    #[test]
+    fn cursor_helpers_support_mid_sentence_utf8_editing() {
+        // Sửa @mention ở giữa câu có văn bản tiếng Việt UTF-8 phía sau con trỏ.
+        let draft = "Chào @Tuấn ơi, tối nay đi ăn phở nhé";
+        let cursor = "Chào @Tuấn".len();
+        let (start, end, q) = mention_query_at_cursor(draft, cursor).expect("mention mid-sentence");
+        assert_eq!(start, "Chào ".len());
+        assert_eq!(end, cursor);
+        assert_eq!(q, "Tuấn");
+        let replaced = format!("{}@Tuấn Anh {}", &draft[..start], &draft[end..]);
+        assert_eq!(replaced, "Chào @Tuấn Anh  ơi, tối nay đi ăn phở nhé");
+
+        // Con trỏ rơi vào giữa byte UTF-8 đa byte không bao giờ panic.
+        let mid_utf8 = cursor - 1;
+        assert!(mention_query_at_cursor(draft, mid_utf8).is_some());
+
+        // Sửa :shortcode giữa câu có tiếng Việt UTF-8 phía sau con trỏ.
+        let sc_draft = "Hôm nay :fir quá đi thôi";
+        let sc_cursor = "Hôm nay :fir".len();
+        let (sc_start, sc_end, sc_q) =
+            shortcode_query_at_cursor(sc_draft, sc_cursor).expect("shortcode mid-sentence");
+        assert_eq!(sc_start, "Hôm nay ".len());
+        assert_eq!(sc_end, sc_cursor);
+        assert_eq!(sc_q, "fir");
+        assert_eq!(&sc_draft[sc_end..], " quá đi thôi");
+
+        // Trước '@' không có khoảng trắng thì bỏ qua.
+        assert_eq!(mention_query_at_cursor("mail@zalo.vn sau đó", "mail@zalo".len()), None);
     }
 
     #[test]

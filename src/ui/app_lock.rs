@@ -1,7 +1,7 @@
 //! Màn khoá ứng dụng (App Lock) — PIN 4/6/8 số + xác thực hệ điều hành.
 use super::{
     icons::{icon, IconKind},
-    theme::{self, hexa, Palette},
+    theme::{self, Palette},
     zoom::px,
 };
 use crate::app::{
@@ -489,21 +489,8 @@ pub fn render(
         .items_center()
         .justify_center()
         .child(icon(emblem_icon, 20.0, pal.accent_fg));
-    let emblem: AnyElement = if mode == Mode::Loading {
-        emblem_core
-            .with_animation(
-                "al-loading-pulse",
-                Animation::new(Duration::from_millis(1100))
-                    .repeat()
-                    .with_easing(|d: f32| {
-                        0.45 + 0.55 * (((d * 2.0 * std::f32::consts::PI).sin() * 0.5) + 0.5)
-                    }),
-                |el, d| el.opacity(d),
-            )
-            .into_any_element()
-    } else {
-        emblem_core.into_any_element()
-    };
+    let reduce_motion = cx.reduce_motion();
+    let emblem: AnyElement = emblem_core.into_any_element();
 
     let mut card = div()
         .id("al-card")
@@ -516,7 +503,7 @@ pub fn render(
         .border_1()
         .border_color(pal.border_strong)
         .shadow(vec![BoxShadow {
-            color: hexa(0x000000, if pal.is_dark { 0.55 } else { 0.16 }),
+            color: pal.scrim,
             offset: point(px(0.0), px(18.0)),
             blur_radius: px(48.0),
             spread_radius: px(0.0),
@@ -553,18 +540,21 @@ pub fn render(
         let mut dots_row = div().mt(px(10.0)).h(px(22.0)).flex().items_center();
         for i in 0..app_lock::pin_frame(l.input.len()) {
             let inner: AnyElement = if i < l.input.len() {
-                div()
-                    .rounded_full()
-                    .bg(pal.accent)
-                    .with_animation(
-                        ("al-dot", i),
-                        Animation::new(Duration::from_millis(180)).with_easing(ease_out_back),
-                        |el, d| {
-                            let sz = 14.0 * (0.62 + 0.38 * d).clamp(0.5, 1.10);
-                            el.size(px(sz)).opacity(d.clamp(0.0, 1.0))
-                        },
-                    )
-                    .into_any_element()
+                let filled = div().rounded_full().bg(pal.accent);
+                if reduce_motion {
+                    filled.size(px(14.0)).into_any_element()
+                } else {
+                    filled
+                        .with_animation(
+                            ("al-dot", i),
+                            Animation::new(Duration::from_millis(180)).with_easing(ease_out_back),
+                            |el, d| {
+                                let sz = 14.0 * (0.62 + 0.38 * d).clamp(0.5, 1.10);
+                                el.size(px(sz)).opacity(d.clamp(0.0, 1.0))
+                            },
+                        )
+                        .into_any_element()
+                }
             } else {
                 div()
                     .size(px(14.0))
@@ -583,7 +573,7 @@ pub fn render(
                 .justify_center()
                 .overflow_hidden()
                 .child(inner);
-            dots_row = if i < app_lock::PIN_LENGTHS[0] {
+            dots_row = if i < app_lock::PIN_LENGTHS[0] || reduce_motion {
                 dots_row.child(slot)
             } else {
                 dots_row.child(slot.with_animation(
@@ -593,7 +583,7 @@ pub fn render(
                 ))
             };
         }
-        let dots_row: AnyElement = if l.error.is_some() {
+        let dots_row: AnyElement = if !reduce_motion && l.error.is_some() {
             dots_row
                 .with_animation(
                     ("al-shake", err_tag as usize),
@@ -604,7 +594,7 @@ pub fn render(
                     },
                 )
                 .into_any_element()
-        } else if l.max_shake_seq > 0 {
+        } else if !reduce_motion && l.max_shake_seq > 0 {
             dots_row
                 .with_animation(
                     ("al-max-shake", l.max_shake_seq),
@@ -622,20 +612,7 @@ pub fn render(
 
         // Vùng thông báo cố định chiều cao để lỗi/busy không đẩy layout.
         let msg_inner: AnyElement = if l.busy {
-            let dot = div()
-                .size(px(6.0))
-                .rounded_full()
-                .bg(pal.accent_fg)
-                .with_animation(
-                    "al-busy-dot",
-                    Animation::new(Duration::from_millis(900))
-                        .repeat()
-                        .with_easing(|d: f32| {
-                            0.35 + 0.65
-                                * (((d * 2.0 * std::f32::consts::PI).sin() * 0.5) + 0.5)
-                        }),
-                    |el, d| el.opacity(d),
-                );
+            let dot = div().size(px(6.0)).rounded_full().bg(pal.accent_fg);
             div()
                 .flex()
                 .items_center()
@@ -650,9 +627,9 @@ pub fn render(
                 .px(px(10.0))
                 .py(px(4.0))
                 .rounded_full()
-                .bg(hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.10 }))
+                .bg(pal.danger_soft)
                 .border_1()
-                .border_color(hexa(0xf05d67, 0.30))
+                .border_color(pal.danger_border)
                 .text_size(px(11.5))
                 .text_color(pal.danger)
                 .child(t(
@@ -662,22 +639,26 @@ pub fn render(
                 ))
                 .into_any_element()
         } else if let Some(err) = l.error.as_ref() {
-            div()
+            let pill = div()
                 .px(px(10.0))
                 .py(px(4.0))
                 .rounded_full()
-                .bg(hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.10 }))
+                .bg(pal.danger_soft)
                 .border_1()
-                .border_color(hexa(0xf05d67, 0.30))
+                .border_color(pal.danger_border)
                 .text_size(px(11.5))
                 .text_color(pal.danger)
-                .child(error_message(lang, err))
-                .with_animation(
+                .child(error_message(lang, err));
+            if reduce_motion {
+                pill.into_any_element()
+            } else {
+                pill.with_animation(
                     ("al-msg", err_tag as usize),
                     Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
                     |el, d| el.opacity(d),
                 )
                 .into_any_element()
+            }
         } else {
             let hint = match mode {
                 Mode::Create => t(
@@ -879,9 +860,9 @@ pub fn render(
             .items_center()
             .justify_center()
             .gap(px(6.0))
-            .bg(hexa(0xf05d67, if pal.is_dark { 0.16 } else { 0.10 }))
+            .bg(pal.danger_soft)
             .border_1()
-            .border_color(hexa(0xf05d67, 0.36))
+            .border_color(pal.danger_border)
             .text_size(px(12.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(pal.danger)
@@ -908,7 +889,7 @@ pub fn render(
         } else {
             confirm_btn = confirm_btn
                 .cursor_pointer()
-                .hover(move |s| s.bg(hexa(0xf05d67, if pal.is_dark { 0.26 } else { 0.16 })))
+                .hover(move |s| s.bg(pal.danger_border))
                 .active(|s| s.opacity(0.8))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
@@ -987,14 +968,14 @@ pub fn render(
                 .px(px(9.0))
                 .py(px(5.0))
                 .rounded(px(8.0))
-                .bg(hexa(0xf05d67, if pal.is_dark { 0.18 } else { 0.12 }))
+                .bg(pal.danger_soft)
                 .border_1()
-                .border_color(hexa(0xf05d67, 0.36))
+                .border_color(pal.danger_border)
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal.danger)
                 .cursor_pointer()
-                .hover(move |s| s.bg(hexa(0xf05d67, if pal.is_dark { 0.28 } else { 0.18 })))
+                .hover(move |s| s.bg(pal.danger_border))
                 .active(|s| s.opacity(0.8))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
@@ -1012,9 +993,9 @@ pub fn render(
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(12.0))
-                    .bg(hexa(0xf59e0b, if pal.is_dark { 0.12 } else { 0.10 }))
+                    .bg(pal.amber_soft)
                     .border_1()
-                    .border_color(hexa(0xf59e0b, 0.32))
+                    .border_color(pal.amber_border)
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -1066,11 +1047,16 @@ pub fn render(
     }
 
     // Hiệu ứng vào thẻ: fade + trồi nhẹ, đổi key theo mode để chuyển bước mượt.
-    let card = card.with_animation(
-        ("al-card-in", mt as usize),
-        Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-        |el, d| el.opacity(d).mt(px((1.0 - d) * 10.0)),
-    );
+    let card: AnyElement = if reduce_motion {
+        card.into_any_element()
+    } else {
+        card.with_animation(
+            ("al-card-in", mt as usize),
+            Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+            |el, d| el.opacity(d).mt(px((1.0 - d) * 10.0)),
+        )
+        .into_any_element()
+    };
 
     let trust_hint = div()
         .mt(px(8.0))
@@ -1115,13 +1101,10 @@ pub fn render(
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(
-                        hexa(
-                            pal.accent_rgb,
-                            if pal.is_dark { 0.13 } else { 0.07 },
-                        ),
+                        pal.accent.alpha(if pal.is_dark { 0.13 } else { 0.07 }),
                         0.0,
                     ),
-                    linear_color_stop(hexa(pal.accent_rgb, 0.0), 1.0),
+                    linear_color_stop(pal.accent.alpha(0.0), 1.0),
                 )),
         )
         .child(
@@ -1133,12 +1116,12 @@ pub fn render(
                 .bottom_0()
                 .bg(linear_gradient(
                     135.0,
-                    linear_color_stop(hexa(0x000000, 0.0), 0.30),
+                    linear_color_stop(pal.scrim.alpha(0.0), 0.30),
                     linear_color_stop(
                         if pal.is_dark {
-                            hexa(0x000000, 0.40)
+                            pal.scrim.alpha(0.40)
                         } else {
-                            hexa(0xffffff, 0.0)
+                            pal.scrim.alpha(0.0)
                         },
                         1.0,
                     ),

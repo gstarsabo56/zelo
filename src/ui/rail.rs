@@ -13,7 +13,6 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::AnimationExt as _;
 use crate::ui::zoom::px;
 use gpui::{AnyElement, App, Entity, SharedString, Window, div};
 use gpui_component::tooltip::Tooltip;
@@ -23,13 +22,13 @@ use crate::app::{AppEvent, AppStore, chat_actions, social_actions};
 use crate::i18n::{Lang, t};
 use crate::ui::common::{count_badge, render_avatar};
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{Palette, hexa, palette};
 
-/// 4 tab thanh điều hướng trái: Tin nhắn · Bạn bè · Thông báo · Thùng rác.
+/// 4 tab thanh điều hướng trái: Tin nhắn · Danh bạ · Thông báo · Thùng rác.
 #[allow(dead_code)]
 pub const RAIL_TABS: &[(usize, &str, &str)] = &[
     (0, "Tin nhắn", "chat"),
-    (1, "Bạn bè", "user-plus"),
+    (1, "Danh bạ", "users"),
     (2, "Thông báo", "bell"),
     (4, "Thùng rác", "trash"),
 ];
@@ -37,9 +36,9 @@ pub const RAIL_TABS: &[(usize, &str, &str)] = &[
 pub fn rail_tab_label(tab: usize, lang: Lang) -> &'static str {
     match tab {
         0 => t(lang, "Tin nhắn", "Messages"),
-        1 => t(lang, "Bạn bè", "Contacts"),
+        1 => t(lang, "Danh bạ", "Contacts"),
         2 => t(lang, "Thông báo", "Notifications"),
-        4 => t(lang, "Tin nhắn thu hồi & Thùng rác", "Recalled & Trash"),
+        4 => t(lang, "Thùng rác", "Trash"),
         _ => t(lang, "Tin nhắn", "Messages"),
     }
 }
@@ -189,7 +188,7 @@ fn rail_nav_btn(
                     .top(px(1.0))
                     .right(px(1.0))
                     .child(
-                        count_badge(label, pal.badge, hex(0xffffff), true)
+                        count_badge(label, pal.badge, pal.badge_fg, true)
                             .border_1()
                             .border_color(pal.rail),
                     ),
@@ -369,7 +368,18 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
             false,
             pal,
             cx,
-        ));
+        ))
+        .child(
+            div()
+                .absolute()
+                .right(px(-1.0))
+                .bottom(px(-1.0))
+                .size(px(10.5))
+                .rounded_full()
+                .bg(pal.online_dot)
+                .border_2()
+                .border_color(pal.rail),
+        );
 
     // Tab 0: Tin nhắn (click đúp vào icon danh sách sẽ cuộn lên đầu danh sách hội thoại)
     let st0 = store.clone();
@@ -407,12 +417,12 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         },
     );
 
-    // Tab 1: Bạn bè
+    // Tab 1: Danh bạ
     let st1 = store.clone();
     let tab_contacts = rail_nav_btn(
         "rail-tab-contacts",
         rail_tab_label(1, lang),
-        IconKind::UserPlus,
+        IconKind::Users,
         20.0,
         13.0,
         current_tab == 1,
@@ -618,11 +628,11 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
 
     if has_update_notice {
         let dot_color = if update_ready {
-            pal.green
+            pal.online_dot
         } else if pal.is_dark {
             pal.accent
         } else {
-            hex(0x34d399)
+            pal.online_dot
         };
         btn_settings = btn_settings.child(
             div()
@@ -630,33 +640,10 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
                 .top(px(5.0))
                 .right(px(5.0))
                 .size(px(9.0))
-                .child(
-                    div()
-                        .absolute()
-                        .rounded_full()
-                        .bg(dot_color)
-                        .with_animation(
-                            ("rail-update-halo", 0u64),
-                            gpui::Animation::new(Duration::from_millis(1500)).repeat(),
-                            |el, d| {
-                                let grow = d * 11.0;
-                                el.w(px(9.0 + grow))
-                                    .h(px(9.0 + grow))
-                                    .left(px(-grow / 2.0))
-                                    .top(px(-grow / 2.0))
-                                    .opacity((1.0 - d) * 0.55)
-                            },
-                        ),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .size(px(9.0))
-                        .rounded_full()
-                        .bg(dot_color)
-                        .border_2()
-                        .border_color(pal.rail),
-                ),
+                .rounded_full()
+                .bg(dot_color)
+                .border_2()
+                .border_color(pal.rail),
         );
     }
 

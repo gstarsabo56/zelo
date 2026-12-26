@@ -18,17 +18,17 @@ use std::time::Duration;
 use gpui::prelude::*;
 use crate::ui::zoom::px;
 use gpui::{
-    Animation, AnimationExt as _, App, AsyncApp, BoxShadow, Context, ElementId, Entity,
-    FontWeight, MouseButton, SharedString, Subscription, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowHandle, WindowKind, WindowOptions, div,
-    linear_color_stop, linear_gradient, point, size,
+    Animation, AnimationExt as _, AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString, Subscription,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowHandle, WindowKind,
+    WindowOptions, div, point, size,
 };
 
 use crate::app::{AppStore, IncomingPopupState, call_actions};
 use crate::i18n::t;
 use crate::ui::common::render_avatar;
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{hex, hexa, palette};
+use crate::ui::theme::palette;
 
 const POPUP_W: f32 = 348.0;
 const CARD_H: f32 = 344.0;
@@ -86,8 +86,10 @@ pub fn is_open() -> bool {
 
 pub struct IncomingCallWindowView {
     store: Entity<AppStore>,
+    focus_handle: FocusHandle,
     popup: IncomingPopupState,
     show_quick_replies: bool,
+    qr_pinned: bool,
     qr_closing: bool,
     qr_anim_gen: u64,
     hover_decline: bool,
@@ -104,6 +106,8 @@ impl IncomingCallWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
         let store_sub = cx.observe(&store, |_, _, cx| cx.notify());
         let zoom_sub = cx.subscribe_in(&store, window, |this, store, event, window, cx| {
             if matches!(event, crate::app::AppEvent::ZoomChanged) {
@@ -117,8 +121,10 @@ impl IncomingCallWindowView {
         });
         Self {
             store,
+            focus_handle,
             popup,
             show_quick_replies: false,
+            qr_pinned: false,
             qr_closing: false,
             qr_anim_gen: 0,
             hover_decline: false,
@@ -135,11 +141,35 @@ impl IncomingCallWindowView {
             self.popup = popup;
             if new_call && (self.show_quick_replies || self.qr_closing) {
                 self.show_quick_replies = false;
+                self.qr_pinned = false;
                 self.qr_closing = false;
                 self.hover_decline = false;
                 self.hover_qr = false;
             }
             cx.notify();
+        }
+    }
+
+    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let mods = &ev.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform {
+            return;
+        }
+        let key = ev.keystroke.key.as_str();
+        if key.eq_ignore_ascii_case("enter") {
+            cx.stop_propagation();
+            if self.popup.is_group {
+                call_actions::group_accept(self.store.clone(), cx);
+            } else {
+                call_actions::call_accept(self.store.clone(), cx);
+            }
+        } else if key.eq_ignore_ascii_case("escape") {
+            cx.stop_propagation();
+            if self.popup.is_group {
+                call_actions::group_decline(self.store.clone(), cx);
+            } else {
+                call_actions::call_decline(self.store.clone(), cx);
+            }
         }
     }
 
@@ -176,6 +206,17 @@ impl IncomingCallWindowView {
             cx.notify();
         } else {
             if !self.show_quick_replies || self.qr_closing {
+                return;
+            }
+            self.qr_pinned = false;
+            if cx.reduce_motion() {
+                self.show_quick_replies = false;
+                self.qr_closing = false;
+                #[cfg(not(target_os = "linux"))]
+                {
+                    window.resize(size(px(POPUP_W), px(CARD_H)));
+                }
+                cx.notify();
                 return;
             }
             self.qr_closing = true;
@@ -226,13 +267,23 @@ impl IncomingCallWindowView {
                     .timer(Duration::from_millis(320))
                     .await;
                 let _ = weak.update_in(cx, |this, window, cx| {
-                    if this.qr_leave_gen == gen && !this.hover_decline && !this.hover_qr {
+                    if this.qr_leave_gen == gen
+                        && !this.qr_pinned
+                        && !this.hover_decline
+                        && !this.hover_qr
+                    {
                         this.set_quick_replies_open(false, window, cx);
                     }
                 });
             })
             .detach();
         }
+    }
+}
+
+impl Focusable for IncomingCallWindowView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -249,6 +300,7 @@ impl Render for IncomingCallWindowView {
             )
         };
         let pal = palette(&theme);
+        let reduce_motion = cx.reduce_motion();
         let p = self.popup.clone();
 
         let replies: Vec<String> = if !cfg_qr_enabled {
@@ -305,9 +357,9 @@ impl Render for IncomingCallWindowView {
                     .px(px(11.0))
                     .py(px(4.0))
                     .rounded_full()
-                    .bg(hexa(0xffffff, 0.08))
+                    .bg(pal.accent_soft)
                     .border_1()
-                    .border_color(hexa(0xffffff, 0.12))
+                    .border_color(pal.accent_border)
                     .child(icon(
                         if p.video {
                             IconKind::Video
@@ -315,13 +367,13 @@ impl Render for IncomingCallWindowView {
                             IconKind::Phone
                         },
                         13.0,
-                        hex(0xcfe4ff),
+                        pal.accent_fg,
                     ))
                     .child(
                         div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hex(0xcfe4ff))
+                            .text_color(pal.accent_fg)
                             .child(badge_text),
                     ),
             )
@@ -330,10 +382,10 @@ impl Render for IncomingCallWindowView {
                     .id("inc-win-close")
                     .size(px(28.0))
                     .rounded_full()
-                    .bg(hexa(0xffffff, 0.07))
+                    .bg(pal.surface2)
                     .border_1()
-                    .border_color(hexa(0xffffff, 0.10))
-                    .hover(|s| s.bg(hexa(0xffffff, 0.18)))
+                    .border_color(pal.border)
+                    .hover(move |s| s.bg(pal.surface3))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -347,10 +399,36 @@ impl Render for IncomingCallWindowView {
                             call_actions::call_decline(st_close.clone(), cx);
                         }
                     })
-                    .child(icon(IconKind::Close, 14.0, hex(0xcfe0f5))),
+                    .child(icon(IconKind::Close, 14.0, pal.text2)),
             );
 
-        // Thân thẻ căn giữa với avatar 84px + 2 vòng halo xanh dịu chuẩn bản `main`
+        // Thân thẻ căn giữa với avatar 84px + 2 vòng halo màu chủ đạo (tôn trọng reduce_motion).
+        let halo_inner = div()
+            .p(px(5.0))
+            .rounded_full()
+            .bg(pal.accent.alpha(0.14))
+            .child(
+                div()
+                    .p(px(4.0))
+                    .rounded_full()
+                    .bg(pal.accent.alpha(0.24))
+                    .child(av),
+            );
+        let halo_el: AnyElement = if reduce_motion {
+            halo_inner.into_any_element()
+        } else {
+            halo_inner
+                .with_animation(
+                    "inc-caller-halo-outer",
+                    Animation::new(Duration::from_millis(1450)).repeat(),
+                    |el, delta| {
+                        let wave = (delta * std::f32::consts::PI).sin();
+                        el.opacity(0.76 + 0.24 * wave)
+                    },
+                )
+                .into_any_element()
+        };
+
         let caller_block = div()
             .w_full()
             .flex()
@@ -358,27 +436,7 @@ impl Render for IncomingCallWindowView {
             .items_center()
             .gap(px(6.0))
             .py(px(2.0))
-            .child(
-                div()
-                    .p(px(5.0))
-                    .rounded_full()
-                    .bg(hexa(0x2e8fff, 0.14))
-                    .with_animation(
-                        "inc-caller-halo-outer",
-                        Animation::new(Duration::from_millis(1450)).repeat(),
-                        |el, delta| {
-                            let wave = (delta * std::f32::consts::PI).sin();
-                            el.opacity(0.76 + 0.24 * wave)
-                        },
-                    )
-                    .child(
-                        div()
-                            .p(px(4.0))
-                            .rounded_full()
-                            .bg(hexa(0x3d9eff, 0.24))
-                            .child(av),
-                    ),
-            )
+            .child(halo_el)
             .child(
                 div()
                     .max_w_full()
@@ -386,7 +444,7 @@ impl Render for IncomingCallWindowView {
                     .pt(px(2.0))
                     .text_size(px(17.0))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(hex(0xffffff))
+                    .text_color(pal.text)
                     .text_center()
                     .truncate()
                     .child(p.name.clone()),
@@ -394,21 +452,20 @@ impl Render for IncomingCallWindowView {
             .child(
                 div()
                     .text_size(px(12.5))
-                    .text_color(hex(0x8eb7eb))
+                    .text_color(pal.accent_fg)
                     .text_center()
                     .child(t(lang, "Đang đổ chuông…", "Ringing…")),
             );
 
         // Hàng nút điều khiển cuộc gọi đến:
-        // - 1-1 Video: Không mở camera (50px soft) | Trả lời video (54px xanh lá) | Từ chối (54px đỏ, hover mở nhắn nhanh)
-        // - 1-1 Thoại: Trả lời (54px xanh lá) | Từ chối (54px đỏ, hover mở nhắn nhanh)
-        // - Nhóm: Tham gia (54px xanh lá) | Từ chối (54px đỏ)
+        // - 1-1 Video: Không mở camera | Trả lời video | Từ chối | Nhắn nhanh (khi bật)
+        // - 1-1 Thoại / Nhóm: Trả lời / Tham gia | Từ chối | Nhắn nhanh (khi bật)
         let mut actions = div()
             .w_full()
             .flex()
             .items_start()
             .justify_center()
-            .gap(px(22.0));
+            .gap(px(if has_qr && p.video && !p.is_group { 14.0 } else { 20.0 }));
 
         if p.video && !p.is_group {
             actions = actions.child(
@@ -423,10 +480,10 @@ impl Render for IncomingCallWindowView {
                             .id("inc-btn-nocam")
                             .size(px(50.0))
                             .rounded_full()
-                            .bg(hexa(0xffffff, 0.11))
+                            .bg(pal.surface2)
                             .border_1()
-                            .border_color(hexa(0xffffff, 0.16))
-                            .hover(|s| s.bg(hexa(0xffffff, 0.22)))
+                            .border_color(pal.border_strong)
+                            .hover(move |s| s.bg(pal.surface3))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -436,20 +493,20 @@ impl Render for IncomingCallWindowView {
                                 cx.stop_propagation();
                                 call_actions::call_accept_opts(st_nocam.clone(), true, cx);
                             })
-                            .child(icon(IconKind::CameraOff, 21.0, hex(0xeef5ff))),
+                            .child(icon(IconKind::CameraOff, 21.0, pal.text)),
                     )
                     .child(
                         div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(hex(0xb7d2f2))
+                            .text_color(pal.text2)
                             .whitespace_nowrap()
                             .child(t(lang, "Không mở cam", "No camera")),
                     ),
             );
         }
 
-        // Nút Trả lời / Tham gia (54px xanh lá gradient + bóng phát sáng)
+        // Nút Trả lời / Tham gia (54px xanh lá + bóng phát sáng)
         let accept_label = if p.is_group {
             t(lang, "Tham gia", "Join")
         } else if p.video {
@@ -468,25 +525,15 @@ impl Render for IncomingCallWindowView {
                         .id("inc-btn-accept")
                         .size(px(54.0))
                         .rounded_full()
-                        .bg(linear_gradient(
-                            180.0,
-                            linear_color_stop(hex(0x2ee070), 0.0),
-                            linear_color_stop(hex(0x15a34a), 1.0),
-                        ))
+                        .bg(pal.green)
                         .shadow(vec![BoxShadow {
-                            color: hexa(0x16a34a, 0.42),
+                            color: pal.green.alpha(0.38),
                             offset: point(px(0.0), px(6.0)),
                             blur_radius: px(16.0),
                             spread_radius: px(0.0),
                             inset: false,
                         }])
-                        .hover(|s| {
-                            s.bg(linear_gradient(
-                                180.0,
-                                linear_color_stop(hex(0x3df080), 0.0),
-                                linear_color_stop(hex(0x19b854), 1.0),
-                            ))
-                        })
+                        .hover(move |s| s.bg(pal.online_dot))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -507,20 +554,20 @@ impl Render for IncomingCallWindowView {
                                 IconKind::Phone
                             },
                             22.0,
-                            hex(0xffffff),
+                            pal.badge_fg,
                         )),
                 )
                 .child(
                     div()
                         .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(hex(0xb7d2f2))
+                        .text_color(pal.text2)
                         .whitespace_nowrap()
                         .child(accept_label),
                 ),
         );
 
-        // Nút Từ chối (54px đỏ gradient + bóng phát sáng; rê chuột để mở Nhắn nhanh cho cả 1-1 & Nhóm)
+        // Nút Từ chối (54px đỏ + bóng phát sáng; rê chuột mở Nhắn nhanh)
         let mut decline_col = div()
             .id("inc-reject-wrap")
             .flex()
@@ -544,25 +591,15 @@ impl Render for IncomingCallWindowView {
                     .id("inc-btn-decline")
                     .size(px(54.0))
                     .rounded_full()
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(hex(0xff5663), 0.0),
-                        linear_color_stop(hex(0xd92234), 1.0),
-                    ))
+                    .bg(pal.danger)
                     .shadow(vec![BoxShadow {
-                        color: hexa(0xd92234, 0.40),
+                        color: pal.danger.alpha(0.38),
                         offset: point(px(0.0), px(6.0)),
                         blur_radius: px(16.0),
                         spread_radius: px(0.0),
                         inset: false,
                     }])
-                    .hover(|s| {
-                        s.bg(linear_gradient(
-                            180.0,
-                            linear_color_stop(hex(0xff6e7a), 0.0),
-                            linear_color_stop(hex(0xeb3042), 1.0),
-                        ))
-                    })
+                    .hover(move |s| s.bg(pal.badge))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -576,17 +613,77 @@ impl Render for IncomingCallWindowView {
                             call_actions::call_decline(st_decline.clone(), cx);
                         }
                     })
-                    .child(icon(IconKind::PhoneOff, 22.0, hex(0xffffff))),
+                    .child(icon(IconKind::PhoneOff, 22.0, pal.badge_fg)),
             )
             .child(
                 div()
                     .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(hex(0xb7d2f2))
+                    .text_color(pal.text2)
                     .whitespace_nowrap()
                     .child(t(lang, "Từ chối", "Decline")),
             );
         actions = actions.child(decline_col);
+
+        // Nút bật/tắt Nhắn nhanh rõ ràng bằng click (không phụ thuộc riêng hover).
+        if has_qr {
+            let qr_open = self.show_quick_replies && !self.qr_closing;
+            actions = actions.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .pt(px(2.0))
+                    .child(
+                        div()
+                            .id("inc-btn-quick-reply")
+                            .size(px(50.0))
+                            .rounded_full()
+                            .bg(if qr_open { pal.accent_soft } else { pal.surface2 })
+                            .border_1()
+                            .border_color(if qr_open {
+                                pal.accent_border
+                            } else {
+                                pal.border_strong
+                            })
+                            .hover(move |s| {
+                                s.bg(if qr_open { pal.accent_soft } else { pal.surface3 })
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                let currently_open = this.show_quick_replies && !this.qr_closing;
+                                if currently_open {
+                                    this.qr_pinned = false;
+                                    this.hover_decline = false;
+                                    this.hover_qr = false;
+                                    this.set_quick_replies_open(false, window, cx);
+                                } else {
+                                    this.qr_pinned = true;
+                                    this.set_quick_replies_open(true, window, cx);
+                                }
+                            }))
+                            .child(icon(
+                                IconKind::Chat,
+                                20.0,
+                                if qr_open { pal.accent_fg } else { pal.text },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if qr_open { pal.accent_fg } else { pal.text2 })
+                            .whitespace_nowrap()
+                            .child(t(lang, "Nhắn nhanh", "Reply")),
+                    ),
+            );
+        }
 
         let card = div()
             .w(px(POPUP_W))
@@ -595,13 +692,9 @@ impl Render for IncomingCallWindowView {
             .px(px(20.0))
             .pt(px(16.0))
             .pb(px(22.0))
-            .bg(linear_gradient(
-                162.0,
-                linear_color_stop(hex(0x142648), 0.0),
-                linear_color_stop(hex(0x080f1d), 1.0),
-            ))
+            .bg(pal.surface)
             .border_1()
-            .border_color(hexa(0x76b8ff, 0.36))
+            .border_color(pal.border_strong)
             .rounded(px(20.0))
             .overflow_hidden()
             .flex()
@@ -613,6 +706,9 @@ impl Render for IncomingCallWindowView {
             .child(actions);
 
         let mut stack = div()
+            .id("inc-call-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
             .font_family(crate::ui::theme::current_ui_font_family())
             .bg(gpui::transparent_black())
@@ -631,9 +727,9 @@ impl Render for IncomingCallWindowView {
                 .px(px(10.0))
                 .py(px(10.0))
                 .rounded(px(14.0))
-                .bg(hex(0x0e192f))
+                .bg(pal.surface)
                 .border_1()
-                .border_color(hexa(0x76b8ff, 0.34))
+                .border_color(pal.border_strong)
                 .flex()
                 .flex_col()
                 .gap(px(5.0))
@@ -644,12 +740,12 @@ impl Render for IncomingCallWindowView {
                         .gap(px(6.0))
                         .px(px(3.0))
                         .pb(px(3.0))
-                        .child(icon(IconKind::Chat, 12.0, hex(0x8eb7eb)))
+                        .child(icon(IconKind::Chat, 12.0, pal.muted))
                         .child(
                             div()
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(hex(0x8eb7eb))
+                                .text_color(pal.muted)
                                 .child(t(
                                     lang,
                                     "Từ chối & gửi tin nhắn nhanh",
@@ -671,12 +767,12 @@ impl Render for IncomingCallWindowView {
                         .flex_shrink_0()
                         .px(px(11.0))
                         .rounded(px(10.0))
-                        .bg(hexa(0xffffff, 0.05))
+                        .bg(pal.surface2)
                         .border_1()
-                        .border_color(hexa(0xffffff, 0.08))
-                        .hover(|s| {
-                            s.bg(hexa(0x3a92ff, 0.24))
-                                .border_color(hexa(0x60afff, 0.45))
+                        .border_color(pal.border)
+                        .hover(move |s| {
+                            s.bg(pal.accent_soft)
+                                .border_color(pal.accent_border)
                         })
                         .flex()
                         .items_center()
@@ -698,10 +794,10 @@ impl Render for IncomingCallWindowView {
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(12.0))
-                                .text_color(hex(0xe6f0ff))
+                                .text_color(pal.text)
                                 .child(msg.clone()),
                         )
-                        .child(icon(IconKind::Send, 13.0, hex(0x93c5fd))),
+                        .child(icon(IconKind::Send, 13.0, pal.accent_fg)),
                 );
             }
 
@@ -717,6 +813,22 @@ impl Render for IncomingCallWindowView {
                 Duration::from_millis(210)
             };
 
+            let qr_body: AnyElement = if reduce_motion {
+                qr_card.into_any_element()
+            } else {
+                qr_card
+                    .with_animation(
+                        anim_id,
+                        Animation::new(anim_dur),
+                        move |el, delta| {
+                            let ease = 1.0 - (1.0 - delta).powi(3);
+                            let p = if closing { 1.0 - ease } else { ease };
+                            el.opacity(p).mt(px(-10.0 * (1.0 - p)))
+                        },
+                    )
+                    .into_any_element()
+            };
+
             // Wrapper cầu nối hover `pt(QR_GAP)` để rê chuột từ nút Từ chối xuống popover không bị rớt hover.
             let qr_bridge = div()
                 .id("inc-qr-panel")
@@ -730,15 +842,7 @@ impl Render for IncomingCallWindowView {
                         this.on_qr_hover_change(false, true, window, cx);
                     }
                 }))
-                .child(qr_card.with_animation(
-                    anim_id,
-                    Animation::new(anim_dur),
-                    move |el, delta| {
-                        let ease = 1.0 - (1.0 - delta).powi(3);
-                        let p = if closing { 1.0 - ease } else { ease };
-                        el.opacity(p).mt(px(-10.0 * (1.0 - p)))
-                    },
-                ));
+                .child(qr_body);
 
             stack = stack.child(qr_bridge);
         }

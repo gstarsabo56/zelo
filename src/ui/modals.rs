@@ -160,6 +160,7 @@ pub struct GlobalModalsView {
     // ConfirmThreadModal (tuỳ chọn khi rời nhóm)
     leave_silent: bool,
     leave_delete_chat: bool,
+    last_autofocused_modal: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -561,6 +562,7 @@ impl GlobalModalsView {
             label_saving: false,
             leave_silent: false,
             leave_delete_chat: true,
+            last_autofocused_modal: None,
             _subs: subs,
         }
     }
@@ -5165,6 +5167,32 @@ impl Render for GlobalModalsView {
                     i.set_placeholder(t(lang, "Tìm nhóm…", "Search groups…"), window, cx);
                 });
             });
+        }
+
+        let active_autofocus: Option<(&'static str, Entity<InputState>)> =
+            if !forward_indices.is_empty() || forward_media.is_some() {
+                Some(("forward", self.forward_search_input.clone()))
+            } else if poll_modal_open {
+                Some(("poll", self.poll_question_input.clone()))
+            } else if add_to_group_for.is_some() {
+                Some(("add_to_group", self.atg_search_input.clone()))
+            } else if reminder_modal_open {
+                Some(("reminder", self.rem_create_input.clone()))
+            } else if todo_modal_open {
+                Some(("todo", self.todo_create_input.clone()))
+            } else if label_manager_open {
+                Some(("label_manager", self.label_name_input.clone()))
+            } else {
+                None
+            };
+        let next_autofocus_key = active_autofocus.as_ref().map(|(k, _)| *k);
+        if next_autofocus_key != self.last_autofocused_modal {
+            self.last_autofocused_modal = next_autofocus_key;
+            if let Some((_, input)) = active_autofocus {
+                cx.defer_in(window, move |_, window, cx| {
+                    input.update(cx, |i, cx| i.focus(window, cx));
+                });
+            }
         }
 
         let mut layers: Vec<AnyElement> = Vec::new();

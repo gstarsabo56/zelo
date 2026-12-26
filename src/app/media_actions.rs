@@ -25,6 +25,176 @@ fn pack_inflight(cat: i64) -> Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+/// Xoay vòng tốc độ phát tin nhắn thoại: `1.0x -> 1.5x -> 2.0x -> 1.0x`.
+pub fn voice_speed_cycle(current: f32) -> f32 {
+    if !current.is_finite() || current < 1.25 {
+        1.5
+    } else if current < 1.75 {
+        2.0
+    } else {
+        1.0
+    }
+}
+
+/// Nhãn hiển thị ngắn gọn cho tốc độ phát tin nhắn thoại (`1x` / `1.5x` / `2x`).
+pub fn format_voice_speed(speed: f32) -> &'static str {
+    if !speed.is_finite() || speed < 1.25 {
+        "1x"
+    } else if speed < 1.75 {
+        "1.5x"
+    } else {
+        "2x"
+    }
+}
+
+/// Bắt đầu (hoặc khởi động lại ở tốc độ hiện tại) việc phát tin nhắn thoại từ `play_url`.
+pub fn start_voice_playback(
+    store: Entity<AppStore>,
+    play_url: String,
+    msg_id: String,
+    cx: &mut App,
+) {
+    crate::system::sound::stop_preview();
+    let (request, session_gen, speed) = store.update(cx, |s, cx| {
+        s.playing_voice_request = s.playing_voice_request.wrapping_add(1);
+        s.playing_voice_url = Some(play_url.clone());
+        s.playing_voice_started_at = None;
+        cx.notify();
+        (
+            s.playing_voice_request,
+            s.session_gen,
+            s.voice_playback_speed,
+        )
+    });
+    let st_bg = store.clone();
+    let u_dl = play_url.clone();
+    let u_timer = play_url;
+    // Để kho media giữ đuôi từ URL; VoiceSource::prepare sẽ nhận diện định dạng theo magic bytes.
+    let hint = format!(
+        "voice-{}",
+        if msg_id.is_empty() { "clip" } else { &msg_id }
+    );
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let res = spawn_bg(async move {
+            let source = crate::system::voice::VoiceSource::parse(&u_dl)?;
+            let path = api::save_media(&source.download_url, &hint).await?;
+            source.prepare(std::path::Path::new(&path))
+        })
+        .await;
+        match res {
+            Ok(Ok(clip)) => {
+                let still_active = st_bg.read_with(cx, |s, _| {
+                    s.session_gen == session_gen
+                        && s.playing_voice_request == request
+                        && s.playing_voice_url.as_deref() == Some(u_timer.as_str())
+                });
+                if !still_active {
+                    return;
+                }
+                let clip_path = clip.path().to_path_buf();
+                let play_res = spawn_bg(async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::system::sound::play_preview_checked_with_speed(&clip_path, speed)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                let playback_gen = match play_res {
+                    Ok(gen) => gen,
+                    Err(err) => {
+                        st_bg.update(cx, |s, cx| {
+                            if s.session_gen != session_gen
+                                || s.playing_voice_request != request
+                                || s.playing_voice_url.as_deref() != Some(u_timer.as_str())
+                            {
+                                return;
+                            }
+                            s.playing_voice_url = None;
+                            s.playing_voice_started_at = None;
+                            s.show_toast(err, true, cx);
+                        });
+                        return;
+                    }
+                };
+                let still_active = st_bg.read_with(cx, |s, _| {
+                    s.session_gen == session_gen
+                        && s.playing_voice_request == request
+                        && s.playing_voice_url.as_deref() == Some(u_timer.as_str())
+                });
+                if !still_active {
+                    if crate::system::sound::preview_generation() == playback_gen {
+                        crate::system::sound::stop_preview();
+                    }
+                    return;
+                }
+                let started = std::time::Instant::now();
+                st_bg.update(cx, |s, cx| {
+                    s.playing_voice_started_at = Some(started);
+                    cx.notify();
+                });
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(50))
+                        .await;
+                    let still_active = st_bg.read_with(cx, |s, _| {
+                        s.session_gen == session_gen
+                            && s.playing_voice_request == request
+                            && s.playing_voice_url.as_deref() == Some(u_timer.as_str())
+                    });
+                    if !still_active {
+                        if crate::system::sound::preview_generation() == playback_gen {
+                            crate::system::sound::stop_preview();
+                        }
+                        break;
+                    }
+                    let running = crate::system::sound::preview_generation() == playback_gen
+                        && crate::system::sound::preview_is_playing();
+                    st_bg.update(cx, |s, cx| {
+                        if !running {
+                            s.playing_voice_url = None;
+                            s.playing_voice_started_at = None;
+                        }
+                        cx.notify();
+                    });
+                    if !running {
+                        break;
+                    }
+                }
+                drop(clip);
+            }
+            Ok(Err(e)) => {
+                st_bg.update(cx, |s, cx| {
+                    if s.session_gen != session_gen
+                        || s.playing_voice_request != request
+                        || s.playing_voice_url.as_deref() != Some(u_timer.as_str())
+                    {
+                        return;
+                    }
+                    s.playing_voice_url = None;
+                    s.playing_voice_started_at = None;
+                    s.show_toast(e, true, cx);
+                });
+            }
+            Err(e) => {
+                st_bg.update(cx, |s, cx| {
+                    if s.session_gen != session_gen
+                        || s.playing_voice_request != request
+                        || s.playing_voice_url.as_deref() != Some(u_timer.as_str())
+                    {
+                        return;
+                    }
+                    s.playing_voice_url = None;
+                    s.playing_voice_started_at = None;
+                    s.show_toast(e.to_string(), true, cx);
+                });
+            }
+        }
+    })
+    .detach();
+}
+
 /// Dừng phát tin nhắn thoại đang chạy (nếu có); trả về `true` nếu đã dừng phát.
 pub fn voice_stop(store: &Entity<AppStore>, cx: &mut App) -> bool {
     let was_playing = store.update(cx, |s, cx| {
@@ -734,4 +904,27 @@ pub fn send_sticker_now(store: Entity<AppStore>, sid: i64, cat: i64, kind: i64, 
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_voice_speed, voice_speed_cycle};
+
+    #[test]
+    fn voice_speed_cycles_cleanly() {
+        let s1 = voice_speed_cycle(1.0);
+        assert_eq!(s1, 1.5);
+        assert_eq!(format_voice_speed(s1), "1.5x");
+
+        let s2 = voice_speed_cycle(s1);
+        assert_eq!(s2, 2.0);
+        assert_eq!(format_voice_speed(s2), "2x");
+
+        let s3 = voice_speed_cycle(s2);
+        assert_eq!(s3, 1.0);
+        assert_eq!(format_voice_speed(s3), "1x");
+
+        assert_eq!(voice_speed_cycle(f32::NAN), 1.5);
+        assert_eq!(format_voice_speed(f32::NAN), "1x");
+    }
 }

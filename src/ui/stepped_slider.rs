@@ -9,8 +9,8 @@ use crate::ui::zoom::{logical, px};
 use gpui::prelude::*;
 use gpui::{
     canvas, deferred, div, point, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId,
-    FontFeatures, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Window,
+    FocusHandle, FontFeatures, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Window,
 };
 use std::rc::Rc;
 use std::time::Instant;
@@ -19,6 +19,7 @@ pub use track::Scale;
 type OnChange = Rc<dyn Fn(i16, &mut App)>;
 
 struct SliderModel {
+    focus_handle: FocusHandle,
     pos: f32,
     vel: f32,
     target_pos: f32,
@@ -39,6 +40,14 @@ struct SliderModel {
 impl SliderModel {
     fn last(&self) -> usize {
         self.steps.len().saturating_sub(1)
+    }
+
+    fn snap_immediately(&mut self) {
+        let last_f = self.last() as f32;
+        self.pos = self.target_pos.clamp(0.0, last_f);
+        self.vel = 0.0;
+        self.plump = 0.0;
+        self.last_tick = None;
     }
 
     fn step_physics(&mut self) -> bool {
@@ -323,11 +332,13 @@ fn render_slider(
             return div().into_any_element();
         }
 
+        let reduce_motion = cx.reduce_motion();
         let reset_idx = nearest(steps, default);
-        let model = window.use_keyed_state(id.clone(), cx, |_, _: &mut Context<SliderModel>| {
+        let model = window.use_keyed_state(id.clone(), cx, |_, cx: &mut Context<SliderModel>| {
             let init_idx = nearest(steps, value);
             let pos = position(steps, value);
             SliderModel {
+                focus_handle: cx.focus_handle(),
                 pos,
                 vel: 0.0,
                 target_pos: pos,
@@ -346,35 +357,44 @@ fn render_slider(
             }
         });
 
-        let (idx, pos, plump, dragging, track_w, needs_frame) = model.update(cx, |m, _| {
-            m.on_change = on_change.clone();
-            m.steps = steps;
-            m.default_idx = reset_idx;
-            m.release_only = release_only;
-            m.disabled = disabled;
-            if disabled && m.dragging {
-                m.dragging = false;
-                m.target_pos = m.locked_idx as f32;
-            }
-            if m.last_external != value {
-                m.last_external = value;
-                m.editor = None;
-                if !m.dragging {
-                    m.locked_idx = nearest(steps, value);
-                    m.target_pos = position(steps, value);
-                    m.plump = 0.85;
+        let (focus_handle, idx, pos, plump, dragging, track_w, needs_frame) =
+            model.update(cx, |m, _| {
+                m.on_change = on_change.clone();
+                m.steps = steps;
+                m.default_idx = reset_idx;
+                m.release_only = release_only;
+                m.disabled = disabled;
+                if disabled && m.dragging {
+                    m.dragging = false;
+                    m.target_pos = m.locked_idx as f32;
                 }
-            }
-            let needs_frame = m.step_physics();
-            (
-                m.locked_idx.min(steps.len() - 1),
-                m.pos,
-                m.plump,
-                m.dragging,
-                logical(m.track_bounds.size.width),
-                needs_frame,
-            )
-        });
+                if m.last_external != value {
+                    m.last_external = value;
+                    m.editor = None;
+                    if !m.dragging {
+                        m.locked_idx = nearest(steps, value);
+                        m.target_pos = position(steps, value);
+                        m.plump = if reduce_motion { 0.0 } else { 0.85 };
+                    }
+                }
+                let needs_frame = if reduce_motion {
+                    m.snap_immediately();
+                    false
+                } else {
+                    m.step_physics()
+                };
+                (
+                    m.focus_handle.clone(),
+                    m.locked_idx.min(steps.len() - 1),
+                    m.pos,
+                    m.plump,
+                    m.dragging,
+                    logical(m.track_bounds.size.width),
+                    needs_frame,
+                )
+            });
+
+        let is_focused = !disabled && focus_handle.is_focused(window);
 
         if needs_frame {
             window.request_animation_frame();
@@ -398,6 +418,7 @@ fn render_slider(
         };
 
         let model_paint = model.clone();
+        let model_keys = model.clone();
         let model_reset = model.clone();
         let model_edit = model.clone();
 
@@ -475,6 +496,14 @@ fn render_slider(
             .child(
                 div()
                     .relative()
+                    .track_focus(&focus_handle)
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(if is_focused {
+                        pal.accent
+                    } else {
+                        gpui::transparent_black()
+                    })
                     // Align the first dot with the leading edge of the settings controls.
                     // Compact không trừ margin âm để chấm nằm cân đối trong khung cấp sẵn.
                     .when(inline && !compact, |track| {
@@ -485,7 +514,49 @@ fn render_slider(
                     .h(px(if compact { 28.0 } else { 36.0 }))
                     .flex()
                     .items_center()
-                    .when(!disabled, |d| d.cursor_pointer())
+                    .when(!disabled, |d| {
+                        d.cursor_pointer().on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                            let mods = &ev.keystroke.modifiers;
+                            if mods.control || mods.alt || mods.platform {
+                                return;
+                            }
+                            let key = ev.keystroke.key.as_str();
+                            let reduce = cx.reduce_motion();
+                            let (handled, emit) = model_keys.update(cx, |m, _| {
+                                if m.disabled || m.last() == 0 {
+                                    return (false, None);
+                                }
+                                let next = if key.eq_ignore_ascii_case("left")
+                                    || key.eq_ignore_ascii_case("down")
+                                {
+                                    m.locked_idx.saturating_sub(1)
+                                } else if key.eq_ignore_ascii_case("right")
+                                    || key.eq_ignore_ascii_case("up")
+                                {
+                                    (m.locked_idx + 1).min(m.last())
+                                } else if key.eq_ignore_ascii_case("home") {
+                                    0
+                                } else if key.eq_ignore_ascii_case("end") {
+                                    m.last()
+                                } else {
+                                    return (false, None);
+                                };
+                                m.dragging = false;
+                                let emit = m.lock_to(next, true);
+                                if reduce {
+                                    m.snap_immediately();
+                                }
+                                (true, emit)
+                            });
+                            if let Some((cb, val)) = emit {
+                                cb(val, cx);
+                            }
+                            if handled {
+                                cx.stop_propagation();
+                                window.refresh();
+                            }
+                        })
+                    })
                     .children(drag_tooltip)
                     .child(
                         canvas(
@@ -506,18 +577,32 @@ fn render_slider(
                                         {
                                             return;
                                         }
-                                        let (handled, emit) = m_down.update(cx, |m, _| {
+                                        let reduce = cx.reduce_motion();
+                                        let (handled, focus_h, emit) = m_down.update(cx, |m, _| {
                                             if m.disabled {
-                                                return (false, None);
+                                                return (false, None, None);
                                             }
+                                            let fh = Some(m.focus_handle.clone());
                                             if ev.click_count >= 2 {
                                                 m.dragging = false;
-                                                (true, m.lock_to(m.default_idx, true))
+                                                let emit = m.lock_to(m.default_idx, true);
+                                                if reduce {
+                                                    m.snap_immediately();
+                                                }
+                                                (true, fh, emit)
                                             } else {
                                                 m.dragging = true;
-                                                (true, m.pointer_update(logical(ev.position.x)))
+                                                let emit = m.pointer_update(logical(ev.position.x));
+                                                if reduce {
+                                                    m.target_pos = m.locked_idx as f32;
+                                                    m.snap_immediately();
+                                                }
+                                                (true, fh, emit)
                                             }
                                         });
+                                        if let Some(fh) = focus_h {
+                                            fh.focus(window, cx);
+                                        }
                                         if let Some((cb, val)) = emit {
                                             cb(val, cx);
                                         }
@@ -535,11 +620,17 @@ fn render_slider(
                                         if phase != DispatchPhase::Bubble {
                                             return;
                                         }
+                                        let reduce = cx.reduce_motion();
                                         let (moved, emit) = m_move.update(cx, |m, _| {
                                             if !m.dragging || m.disabled {
                                                 return (false, None);
                                             }
-                                            (true, m.pointer_update(logical(ev.position.x)))
+                                            let emit = m.pointer_update(logical(ev.position.x));
+                                            if reduce {
+                                                m.target_pos = m.locked_idx as f32;
+                                                m.snap_immediately();
+                                            }
+                                            (true, emit)
                                         });
                                         if let Some((cb, val)) = emit {
                                             cb(val, cx);
@@ -559,13 +650,18 @@ fn render_slider(
                                         {
                                             return;
                                         }
+                                        let reduce = cx.reduce_motion();
                                         let (ended, emit) = m_up.update(cx, |m, _| {
                                             if !m.dragging {
                                                 return (false, None);
                                             }
                                             m.dragging = false;
                                             m.target_pos = m.locked_idx as f32;
-                                            m.plump = m.plump.max(0.6);
+                                            if reduce {
+                                                m.snap_immediately();
+                                            } else {
+                                                m.plump = m.plump.max(0.6);
+                                            }
                                             let emit = if m.release_only && !m.disabled {
                                                 Some((m.on_change.clone(), m.steps[m.locked_idx]))
                                             } else {

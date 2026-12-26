@@ -5741,6 +5741,7 @@ impl Render for SidebarView {
                     .flex_shrink_0()
                     .px(px(12.0))
                     .py(px(8.0))
+                    .when(is_mobile, |d| d.pb(px(84.0)))
                     .bg(pal.surface)
                     .border_t_1()
                     .border_color(pal.border)

@@ -168,6 +168,8 @@ pub struct RootShell {
     #[cfg(target_os = "windows")]
     last_caption_theme: (String, bool),
     last_primary: String,
+    last_oled_dark: bool,
+    last_ui_font: String,
     raw_nav_hovered: bool,
     nav_hovered: bool,
     droplet_hovered: bool,
@@ -370,16 +372,20 @@ impl RootShell {
             }
         }));
 
-        let (initial_theme, initial_primary, initial_drop_y, initial_collapsed) = {
+        let (initial_theme, initial_primary, initial_oled, initial_ui_font, initial_drop_y, initial_collapsed) = {
             let s = store.read(cx);
             (
                 s.shell_settings.theme.clone(),
                 s.shell_settings.primary_color.clone(),
+                s.shell_settings.oled_dark,
+                s.shell_settings.font_family.clone(),
                 s.shell_settings.sidebar_droplet_y_ratio.clamp(0.12, 0.88),
                 s.desktop_sidebar_collapsed,
             )
         };
         let initial_dock_p = if initial_collapsed { 0.0 } else { 1.0 };
+        theme::set_oled_dark(initial_oled);
+        theme::set_ui_font_pref(&initial_ui_font);
         theme::set_primary_color(&initial_primary);
         theme::sync_window_appearance(window.appearance());
         theme::sync_gpui_component_theme(&initial_theme, Some(window), cx);
@@ -427,6 +433,8 @@ impl RootShell {
             last_caption_theme,
             last_theme: initial_theme,
             last_primary: initial_primary,
+            last_oled_dark: initial_oled,
+            last_ui_font: initial_ui_font,
             raw_nav_hovered: false,
             nav_hovered: false,
             droplet_hovered: false,
@@ -1232,6 +1240,25 @@ impl RootShell {
                 return;
             }
         }
+        // Trên màn hình đăng nhập QR, bấm phím `r` để làm mới mã QR khi không bận.
+        if key.eq_ignore_ascii_case("r")
+            && !mods.control
+            && !mods.platform
+            && !mods.alt
+            && !mods.shift
+        {
+            let can_refresh_qr = {
+                let s = self.store.read(cx);
+                !s.logged_in
+                    && !s.qr_busy
+                    && s.app_lock.mode == crate::app::app_lock::Mode::Ready
+            };
+            if can_refresh_qr {
+                crate::app::social_actions::start_qr(self.store.clone(), cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
         let _ = window;
     }
 }
@@ -1607,7 +1634,7 @@ impl Render for RootShell {
             }
         }
 
-        let (logged_in, me_name, theme_name, primary_color, rail_tab, has_active, show_info,
+        let (logged_in, me_name, theme_name, primary_color, oled_dark, ui_font, rail_tab, has_active, show_info,
             compact_sidebar_open, desktop_sidebar_collapsed, collapsed_drawer_open,
             unread_peek_open, info_drawer_gen, droplet_eject_gen, droplet_absorb_gen,
             pending_liquid_cues, total_visible_unread, peek_bubbles, sidebar_reveal_mode, drop_w, drop_h, drop_full,
@@ -1622,6 +1649,8 @@ impl Render for RootShell {
                 s.me.name.trim().to_string(),
                 s.shell_settings.theme.clone(),
                 s.shell_settings.primary_color.clone(),
+                s.shell_settings.oled_dark,
+                s.shell_settings.font_family.clone(),
                 s.rail_tab,
                 s.active.is_some(),
                 s.show_info,
@@ -1689,9 +1718,17 @@ impl Render for RootShell {
             unread_peek_open
         };
 
-        if theme_name != self.last_theme || primary_color != self.last_primary {
+        if theme_name != self.last_theme
+            || primary_color != self.last_primary
+            || oled_dark != self.last_oled_dark
+            || ui_font != self.last_ui_font
+        {
             self.last_theme = theme_name.clone();
             self.last_primary = primary_color.clone();
+            self.last_oled_dark = oled_dark;
+            self.last_ui_font = ui_font.clone();
+            theme::set_oled_dark(oled_dark);
+            theme::set_ui_font_pref(&ui_font);
             theme::set_primary_color(&primary_color);
             theme::sync_gpui_component_theme(&theme_name, Some(window), cx);
         }

@@ -1517,13 +1517,19 @@ impl SettingsModalView {
                         }
                     });
                 })
-                .child(list_box)
-                .with_animation(
-                    ElementId::Name(SharedString::from(format!("{row_id}-lov-enter"))),
-                    gpui::Animation::new(Duration::from_millis(140))
-                        .with_easing(gpui::ease_out_quint()),
-                    |el, delta| el.opacity(0.25 + 0.75 * delta).mt(px((1.0 - delta) * 4.0)),
-                );
+                .child(list_box);
+            let popup: AnyElement = if cx.reduce_motion() {
+                popup.into_any_element()
+            } else {
+                popup
+                    .with_animation(
+                        ElementId::Name(SharedString::from(format!("{row_id}-lov-enter"))),
+                        gpui::Animation::new(Duration::from_millis(140))
+                            .with_easing(gpui::ease_out_quint()),
+                        |el, delta| el.opacity(0.25 + 0.75 * delta).mt(px((1.0 - delta) * 4.0)),
+                    )
+                    .into_any_element()
+            };
 
             dd_wrap = dd_wrap.child(picker_overlay(popup, px(34.0), 72));
         }
@@ -1829,13 +1835,19 @@ impl SettingsModalView {
                         }
                     });
                 })
-                .child(list_box)
-                .with_animation(
-                    ElementId::Name(SharedString::from("set-video-lov-enter")),
-                    gpui::Animation::new(Duration::from_millis(140))
-                        .with_easing(gpui::ease_out_quint()),
-                    |el, delta| el.opacity(0.25 + 0.75 * delta).mt(px((1.0 - delta) * 4.0)),
-                );
+                .child(list_box);
+            let popup: AnyElement = if cx.reduce_motion() {
+                popup.into_any_element()
+            } else {
+                popup
+                    .with_animation(
+                        ElementId::Name(SharedString::from("set-video-lov-enter")),
+                        gpui::Animation::new(Duration::from_millis(140))
+                            .with_easing(gpui::ease_out_quint()),
+                        |el, delta| el.opacity(0.25 + 0.75 * delta).mt(px((1.0 - delta) * 4.0)),
+                    )
+                    .into_any_element()
+            };
 
             dd_wrap = dd_wrap.child(picker_overlay(popup, px(34.0), 72));
         }
@@ -1966,22 +1978,30 @@ impl SettingsModalView {
             t(lang, "Ghi thử 4 giây", "Record 4s test").to_string()
         };
 
-        let live_dot = div()
+        let reduce_motion = cx.reduce_motion();
+        let live_dot_base = div()
             .size(px(7.0))
             .rounded_full()
             .bg(if loopback_on {
-                hex(0xffffff)
+                pal.badge_fg
             } else {
                 pal.green
-            })
-            .with_animation(
-                ElementId::Name(SharedString::from("set-live-lb-pulse")),
-                gpui::Animation::new(Duration::from_millis(1200)).repeat(),
-                |el, delta| {
-                    let wave = 0.45 + 0.55 * (0.5 - 0.5 * (delta * std::f32::consts::TAU).cos());
-                    el.opacity(wave)
-                },
-            );
+            });
+        let live_dot: AnyElement = if reduce_motion {
+            live_dot_base.into_any_element()
+        } else {
+            live_dot_base
+                .with_animation(
+                    ElementId::Name(SharedString::from("set-live-lb-pulse")),
+                    gpui::Animation::new(Duration::from_millis(1200)).repeat(),
+                    |el, delta| {
+                        let wave =
+                            0.45 + 0.55 * (0.5 - 0.5 * (delta * std::f32::consts::TAU).cos());
+                        el.opacity(wave)
+                    },
+                )
+                .into_any_element()
+        };
 
         let mut test_area = div()
             .w_full()
@@ -2114,8 +2134,7 @@ impl SettingsModalView {
             let mode = self.audio_call.playback_mode;
             let orig_active = mode == Some(SamplePlaybackMode::Original);
             let den_active = mode == Some(SamplePlaybackMode::Denoised);
-            test_area = test_area.child(
-                div()
+            let ab_row = div()
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -2244,14 +2263,20 @@ impl SettingsModalView {
                             } else {
                                 t(lang, "Nghe sau lọc ồn", "Play denoised")
                             }),
-                    )
+                    );
+            let ab_el: AnyElement = if reduce_motion {
+                ab_row.into_any_element()
+            } else {
+                ab_row
                     .with_animation(
                         ElementId::Name(SharedString::from("set-mic-ab-enter")),
                         gpui::Animation::new(Duration::from_millis(180))
                             .with_easing(gpui::ease_out_quint()),
                         |el, delta| el.opacity(0.2 + 0.8 * delta).mt(px((1.0 - delta) * 4.0)),
-                    ),
-            );
+                    )
+                    .into_any_element()
+            };
+            test_area = test_area.child(ab_el);
         }
 
         test_area = test_area.child(
@@ -2487,18 +2512,25 @@ impl SettingsModalView {
                 live_badge.push_str(" · ");
                 live_badge.push_str(webcam_background_label(current_bg, lang));
             }
-            let cam_live_dot = div()
+            let cam_live_dot_base = div()
                 .size(px(7.0))
                 .rounded_full()
-                .bg(pal.green)
-                .with_animation(
-                    ElementId::Name(SharedString::from("set-cam-live-pulse")),
-                    gpui::Animation::new(Duration::from_millis(1400)).repeat(),
-                    |el, delta| {
-                        let wave = 0.45 + 0.55 * (0.5 - 0.5 * (delta * std::f32::consts::TAU).cos());
-                        el.opacity(wave)
-                    },
-                );
+                .bg(pal.green);
+            let cam_live_dot: AnyElement = if cx.reduce_motion() {
+                cam_live_dot_base.into_any_element()
+            } else {
+                cam_live_dot_base
+                    .with_animation(
+                        ElementId::Name(SharedString::from("set-cam-live-pulse")),
+                        gpui::Animation::new(Duration::from_millis(1400)).repeat(),
+                        |el, delta| {
+                            let wave =
+                                0.45 + 0.55 * (0.5 - 0.5 * (delta * std::f32::consts::TAU).cos());
+                            el.opacity(wave)
+                        },
+                    )
+                    .into_any_element()
+            };
             frame = frame.child(
                 div()
                     .absolute()

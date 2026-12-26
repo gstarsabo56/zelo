@@ -389,9 +389,24 @@ pub fn is_compressed_voice_audio(file: &Path) -> bool {
 
 static VOICE_WAV_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+#[inline]
+fn normalize_playback_speed(speed: f32) -> f32 {
+    if speed.is_finite() {
+        speed.clamp(0.5, 2.0)
+    } else {
+        1.0
+    }
+}
+
+#[inline]
+fn is_unit_speed(speed: f32) -> bool {
+    (speed - 1.0).abs() <= 0.01
+}
+
 /// Chuyển mã file âm thanh (vd `.aac`/`.m4a` voice Zalo) sang WAV PCM 16-bit tạm qua `ffmpeg`
-/// để Windows WinMM MCI hoặc PipeWire/Pulse (`pw-play`/`paplay`/`aplay`) phát được 100% không phụ thuộc codec.
-pub fn transcode_audio_to_temp_wav(file: &Path) -> Result<PathBuf, String> {
+/// (hỗ trợ lọc tốc độ `atempo` khi `speed != 1.0`) để Windows WinMM MCI hoặc PipeWire/Pulse
+/// (`pw-play`/`paplay`/`aplay`) phát được 100% không phụ thuộc codec.
+pub fn transcode_audio_to_temp_wav_with_speed(file: &Path, speed: f32) -> Result<PathBuf, String> {
     let seq = VOICE_WAV_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!(
         "zalux-voice-{}-{seq}.wav",
@@ -403,17 +418,22 @@ pub fn transcode_audio_to_temp_wav(file: &Path) -> Result<PathBuf, String> {
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(0x0800_0000);
     }
+    let speed = normalize_playback_speed(speed);
+    cmd.args([
+        "-y",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+    ])
+    .arg(file)
+    .arg("-vn");
+    if !is_unit_speed(speed) {
+        cmd.args(["-af", &format!("atempo={speed:.2}")]);
+    }
     let out = cmd
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file",
-            "-i",
-        ])
-        .arg(file)
-        .args(["-vn", "-ar", "44100", "-ac", "1", "-f", "wav"])
+        .args(["-ar", "44100", "-ac", "1", "-f", "wav"])
         .arg(&tmp)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -432,26 +452,66 @@ pub fn transcode_audio_to_temp_wav(file: &Path) -> Result<PathBuf, String> {
     Ok(tmp)
 }
 
-/// Args của từng player (khớp theo binary do `choose_player` trả về).
-fn player_args(player: &str, file: &Path) -> Vec<String> {
+pub fn transcode_audio_to_temp_wav(file: &Path) -> Result<PathBuf, String> {
+    transcode_audio_to_temp_wav_with_speed(file, 1.0)
+}
+
+/// Args của từng player (khớp theo binary do `choose_player` / `choose_voice_player` trả về),
+/// kèm cờ tốc độ phát (`1.0x`, `1.5x`, `2.0x`) trên các player hỗ trợ tự nhiên.
+fn player_args_with_speed(player: &str, file: &Path, speed: f32) -> Vec<String> {
     let path = file.display().to_string();
+    let speed = normalize_playback_speed(speed);
+    let custom = !is_unit_speed(speed);
     match player {
+        "afplay" => {
+            if custom {
+                vec!["-r".into(), format!("{speed:.2}"), path]
+            } else {
+                vec![path]
+            }
+        }
         "gst-play-1.0" => vec!["--quiet".into(), "--no-interactive".into(), path],
         "pw-play" => vec![path],
         "paplay" => vec![path],
         "aplay" => vec![path],
-        "ffplay" => vec![
-            "-nodisp".into(),
-            "-autoexit".into(),
-            "-loglevel".into(),
-            "quiet".into(),
-            path,
-        ],
+        "ffplay" => {
+            let mut args = vec![
+                "-nodisp".into(),
+                "-autoexit".into(),
+                "-loglevel".into(),
+                "quiet".into(),
+            ];
+            if custom {
+                args.push("-af".into());
+                args.push(format!("atempo={speed:.2}"));
+            }
+            args.push(path);
+            args
+        }
         "mpg123" => vec!["-q".into(), path],
-        "mpv" => vec!["--no-video".into(), "--really-quiet".into(), path],
-        "cvlc" => vec!["--play-and-exit".into(), "--quiet".into(), path],
+        "mpv" => {
+            let mut args = vec!["--no-video".into(), "--really-quiet".into()];
+            if custom {
+                args.push(format!("--speed={speed:.2}"));
+            }
+            args.push(path);
+            args
+        }
+        "cvlc" => {
+            let mut args = vec!["--play-and-exit".into(), "--quiet".into()];
+            if custom {
+                args.push(format!("--rate={speed:.2}"));
+            }
+            args.push(path);
+            args
+        }
         _ => vec![path],
     }
+}
+
+/// Args của từng player ở tốc độ 1.0x.
+fn player_args(player: &str, file: &Path) -> Vec<String> {
+    player_args_with_speed(player, file, 1.0)
 }
 
 static PREVIEW_CHILD: std::sync::OnceLock<std::sync::Mutex<Option<std::process::Child>>> =
@@ -593,18 +653,27 @@ mod win_audio {
 }
 
 #[allow(dead_code)]
-fn spawn_player_with_name(player: &str, file: &Path) -> Option<std::process::Child> {
+fn spawn_player_with_name_and_speed(
+    player: &str,
+    file: &Path,
+    speed: f32,
+) -> Option<std::process::Child> {
     let mut cmd = std::process::Command::new(player);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.args(player_args(player, file))
+    cmd.args(player_args_with_speed(player, file, speed))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     cmd.spawn().ok()
+}
+
+#[allow(dead_code)]
+fn spawn_player_with_name(player: &str, file: &Path) -> Option<std::process::Child> {
+    spawn_player_with_name_and_speed(player, file, 1.0)
 }
 
 #[allow(dead_code)]
@@ -682,15 +751,17 @@ pub fn preview_is_playing() -> bool {
 }
 
 /// Phát file âm thanh / tin nhắn thoại (nên gọi trên luồng nền vì có thể giải mã AAC/M4A qua `ffmpeg`).
+/// Phát bản nghe thử (hoặc tin nhắn thoại) kèm tốc độ `speed` (`1.0`, `1.5`, `2.0`).
 /// Trả về `Ok(playback_gen)` khi tiến trình phát đã chạy, hoặc `Err` nếu không giải mã / không có trình phát hợp lệ.
-pub fn play_preview_checked(file: &Path) -> Result<u64, String> {
+pub fn play_preview_checked_with_speed(file: &Path, speed: f32) -> Result<u64, String> {
     stop_preview();
+    let speed = normalize_playback_speed(speed);
     #[cfg(target_os = "windows")]
     {
-        let (target, cleanup) = if is_mci_native_audio(file) {
+        let (target, cleanup) = if is_mci_native_audio(file) && is_unit_speed(speed) {
             (file.to_path_buf(), false)
         } else {
-            (transcode_audio_to_temp_wav(file)?, true)
+            (transcode_audio_to_temp_wav_with_speed(file, speed)?, true)
         };
         let gen = PREVIEW_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         PREVIEW_ACTIVE_GEN.store(gen, std::sync::atomic::Ordering::SeqCst);
@@ -727,14 +798,14 @@ pub fn play_preview_checked(file: &Path) -> Result<u64, String> {
             let _ = child.wait();
             Err("Không lưu được trạng thái trình phát âm thanh".into())
         };
-        if is_compressed_voice_audio(file) {
+        if is_compressed_voice_audio(file) || !is_unit_speed(speed) {
             if let Some(player) = choose_voice_player(which) {
-                if let Some(child) = spawn_player_with_name(player, file) {
+                if let Some(child) = spawn_player_with_name_and_speed(player, file, speed) {
                     return store_child(child, None);
                 }
             }
-            // Không có ffplay/mpv/afplay/cvlc → giải mã sang WAV PCM qua ffmpeg rồi phát bằng pw-play/paplay/aplay.
-            let wav = transcode_audio_to_temp_wav(file)?;
+            // Không có ffplay/mpv/afplay/cvlc → giải mã (kèm atempo nếu cần) sang WAV PCM qua ffmpeg rồi phát bằng pw-play/paplay/aplay.
+            let wav = transcode_audio_to_temp_wav_with_speed(file, speed)?;
             let Some(child) = spawn_player(&wav) else {
                 let _ = fs::remove_file(&wav);
                 return Err(
@@ -753,6 +824,11 @@ pub fn play_preview_checked(file: &Path) -> Result<u64, String> {
         };
         store_child(child, Some(wav))
     }
+}
+
+/// Trả về `Ok(playback_gen)` khi tiến trình phát đã chạy ở tốc độ 1.0x, hoặc `Err` nếu không giải mã / không có trình phát hợp lệ.
+pub fn play_preview_checked(file: &Path) -> Result<u64, String> {
+    play_preview_checked_with_speed(file, 1.0)
 }
 
 /// Nghe thử âm thanh trong Zalux Studio (tự ngắt bản đang phát trước đó).
@@ -1285,5 +1361,20 @@ mod tests {
             Some(dir.join("ringtone-waiting.mp3"))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn player_args_apply_speed_flags_only_when_non_unit() {
+        let p = Path::new("/tmp/voice.m4a");
+        assert_eq!(player_args_with_speed("afplay", p, 1.0), vec!["/tmp/voice.m4a"]);
+        assert_eq!(
+            player_args_with_speed("afplay", p, 1.5),
+            vec!["-r", "1.50", "/tmp/voice.m4a"]
+        );
+        let ff = player_args_with_speed("ffplay", p, 1.5);
+        assert!(ff.windows(2).any(|w| w == ["-af", "atempo=1.50"]));
+        assert!(!player_args_with_speed("ffplay", p, 1.0).contains(&"-af".to_string()));
+        assert!(player_args_with_speed("mpv", p, 2.0).contains(&"--speed=2.00".to_string()));
+        assert!(player_args_with_speed("cvlc", p, 1.5).contains(&"--rate=1.50".to_string()));
     }
 }

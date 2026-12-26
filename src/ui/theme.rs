@@ -6,6 +6,7 @@
 pub(crate) mod custom_font;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use gpui::{App, FontFallbacks, Hsla, Window, WindowAppearance};
@@ -301,7 +302,7 @@ pub fn hexa(v: u32, a: f32) -> Hsla {
 }
 
 /// Bảng màu toàn cục Zalux.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub is_dark: bool,
     pub is_oled: bool,
@@ -346,9 +347,23 @@ pub struct Palette {
     pub mine: Hsla,
     pub mine_border: Hsla,
     pub danger: Hsla,
+    pub danger_soft: Hsla,
+    pub danger_border: Hsla,
     pub star: Hsla,
     pub amber: Hsla,
+    pub amber_soft: Hsla,
+    pub amber_border: Hsla,
+    pub online_dot: Hsla,
     pub overlay: Hsla,
+    pub scrim: Hsla,
+    pub dock_bg: Hsla,
+    pub dock_border: Hsla,
+    pub badge_fg: Hsla,
+    pub stage_bg: Hsla,
+    pub stage_surface: Hsla,
+    pub stage_border: Hsla,
+    pub stage_text: Hsla,
+    pub stage_muted: Hsla,
 }
 
 /// Alias tương thích cho các module tham chiếu `ThemePalette`.
@@ -363,10 +378,22 @@ pub fn is_light_theme(theme: &str) -> bool {
         || (t.eq_ignore_ascii_case("system") && SYSTEM_LIGHT_APPEARANCE.load(Ordering::Relaxed))
 }
 
+#[inline]
+fn resolve_primary_rgb(primary_raw: u32, is_light: bool) -> (bool, u32) {
+    if primary_raw == DEFAULT_PRIMARY_SENTINEL {
+        (true, if is_light { 0x0068ff } else { 0x0b7cff })
+    } else {
+        (false, primary_raw & 0x00ff_ffff)
+    }
+}
+
 /// Bảng màu Obsidian Dark (mặc định).
 pub fn dark_palette() -> Palette {
-    let is_default = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed) == DEFAULT_PRIMARY_SENTINEL;
-    let acc_rgb = current_primary_rgb(false);
+    dark_palette_for(ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed))
+}
+
+fn dark_palette_for(primary_raw: u32) -> Palette {
+    let (is_default, acc_rgb) = resolve_primary_rgb(primary_raw, false);
     let acc2_rgb = if is_default {
         0x3f9bff
     } else {
@@ -443,15 +470,33 @@ pub fn dark_palette() -> Palette {
         mine: hex(mine_rgb),
         mine_border: hexa(mine_bd_rgb, 0.30),
         danger: hex(0xf05d67),
+        danger_soft: hexa(0xf05d67, 0.16),
+        danger_border: hexa(0xf05d67, 0.36),
         star: hex(0xeab954),
         amber: hex(0xf59e0b),
+        amber_soft: hexa(0xf59e0b, 0.14),
+        amber_border: hexa(0xf59e0b, 0.34),
+        online_dot: hex(0x22c55e),
         overlay: hexa(0x03060c, 0.68),
+        scrim: hexa(0x03060c, 0.52),
+        dock_bg: hexa(0x151d2b, 0.88),
+        dock_border: hexa(0xffffff, 0.22),
+        badge_fg: hex(0xffffff),
+        stage_bg: hex(0x080e1a),
+        stage_surface: hex(0x10192b),
+        stage_border: hexa(0xffffff, 0.14),
+        stage_text: hex(0xf4f8ff),
+        stage_muted: hex(0x9fb3cc),
     }
 }
 
 /// Nền chính tắt hẳn điểm ảnh OLED. Các lớp nổi và tin nhắn giữ độ tương phản riêng.
 fn oled_palette() -> Palette {
-    let dark = dark_palette();
+    oled_palette_for(ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed))
+}
+
+fn oled_palette_for(primary_raw: u32) -> Palette {
+    let dark = dark_palette_for(primary_raw);
     let black = hex(0x000000);
     Palette {
         is_oled: true,
@@ -479,7 +524,17 @@ fn oled_palette() -> Palette {
         muted: hex(0xa3a3aa),
         faint: hex(0x8a8a91),
         mine: hex(mix_rgb(0x101114, dark.accent_rgb, 0.32)),
+        danger_soft: hexa(0xf05d67, 0.18),
+        danger_border: hexa(0xf05d67, 0.40),
+        amber_soft: hexa(0xf59e0b, 0.16),
+        amber_border: hexa(0xf59e0b, 0.38),
         overlay: hexa(0x000000, 0.75),
+        scrim: hexa(0x000000, 0.62),
+        dock_bg: hexa(0x090b10, 0.93),
+        dock_border: hexa(0xffffff, 0.26),
+        stage_bg: black,
+        stage_surface: hex(0x101012),
+        stage_border: hexa(0xffffff, 0.18),
         ..dark
     }
 }
@@ -506,8 +561,11 @@ pub(super) fn transition_oled_surfaces(mut pal: Palette, level: f32) -> Palette 
 
 /// Bảng màu giao diện Sáng (Light Theme).
 pub fn light_palette() -> Palette {
-    let is_default = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed) == DEFAULT_PRIMARY_SENTINEL;
-    let acc_rgb = current_primary_rgb(true);
+    light_palette_for(ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed))
+}
+
+fn light_palette_for(primary_raw: u32) -> Palette {
+    let (is_default, acc_rgb) = resolve_primary_rgb(primary_raw, true);
     let acc2_rgb = if is_default {
         0x1877ff
     } else {
@@ -585,21 +643,63 @@ pub fn light_palette() -> Palette {
         mine: hex(mine_rgb),
         mine_border: hexa(acc_rgb, 0.20),
         danger: hex(0xd92d20),
+        danger_soft: hexa(0xd92d20, 0.10),
+        danger_border: hexa(0xd92d20, 0.30),
         star: hex(0xd97706),
         amber: hex(0xd97706),
+        amber_soft: hexa(0xd97706, 0.10),
+        amber_border: hexa(0xd97706, 0.30),
+        online_dot: hex(0x22c55e),
         overlay: hexa(0x0f172a, 0.42),
+        scrim: hexa(0x0f172a, 0.28),
+        dock_bg: hexa(0xffffff, 0.94),
+        dock_border: hexa(0x0f172a, 0.18),
+        badge_fg: hex(0xffffff),
+        stage_bg: hex(0x0b1220),
+        stage_surface: hex(0x151f33),
+        stage_border: hexa(0xffffff, 0.16),
+        stage_text: hex(0xf4f8ff),
+        stage_muted: hex(0x9fb3cc),
     }
+}
+
+type PaletteCacheKey = (u8, bool, u32);
+type PaletteCacheEntry = Option<(PaletteCacheKey, Palette)>;
+
+thread_local! {
+    static PALETTE_CACHE: RefCell<PaletteCacheEntry> = const { RefCell::new(None) };
+}
+
+/// Trả về bảng màu với tham số tường minh, lưu cache thread-local theo `(theme_name_id, oled_dark, primary_rgb)`
+/// để tránh tính lại HSV/độ tương phản nhiều lần trong cùng một khung hình 120Hz.
+pub fn palette_with_options(is_light: bool, oled_dark: bool, primary_raw: u32) -> Palette {
+    let theme_name_id = u8::from(is_light);
+    let oled = !is_light && oled_dark;
+    let key = (theme_name_id, oled, primary_raw);
+    PALETTE_CACHE.with(|cache| {
+        if let Some((cached_key, cached_pal)) = *cache.borrow() {
+            if cached_key == key {
+                return cached_pal;
+            }
+        }
+        let pal = if is_light {
+            light_palette_for(primary_raw)
+        } else if oled {
+            oled_palette_for(primary_raw)
+        } else {
+            dark_palette_for(primary_raw)
+        };
+        *cache.borrow_mut() = Some((key, pal));
+        pal
+    })
 }
 
 /// Trả về bảng màu ứng với `shell_settings.theme` (`"light"` | `"dark"` | `"system"`).
 pub fn palette(theme: &str) -> Palette {
-    if is_light_theme(theme) {
-        light_palette()
-    } else if OLED_DARK.load(Ordering::Relaxed) {
-        oled_palette()
-    } else {
-        dark_palette()
-    }
+    let is_light = is_light_theme(theme);
+    let oled = !is_light && OLED_DARK.load(Ordering::Relaxed);
+    let primary_raw = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed);
+    palette_with_options(is_light, oled, primary_raw)
 }
 
 /// Đồng bộ chế độ sáng/tối của `gpui_component::Theme` khớp với `shell_settings.theme`.
@@ -696,7 +796,7 @@ fn apply_component_palette(th: &mut Theme, pal: Palette) {
     c.danger = pal.danger;
     c.danger_hover = pal.danger;
     c.danger_active = pal.danger;
-    c.danger_foreground = hex(0xffffff);
+    c.danger_foreground = pal.badge_fg;
     c.link = pal.accent_fg;
     c.link_hover = pal.accent2;
     c.link_active = pal.accent;
@@ -873,6 +973,61 @@ mod tests {
             let dg = (((sample >> 8) & 0xff) as i32 - ((back >> 8) & 0xff) as i32).abs();
             let db = ((sample & 0xff) as i32 - (back & 0xff) as i32).abs();
             assert!(dr <= 1 && dg <= 1 && db <= 1, "hsv roundtrip mismatch: {sample:#08x} vs {back:#08x}");
+        }
+    }
+
+    #[test]
+    fn palette_cache_tracks_theme_oled_and_primary_and_keeps_semantic_contrast() {
+        let hsla_lum = |color: Hsla| {
+            let rgb = color.to_rgb();
+            let byte = |ch: f32| (ch * 255.0).round().clamp(0.0, 255.0) as u32;
+            relative_luminance((byte(rgb.r) << 16) | (byte(rgb.g) << 8) | byte(rgb.b))
+        };
+        let contrast = |a: Hsla, b: Hsla| {
+            let l1 = hsla_lum(a);
+            let l2 = hsla_lum(b);
+            (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+        };
+
+        let d1 = palette_with_options(false, false, DEFAULT_PRIMARY_SENTINEL);
+        let d2 = palette_with_options(false, false, DEFAULT_PRIMARY_SENTINEL);
+        assert_eq!(d1, d2);
+
+        let oled = palette_with_options(false, true, DEFAULT_PRIMARY_SENTINEL);
+        assert!(oled.is_oled);
+        assert_ne!(oled.bg, d1.bg);
+        assert_ne!(oled.dock_bg, d1.dock_bg);
+
+        let custom_dark = palette_with_options(false, false, 0x10b981);
+        assert_eq!(custom_dark.accent_rgb, 0x10b981);
+        assert_ne!(custom_dark.accent, d1.accent);
+
+        let light = palette_with_options(true, true, DEFAULT_PRIMARY_SENTINEL);
+        assert!(!light.is_dark && !light.is_oled);
+        assert_ne!(light.dock_bg, d1.dock_bg);
+        assert_ne!(light.danger_soft, d1.danger_soft);
+
+        // Kiểm tra tương phản semantic tokens ở cả 3 chế độ (Dark, OLED, Light).
+        for pal in [d1, oled, light, custom_dark] {
+            assert!(
+                contrast(pal.stage_text, pal.stage_bg) >= 10.0,
+                "stage_text contrast too low"
+            );
+            assert!(
+                contrast(pal.stage_muted, pal.stage_bg) >= 5.0,
+                "stage_muted contrast too low"
+            );
+            assert!(
+                contrast(pal.badge_fg, pal.badge) >= 3.0,
+                "badge_fg contrast too low"
+            );
+            assert!(
+                contrast(pal.badge_fg, pal.danger) >= 3.0,
+                "badge_fg on danger contrast too low"
+            );
+            assert!(pal.danger_soft.a > 0.0 && pal.danger_border.a > pal.danger_soft.a);
+            assert!(pal.amber_soft.a > 0.0 && pal.amber_border.a > pal.amber_soft.a);
+            assert!(pal.scrim.a > 0.0 && pal.dock_bg.a > 0.8 && pal.dock_border.a > 0.0);
         }
     }
 }

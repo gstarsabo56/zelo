@@ -19,10 +19,10 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use crate::ui::zoom::{logical, px, window_size};
 use gpui::{
-    AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity, FontWeight, ImageSource,
-    ObjectFit, RenderImage, SharedString, Subscription, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img,
-    point, size,
+    AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, ImageSource, KeyDownEvent, ObjectFit, RenderImage, SharedString, Subscription,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, div, img, point, size,
 };
 use gpui_component::Root;
 
@@ -34,7 +34,7 @@ use crate::app::{
 use crate::i18n::{Lang, t};
 use crate::ui::common::{fmt_dur, now_ms, render_avatar};
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{Palette, hex, hexa, palette};
+use crate::ui::theme::{Palette, palette};
 
 // ---------------------------------------------------------------------------
 // Toán học bố cục & nhãn thanh điều khiển cuộc gọi
@@ -503,7 +503,7 @@ pub fn sync_active_call_window(
             true
         });
 
-        let view = cx.new(|cx| ActiveCallWindowView::new(store_open, initial_snap, cx));
+        let view = cx.new(|cx| ActiveCallWindowView::new(store_open, initial_snap, window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
 
@@ -654,6 +654,7 @@ fn live_frame_to_render_image(f: &zalo_app::call_video::LiveFrame) -> Option<Arc
 
 pub struct ActiveCallWindowView {
     store: Entity<AppStore>,
+    focus_handle: FocusHandle,
     snap: ActiveCallSnapshot,
     frames: HashMap<String, CachedVideoFrame>,
     stale_images: Vec<Arc<RenderImage>>,
@@ -675,8 +676,11 @@ impl ActiveCallWindowView {
     pub fn new(
         store: Entity<AppStore>,
         snap: ActiveCallSnapshot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
         let store_sub = cx.observe(&store, |this, store, cx| {
             let next = {
                 let s = store.read(cx);
@@ -732,6 +736,7 @@ impl ActiveCallWindowView {
 
         Self {
             store,
+            focus_handle,
             snap,
             frames: HashMap::new(),
             stale_images: Vec::new(),
@@ -1031,9 +1036,46 @@ impl ActiveCallWindowView {
         .detach();
     }
 
+    fn on_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let mods = &ev.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform {
+            return;
+        }
+        let key = ev.keystroke.key.as_str();
+        if key.eq_ignore_ascii_case("escape") {
+            if self.show_devices || self.show_roster {
+                self.show_devices = false;
+                self.show_roster = false;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        let is_group = matches!(self.snap, ActiveCallSnapshot::Group(_));
+        if matches!(self.snap, ActiveCallSnapshot::None) {
+            return;
+        }
+        if key.eq_ignore_ascii_case("m") {
+            cx.stop_propagation();
+            if is_group {
+                call_actions::group_toggle_mute(self.store.clone(), cx);
+            } else {
+                call_actions::call_toggle_mute(self.store.clone(), cx);
+            }
+        } else if key.eq_ignore_ascii_case("v") {
+            cx.stop_propagation();
+            if is_group {
+                call_actions::group_toggle_camera(self.store.clone(), cx);
+            } else {
+                call_actions::call_toggle_camera(self.store.clone(), cx);
+            }
+        }
+    }
+
     fn render_top_bar(
         &self,
         lang: Lang,
+        pal: Palette,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1099,21 +1141,21 @@ impl ActiveCallWindowView {
                     .py(px(5.0))
                     .rounded(px(8.0))
                     .bg(if speaker_on {
-                        hexa(0x0b7cff, 0.34)
+                        pal.accent_soft
                     } else {
-                        hexa(0xffffff, 0.09)
+                        pal.surface2
                     })
                     .border_1()
                     .border_color(if speaker_on {
-                        hexa(0x60a8ff, 0.65)
+                        pal.accent_border
                     } else {
-                        hexa(0xffffff, 0.14)
+                        pal.border
                     })
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(hex(0xeef5ff))
+                    .text_color(if speaker_on { pal.accent_fg } else { pal.text })
                     .cursor_pointer()
-                    .hover(|s| s.bg(hexa(0xffffff, 0.18)))
+                    .hover(move |s| s.bg(if speaker_on { pal.accent_soft } else { pal.surface3 }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.speaker_mode = !this.speaker_mode;
                         cx.notify();
@@ -1128,7 +1170,7 @@ impl ActiveCallWindowView {
 
         // Thu nhỏ
         right = right
-            .child(top_icon_btn("ac-top-min", IconKind::Minimize, move |window, cx| {
+            .child(top_icon_btn("ac-top-min", IconKind::Minimize, pal, move |window, cx| {
                 if is_group {
                     call_actions::group_toggle_minimize(st_min.clone(), cx);
                 } else {
@@ -1137,7 +1179,7 @@ impl ActiveCallWindowView {
                 window.minimize_window();
             }))
             // Phóng to / Khôi phục
-            .child(top_icon_btn("ac-top-max", IconKind::Maximize, move |window, cx| {
+            .child(top_icon_btn("ac-top-max", IconKind::Maximize, pal, move |window, cx| {
                 if is_group {
                     call_actions::group_toggle_maximize(st_max.clone(), cx);
                 } else {
@@ -1154,9 +1196,9 @@ impl ActiveCallWindowView {
             .w_full()
             .h(px(48.0))
             .px(px(14.0))
-            .bg(hexa(0x080d18, 0.94))
+            .bg(pal.bg2)
             .border_b_1()
-            .border_color(hexa(0xffffff, 0.09))
+            .border_color(pal.border)
             .flex()
             .items_center()
             .justify_between()
@@ -1171,7 +1213,7 @@ impl ActiveCallWindowView {
                         div()
                             .text_size(px(14.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(hex(0xf4f8ff))
+                            .text_color(pal.text)
                             .truncate()
                             .child(title),
                     )
@@ -1184,27 +1226,27 @@ impl ActiveCallWindowView {
                             .py(px(3.0))
                             .rounded_full()
                             .bg(if is_live {
-                                hexa(0x22c55e, 0.18)
+                                pal.green.alpha(0.16)
                             } else {
-                                hexa(0xffffff, 0.09)
+                                pal.surface2
                             })
                             .border_1()
                             .border_color(if is_live {
-                                hexa(0x22c55e, 0.45)
+                                pal.green.alpha(0.42)
                             } else {
-                                hexa(0xffffff, 0.14)
+                                pal.border
                             })
                             .when(is_live, |el| {
-                                el.child(div().size(px(6.0)).rounded_full().bg(hex(0x4ade80)))
+                                el.child(div().size(px(6.0)).rounded_full().bg(pal.online_dot))
                             })
                             .child(
                                 div()
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if is_live {
-                                        hex(0x86efac)
+                                        pal.green
                                     } else {
-                                        hex(0xc5daf7)
+                                        pal.text2
                                     })
                                     .child(pill_text),
                             ),
@@ -1229,7 +1271,7 @@ impl ActiveCallWindowView {
             .w_full()
             .min_h_0()
             .overflow_hidden()
-            .bg(hex(0x080e1a))
+            .bg(pal.stage_bg)
             .flex()
             .items_center()
             .justify_center();
@@ -1260,7 +1302,7 @@ impl ActiveCallWindowView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .bg(hexa(0x050912, 0.44)),
+                    .bg(pal.scrim),
             );
             // 3. Khung video chính tính theo `fit_contain` + `ObjectFit::Contain` — 9:16 không bao giờ bị cắt hay kéo dãn!
             let rect = fit_contain(rf.width as f64, rf.height as f64, stage_w, stage_h);
@@ -1295,9 +1337,9 @@ impl ActiveCallWindowView {
                 other => other.to_string(),
             };
             let halo_color = if call.state == "connected" {
-                hexa(0x22c55e, 0.45)
+                pal.online_dot.alpha(0.55)
             } else {
-                hexa(0x38bdf8, 0.45)
+                pal.accent2.alpha(0.55)
             };
 
             let mut center = div()
@@ -1317,28 +1359,28 @@ impl ActiveCallWindowView {
                     div()
                         .text_size(px(20.0))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(hex(0xffffff))
+                        .text_color(pal.stage_text)
                         .child(call.name.clone()),
                 )
                 .child(
                     div()
                         .text_size(px(13.5))
-                        .text_color(hex(0x9ec5fe))
+                        .text_color(pal.stage_muted)
                         .child(sub),
                 );
 
             if call.peer_muted {
                 center = center.child(status_chip(
                     t(lang, "Đối phương đang tắt micro", "Peer muted microphone"),
-                    hexa(0x0f172a, 0.85),
-                    hex(0xfca5a5),
+                    pal.stage_surface.alpha(0.90),
+                    pal.danger,
                 ));
             }
             if call.video && !call.peer_cam_on && call.state == "connected" {
                 center = center.child(status_chip(
                     t(lang, "Đối phương đang tắt camera", "Peer camera is off"),
-                    hexa(0x0f172a, 0.85),
-                    hex(0xcbd5e1),
+                    pal.stage_surface.alpha(0.90),
+                    pal.stage_muted,
                 ));
             }
 
@@ -1354,8 +1396,8 @@ impl ActiveCallWindowView {
                     .left(px(12.0))
                     .child(status_chip(
                         t(lang, "Đối phương tắt micro", "Peer muted"),
-                        hexa(0x0f172a, 0.80),
-                        hex(0xfca5a5),
+                        pal.stage_surface.alpha(0.88),
+                        pal.danger,
                     )),
             );
         }
@@ -1377,9 +1419,9 @@ impl ActiveCallWindowView {
                         .h(px(ph))
                         .rounded(px(12.0))
                         .overflow_hidden()
-                        .bg(hex(0x0b1220))
+                        .bg(pal.stage_surface)
                         .border_2()
-                        .border_color(hexa(0xffffff, 0.28))
+                        .border_color(pal.stage_border)
                         .shadow_lg()
                         .child(
                             img(ImageSource::Render(lf.image.clone()))
@@ -1394,10 +1436,10 @@ impl ActiveCallWindowView {
                                 .px(px(7.0))
                                 .py(px(2.0))
                                 .rounded(px(6.0))
-                                .bg(hexa(0x050912, 0.76))
+                                .bg(pal.stage_bg.alpha(0.78))
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(hex(0xf8fafc))
+                                .text_color(pal.stage_text)
                                 .child(t(lang, "Bạn", "You")),
                         ),
                 );
@@ -1416,8 +1458,8 @@ impl ActiveCallWindowView {
                     .justify_center()
                     .child(status_chip(
                         call.error.as_str(),
-                        hexa(0xd92234, 0.92),
-                        hex(0xffffff),
+                        pal.danger.alpha(0.92),
+                        pal.badge_fg,
                     )),
             );
         }
@@ -1446,7 +1488,7 @@ impl ActiveCallWindowView {
             .w_full()
             .min_h_0()
             .overflow_hidden()
-            .bg(hex(0x080e1a));
+            .bg(pal.stage_bg);
 
         if visible.is_empty() {
             return stage
@@ -1459,13 +1501,13 @@ impl ActiveCallWindowView {
                     div()
                         .text_size(px(18.0))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(hex(0xffffff))
+                        .text_color(pal.stage_text)
                         .child(g.name.clone()),
                 )
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .text_color(hex(0x9ec5fe))
+                        .text_color(pal.stage_muted)
                         .child(t(
                             lang,
                             "Đang kết nối cuộc gọi nhóm…",
@@ -1586,11 +1628,11 @@ impl ActiveCallWindowView {
             };
             let is_pinned = self.pinned_member_id.as_deref() == Some(m.id.as_str());
             let border_color = if is_speaking {
-                hex(0x22c55e)
+                pal.online_dot
             } else if is_pinned {
-                hex(0x38bdf8)
+                pal.accent2
             } else {
-                hexa(0xffffff, 0.14)
+                pal.stage_border
             };
 
             let mid_click = m.id.clone();
@@ -1607,12 +1649,12 @@ impl ActiveCallWindowView {
                 .h(px(rect.h as f32))
                 .rounded(px(12.0))
                 .overflow_hidden()
-                .bg(hex(0x10192b))
+                .bg(pal.stage_surface)
                 .border_2()
                 .border_color(border_color)
                 .when(is_speaking, |el| {
                     el.shadow(vec![BoxShadow {
-                        color: hexa(0x22c55e, 0.62),
+                        color: pal.online_dot.alpha(0.55),
                         offset: point(px(0.0), px(0.0)),
                         blur_radius: px(18.0),
                         spread_radius: px(2.0),
@@ -1655,7 +1697,7 @@ impl ActiveCallWindowView {
                                 .left_0()
                                 .right_0()
                                 .bottom_0()
-                                .bg(hexa(0x060b16, 0.42)),
+                                .bg(pal.scrim),
                         );
                 }
                 tile = tile.child(
@@ -1684,7 +1726,7 @@ impl ActiveCallWindowView {
                             el.child(
                                 div()
                                     .text_size(px(11.5))
-                                    .text_color(hex(0x93c5fd))
+                                    .text_color(pal.stage_muted)
                                     .child(txt),
                             )
                         }),
@@ -1706,22 +1748,22 @@ impl ActiveCallWindowView {
                     .px(px(8.0))
                     .py(px(3.0))
                     .rounded(px(7.0))
-                    .bg(hexa(0x050912, 0.78))
+                    .bg(pal.stage_bg.alpha(0.78))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
                     .when(m.muted, |el| {
-                        el.child(icon(IconKind::MicOff, 11.0, hex(0xf87171)))
+                        el.child(icon(IconKind::MicOff, 11.0, pal.danger))
                     })
                     .when(is_speaking, |el| {
-                        el.child(div().size(px(6.0)).rounded_full().bg(hex(0x4ade80)))
+                        el.child(div().size(px(6.0)).rounded_full().bg(pal.online_dot))
                     })
                     .child(
                         div()
                             .truncate()
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(hex(0xf8fafc))
+                            .text_color(pal.stage_text)
                             .child(label),
                     ),
             );
@@ -1740,8 +1782,8 @@ impl ActiveCallWindowView {
                     .justify_center()
                     .child(status_chip(
                         g.error.as_str(),
-                        hexa(0xd92234, 0.92),
-                        hex(0xffffff),
+                        pal.danger.alpha(0.92),
+                        pal.badge_fg,
                     )),
             );
         }
@@ -1797,7 +1839,7 @@ impl ActiveCallWindowView {
                     .px(px(8.0))
                     .py(px(6.0))
                     .rounded(px(9.0))
-                    .bg(hexa(0xffffff, 0.05))
+                    .bg(pal.surface2)
                     .child(av)
                     .child(
                         div()
@@ -1809,14 +1851,14 @@ impl ActiveCallWindowView {
                                 div()
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(hex(0xf1f5f9))
+                                    .text_color(pal.text)
                                     .truncate()
                                     .child(m.name.clone()),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.5))
-                                    .text_color(hex(0x94a3b8))
+                                    .text_color(pal.muted)
                                     .truncate()
                                     .child(st_txt),
                             ),
@@ -1828,7 +1870,7 @@ impl ActiveCallWindowView {
                             IconKind::Mic
                         },
                         13.0,
-                        if m.muted { hex(0xf87171) } else { hex(0x86efac) },
+                        if m.muted { pal.danger } else { pal.green },
                     )),
             );
         }
@@ -1838,7 +1880,7 @@ impl ActiveCallWindowView {
                 div()
                     .pt(px(12.0))
                     .text_size(px(11.5))
-                    .text_color(hex(0x94a3b8))
+                    .text_color(pal.muted)
                     .child(t(
                         lang,
                         "Đang tải danh sách thành viên nhóm…",
@@ -1857,7 +1899,7 @@ impl ActiveCallWindowView {
                         div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(hex(0x93c5fd))
+                            .text_color(pal.accent_fg)
                             .child(format!(
                                 "{} ({})",
                                 t(lang, "Mời thêm từ nhóm", "Invite from group"),
@@ -1871,11 +1913,11 @@ impl ActiveCallWindowView {
                                 .px(px(8.0))
                                 .py(px(2.5))
                                 .rounded(px(6.0))
-                                .bg(hex(0x16a34a))
-                                .hover(|s| s.bg(hex(0x22c55e)))
+                                .bg(pal.green)
+                                .hover(move |s| s.bg(pal.online_dot))
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(hex(0xffffff))
+                                .text_color(pal.badge_fg)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let ids: Vec<String> =
@@ -1915,9 +1957,9 @@ impl ActiveCallWindowView {
                         .py(px(5.0))
                         .rounded(px(8.0))
                         .bg(if is_sel {
-                            hexa(0x0b7cff, 0.22)
+                            pal.accent_soft
                         } else {
-                            hexa(0xffffff, 0.04)
+                            pal.surface2
                         })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1933,7 +1975,7 @@ impl ActiveCallWindowView {
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(12.0))
-                                .text_color(hex(0xe2e8f0))
+                                .text_color(pal.text)
                                 .child(cand.name.clone()),
                         )
                         .child(
@@ -1944,11 +1986,11 @@ impl ActiveCallWindowView {
                                 .px(px(8.0))
                                 .py(px(3.0))
                                 .rounded(px(6.0))
-                                .bg(hex(0x0b7cff))
-                                .hover(|s| s.bg(hex(0x3f9bff)))
+                                .bg(pal.accent)
+                                .hover(move |s| s.bg(pal.accent2))
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(hex(0xffffff))
+                                .text_color(pal.accent_ink)
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
@@ -1969,9 +2011,9 @@ impl ActiveCallWindowView {
             .w(px(278.0))
             .h_full()
             .flex_shrink_0()
-            .bg(hex(0x0c1322))
+            .bg(pal.surface)
             .border_l_1()
-            .border_color(hexa(0xffffff, 0.10))
+            .border_color(pal.border)
             .flex()
             .flex_col()
             .child(
@@ -1979,7 +2021,7 @@ impl ActiveCallWindowView {
                     .px(px(12.0))
                     .py(px(10.0))
                     .border_b_1()
-                    .border_color(hexa(0xffffff, 0.09))
+                    .border_color(pal.border)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1987,7 +2029,7 @@ impl ActiveCallWindowView {
                         div()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(hex(0xf8fafc))
+                            .text_color(pal.text)
                             .child(format!(
                                 "{} ({})",
                                 t(lang, "Thành viên", "Participants"),
@@ -2003,11 +2045,13 @@ impl ActiveCallWindowView {
                             .px(px(8.0))
                             .py(px(4.0))
                             .rounded(px(7.0))
-                            .bg(hexa(0x0b7cff, 0.25))
-                            .hover(|s| s.bg(hexa(0x0b7cff, 0.40)))
+                            .bg(pal.accent_soft)
+                            .border_1()
+                            .border_color(pal.accent_border)
+                            .hover(move |s| s.bg(pal.accent_border))
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hex(0x93c5fd))
+                            .text_color(pal.accent_fg)
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 // Tải lại danh sách thành viên nhóm ngay trong cửa sổ cuộc gọi — KHÔNG kéo cửa sổ chat chính lên!
@@ -2016,7 +2060,7 @@ impl ActiveCallWindowView {
                                 this.ensure_roster_members_loaded(&conv_reload, cx);
                                 cx.notify();
                             }))
-                            .child(icon(IconKind::Refresh, 12.0, hex(0x93c5fd)))
+                            .child(icon(IconKind::Refresh, 12.0, pal.accent_fg))
                             .child(t(lang, "Làm mới", "Refresh")),
                     ),
             )
@@ -2024,7 +2068,7 @@ impl ActiveCallWindowView {
             .into_any_element()
     }
 
-    fn render_devices_popover(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    fn render_devices_popover(&self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
         let is_group = matches!(self.snap, ActiveCallSnapshot::Group(_));
         let d = &self.devices;
 
@@ -2042,7 +2086,7 @@ impl ActiveCallWindowView {
                     .py(px(16.0))
                     .text_center()
                     .text_size(px(12.5))
-                    .text_color(hex(0x94a3b8))
+                    .text_color(pal.muted)
                     .child(t(lang, "Đang tải danh sách thiết bị…", "Loading devices…")),
             );
         } else {
@@ -2051,7 +2095,7 @@ impl ActiveCallWindowView {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(dev_sec_hdr(IconKind::Mic, t(lang, "Micro", "Microphone")));
+                .child(dev_sec_hdr(IconKind::Mic, t(lang, "Micro", "Microphone"), pal));
             for (idx, (id, label)) in d.inputs.iter().enumerate() {
                 let selected = d.selected_input == *id;
                 let dev_id = id.clone();
@@ -2062,11 +2106,11 @@ impl ActiveCallWindowView {
                         .py(px(6.0))
                         .rounded(px(7.0))
                         .bg(if selected {
-                            hexa(0x0b7cff, 0.28)
+                            pal.accent_soft
                         } else {
-                            hexa(0xffffff, 0.05)
+                            pal.surface2
                         })
-                        .hover(|s| s.bg(hexa(0xffffff, 0.14)))
+                        .hover(move |s| s.bg(if selected { pal.accent_soft } else { pal.surface3 }))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -2097,11 +2141,11 @@ impl ActiveCallWindowView {
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(12.0))
-                                .text_color(hex(0xf1f5f9))
+                                .text_color(if selected { pal.accent_fg } else { pal.text })
                                 .child(label.clone()),
                         )
                         .when(selected, |el| {
-                            el.child(icon(IconKind::Check, 13.0, hex(0x60a5fa)))
+                            el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
                         }),
                 );
             }
@@ -2112,7 +2156,7 @@ impl ActiveCallWindowView {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(dev_sec_hdr(IconKind::Volume, t(lang, "Loa", "Speaker")));
+                .child(dev_sec_hdr(IconKind::Volume, t(lang, "Loa", "Speaker"), pal));
             for (idx, (id, label)) in d.outputs.iter().enumerate() {
                 let selected = d.selected_output == *id;
                 let dev_id = id.clone();
@@ -2123,11 +2167,11 @@ impl ActiveCallWindowView {
                         .py(px(6.0))
                         .rounded(px(7.0))
                         .bg(if selected {
-                            hexa(0x0b7cff, 0.28)
+                            pal.accent_soft
                         } else {
-                            hexa(0xffffff, 0.05)
+                            pal.surface2
                         })
-                        .hover(|s| s.bg(hexa(0xffffff, 0.14)))
+                        .hover(move |s| s.bg(if selected { pal.accent_soft } else { pal.surface3 }))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -2158,11 +2202,11 @@ impl ActiveCallWindowView {
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(12.0))
-                                .text_color(hex(0xf1f5f9))
+                                .text_color(if selected { pal.accent_fg } else { pal.text })
                                 .child(label.clone()),
                         )
                         .when(selected, |el| {
-                            el.child(icon(IconKind::Check, 13.0, hex(0x60a5fa)))
+                            el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
                         }),
                 );
             }
@@ -2174,7 +2218,7 @@ impl ActiveCallWindowView {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(dev_sec_hdr(IconKind::Camera, t(lang, "Camera", "Camera")));
+                    .child(dev_sec_hdr(IconKind::Camera, t(lang, "Camera", "Camera"), pal));
                 for (idx, (path, label, _is_def)) in d.videos.iter().enumerate() {
                     let selected = d.selected_video == *path;
                     let dev_path = path.clone();
@@ -2187,11 +2231,11 @@ impl ActiveCallWindowView {
                             .py(px(6.0))
                             .rounded(px(7.0))
                             .bg(if selected {
-                                hexa(0x0b7cff, 0.28)
+                                pal.accent_soft
                             } else {
-                                hexa(0xffffff, 0.05)
+                                pal.surface2
                             })
-                            .hover(|s| s.bg(hexa(0xffffff, 0.14)))
+                            .hover(move |s| s.bg(if selected { pal.accent_soft } else { pal.surface3 }))
                             .flex()
                             .items_center()
                             .justify_between()
@@ -2216,11 +2260,11 @@ impl ActiveCallWindowView {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(12.0))
-                                    .text_color(hex(0xf1f5f9))
+                                    .text_color(if selected { pal.accent_fg } else { pal.text })
                                     .child(label.clone()),
                             )
                             .when(selected, |el| {
-                                el.child(icon(IconKind::Check, 13.0, hex(0x60a5fa)))
+                                el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
                             }),
                     );
                 }
@@ -2235,9 +2279,9 @@ impl ActiveCallWindowView {
             .w(px(292.0))
             .p(px(12.0))
             .rounded(px(14.0))
-            .bg(hexa(0x0d1526, 0.98))
+            .bg(pal.glass)
             .border_1()
-            .border_color(hexa(0xffffff, 0.16))
+            .border_color(pal.border_strong)
             .shadow_lg()
             .flex()
             .flex_col()
@@ -2251,7 +2295,7 @@ impl ActiveCallWindowView {
                         div()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(hex(0xf8fafc))
+                            .text_color(pal.text)
                             .child(if is_group {
                                 t(lang, "Thiết bị cuộc gọi nhóm", "Group call devices")
                             } else {
@@ -2263,7 +2307,7 @@ impl ActiveCallWindowView {
                             .id("ac-dev-pop-close")
                             .size(px(24.0))
                             .rounded_full()
-                            .hover(|s| s.bg(hexa(0xffffff, 0.14)))
+                            .hover(move |s| s.bg(pal.hover_subtle))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2272,14 +2316,14 @@ impl ActiveCallWindowView {
                                 this.show_devices = false;
                                 cx.notify();
                             }))
-                            .child(icon(IconKind::Close, 13.0, hex(0xcbd5e1))),
+                            .child(icon(IconKind::Close, 13.0, pal.text2)),
                     ),
             )
             .child(body)
             .into_any_element()
     }
 
-    fn render_dock(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    fn render_dock(&self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
         let labels = dock_label_texts(lang);
         let (is_group, muted, speaker_off, cam_on, show_cam, sharing_screen, show_screen) =
             match &self.snap {
@@ -2324,6 +2368,7 @@ impl ActiveCallWindowView {
             muted,
             false,
             false,
+            pal,
             move |_, cx| {
                 if is_group {
                     call_actions::group_toggle_mute(st_mic.clone(), cx);
@@ -2345,6 +2390,7 @@ impl ActiveCallWindowView {
             speaker_off,
             false,
             false,
+            pal,
             move |_, cx| {
                 if is_group {
                     call_actions::group_toggle_speaker(st_spk.clone(), cx);
@@ -2367,6 +2413,7 @@ impl ActiveCallWindowView {
                 !cam_on,
                 cam_on,
                 false,
+                pal,
                 move |_, cx| {
                     if is_group {
                         call_actions::group_toggle_camera(st_cam.clone(), cx);
@@ -2386,6 +2433,7 @@ impl ActiveCallWindowView {
                 false,
                 sharing_screen,
                 false,
+                pal,
                 move |_, cx| {
                     if is_group {
                         call_actions::group_toggle_screen_share(st_scr.clone(), cx);
@@ -2410,17 +2458,17 @@ impl ActiveCallWindowView {
                         .size(px(46.0))
                         .rounded_full()
                         .bg(if dev_open {
-                            hexa(0x0b7cff, 0.36)
+                            pal.accent_soft
                         } else {
-                            hexa(0xffffff, 0.11)
+                            pal.surface2
                         })
                         .border_1()
                         .border_color(if dev_open {
-                            hexa(0x60a8ff, 0.65)
+                            pal.accent_border
                         } else {
-                            hexa(0xffffff, 0.16)
+                            pal.border_strong
                         })
-                        .hover(|s| s.bg(hexa(0xffffff, 0.22)))
+                        .hover(move |s| s.bg(if dev_open { pal.accent_soft } else { pal.surface3 }))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -2428,12 +2476,16 @@ impl ActiveCallWindowView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_devices_popover(cx);
                         }))
-                        .child(icon(IconKind::Settings, 20.0, hex(0xf4f8ff))),
+                        .child(icon(
+                            IconKind::Settings,
+                            20.0,
+                            if dev_open { pal.accent_fg } else { pal.text },
+                        )),
                 )
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .text_color(hex(0xb7d2f2))
+                        .text_color(if dev_open { pal.accent_fg } else { pal.text2 })
                         .child(labels[4]),
                 ),
         );
@@ -2453,17 +2505,19 @@ impl ActiveCallWindowView {
                             .size(px(46.0))
                             .rounded_full()
                             .bg(if roster_open {
-                                hexa(0x0b7cff, 0.36)
+                                pal.accent_soft
                             } else {
-                                hexa(0xffffff, 0.11)
+                                pal.surface2
                             })
                             .border_1()
                             .border_color(if roster_open {
-                                hexa(0x60a8ff, 0.65)
+                                pal.accent_border
                             } else {
-                                hexa(0xffffff, 0.16)
+                                pal.border_strong
                             })
-                            .hover(|s| s.bg(hexa(0xffffff, 0.22)))
+                            .hover(move |s| {
+                                s.bg(if roster_open { pal.accent_soft } else { pal.surface3 })
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2475,12 +2529,16 @@ impl ActiveCallWindowView {
                                 }
                                 cx.notify();
                             }))
-                            .child(icon(IconKind::Users, 20.0, hex(0xf4f8ff))),
+                            .child(icon(
+                                IconKind::Users,
+                                20.0,
+                                if roster_open { pal.accent_fg } else { pal.text },
+                            )),
                     )
                     .child(
                         div()
                             .text_size(px(11.0))
-                            .text_color(hex(0xb7d2f2))
+                            .text_color(if roster_open { pal.accent_fg } else { pal.text2 })
                             .child(labels[5]),
                     ),
             );
@@ -2494,6 +2552,7 @@ impl ActiveCallWindowView {
             false,
             false,
             true,
+            pal,
             move |_, cx| {
                 if is_group {
                     call_actions::group_hangup(st_end.clone(), cx);
@@ -2507,14 +2566,20 @@ impl ActiveCallWindowView {
             .w_full()
             .h(px(82.0))
             .px(px(16.0))
-            .bg(hexa(0x080d18, 0.96))
+            .bg(pal.bg2)
             .border_t_1()
-            .border_color(hexa(0xffffff, 0.09))
+            .border_color(pal.border)
             .flex()
             .items_center()
             .justify_center()
             .child(row)
             .into_any_element()
+    }
+}
+
+impl Focusable for ActiveCallWindowView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -2565,29 +2630,32 @@ impl Render for ActiveCallWindowView {
             ActiveCallSnapshot::None => div()
                 .flex_1()
                 .w_full()
-                .bg(hex(0x080e1a))
+                .bg(pal.stage_bg)
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(hex(0x94a3b8))
+                .text_color(pal.stage_muted)
                 .child(t(lang, "Cuộc gọi đã kết thúc", "Call ended"))
                 .into_any_element(),
         };
 
         let mut root = div()
+            .id("active-call-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
             .relative()
             .size_full()
             .font_family(crate::ui::theme::current_ui_font_family())
-            .bg(hex(0x080e1a))
+            .bg(pal.bg)
             .flex()
             .flex_col()
-            .child(self.render_top_bar(lang, window, cx))
+            .child(self.render_top_bar(lang, pal, window, cx))
             .child(center)
-            .child(self.render_dock(lang, cx));
+            .child(self.render_dock(lang, pal, cx));
         root.text_style().font_fallbacks = Some(crate::ui::theme::emoji_font_fallbacks());
 
         if self.show_devices {
-            root = root.child(self.render_devices_popover(lang, cx));
+            root = root.child(self.render_devices_popover(lang, pal, cx));
         }
 
         root
@@ -2601,16 +2669,17 @@ impl Render for ActiveCallWindowView {
 fn top_icon_btn(
     id: &'static str,
     ico: IconKind,
+    pal: Palette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     div()
         .id(id)
         .size(px(30.0))
         .rounded(px(8.0))
-        .bg(hexa(0xffffff, 0.08))
+        .bg(pal.surface2)
         .border_1()
-        .border_color(hexa(0xffffff, 0.12))
-        .hover(|s| s.bg(hexa(0xffffff, 0.18)))
+        .border_color(pal.border)
+        .hover(move |s| s.bg(pal.surface3))
         .flex()
         .items_center()
         .justify_center()
@@ -2619,10 +2688,11 @@ fn top_icon_btn(
             cx.stop_propagation();
             on_click(window, cx);
         })
-        .child(icon(ico, 14.0, hex(0xdce8fa)))
+        .child(icon(ico, 14.0, pal.text2))
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dock_btn(
     id: &'static str,
     ico: IconKind,
@@ -2630,27 +2700,34 @@ fn dock_btn(
     is_off: bool,
     is_active: bool,
     is_danger: bool,
+    pal: Palette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let (bg, hover_bg, border) = if is_danger {
-        (hex(0xdc2626), hex(0xef4444), hex(0xef4444))
+    let (bg, hover_bg, border, icon_fg, label_fg) = if is_danger {
+        (pal.danger, pal.badge, pal.danger, pal.badge_fg, pal.danger)
     } else if is_active {
         (
-            hexa(0x0b7cff, 0.36),
-            hexa(0x0b7cff, 0.50),
-            hexa(0x60a8ff, 0.65),
+            pal.accent,
+            pal.accent2,
+            pal.accent_border,
+            pal.accent_ink,
+            pal.accent_fg,
         )
     } else if is_off {
         (
-            hexa(0xf05d67, 0.22),
-            hexa(0xf05d67, 0.34),
-            hexa(0xf05d67, 0.45),
+            pal.danger_soft,
+            pal.danger_border,
+            pal.danger_border,
+            pal.danger,
+            pal.danger,
         )
     } else {
         (
-            hexa(0xffffff, 0.11),
-            hexa(0xffffff, 0.22),
-            hexa(0xffffff, 0.16),
+            pal.surface2,
+            pal.surface3,
+            pal.border_strong,
+            pal.text,
+            pal.text2,
         )
     };
 
@@ -2676,12 +2753,12 @@ fn dock_btn(
                     cx.stop_propagation();
                     on_click(window, cx);
                 })
-                .child(icon(ico, 20.0, hex(0xffffff))),
+                .child(icon(ico, 20.0, icon_fg)),
         )
         .child(
             div()
                 .text_size(px(11.0))
-                .text_color(hex(0xb7d2f2))
+                .text_color(label_fg)
                 .child(label),
         )
         .into_any_element()
@@ -2700,18 +2777,18 @@ fn status_chip(text: &str, bg: gpui::Hsla, fg: gpui::Hsla) -> AnyElement {
         .into_any_element()
 }
 
-fn dev_sec_hdr(ico: IconKind, label: &'static str) -> AnyElement {
+fn dev_sec_hdr(ico: IconKind, label: &'static str, pal: Palette) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap(px(6.0))
         .pt(px(2.0))
-        .child(icon(ico, 13.0, hex(0x93c5fd)))
+        .child(icon(ico, 13.0, pal.accent_fg))
         .child(
             div()
                 .text_size(px(11.5))
                 .font_weight(FontWeight::BOLD)
-                .text_color(hex(0x93c5fd))
+                .text_color(pal.accent_fg)
                 .child(label),
         )
         .into_any_element()

@@ -25,7 +25,6 @@ use crate::app::{
     media_actions, outbox_actions, social_actions, spawn_bg,
 };
 use crate::i18n::{Lang, t, tr};
-use crate::system;
 use crate::ui::common::{
     MentionSegment, TextLinkPart, fmt_day_sep, fmt_size, fmt_time, initials, is_placeholder_text,
     render_async_img, render_avatar, render_inline_preview_text, render_sticker_img_interactive,
@@ -5086,13 +5085,16 @@ fn render_voice_bubble(
         att.url.trim().to_string()
     };
     let dur = voice_duration(msg);
-    let is_playing =
-        !url.is_empty() && store.read(cx).playing_voice_url.as_deref() == Some(url.as_str());
+    let (is_playing, speed, started_at) = {
+        let s = store.read(cx);
+        let playing = !url.is_empty() && s.playing_voice_url.as_deref() == Some(url.as_str());
+        (playing, s.voice_playback_speed, s.playing_voice_started_at)
+    };
     let elapsed = if is_playing {
-        store
-            .read(cx)
-            .playing_voice_started_at
-            .map(|started| started.elapsed())
+        started_at
+            .map(|started| {
+                Duration::from_secs_f64(started.elapsed().as_secs_f64() * f64::from(speed.max(0.5)))
+            })
             .unwrap_or_default()
     } else {
         Duration::ZERO
@@ -5180,155 +5182,14 @@ fn render_voice_bubble(
                     let currently_playing =
                         st.read(cx).playing_voice_url.as_deref() == Some(play_url.as_str());
                     if currently_playing {
-                        system::sound::stop_preview();
-                        st.update(cx, |s, cx| {
-                            s.playing_voice_url = None;
-                            s.playing_voice_started_at = None;
-                            cx.notify();
-                        });
+                        crate::app::media_actions::voice_stop(&st, cx);
                     } else {
-                        system::sound::stop_preview();
-                        let u_target = play_url.clone();
-                        let request = st.update(cx, |s, cx| {
-                            s.playing_voice_request = s.playing_voice_request.wrapping_add(1);
-                            s.playing_voice_url = Some(u_target.clone());
-                            s.playing_voice_started_at = None;
-                            cx.notify();
-                            s.playing_voice_request
-                        });
-                        let st_bg = st.clone();
-                        let session_gen = st.read(cx).session_gen;
-                        let u_dl = play_url.clone();
-                        let u_timer = play_url.clone();
-                        // Để kho media giữ đuôi từ URL; VoiceSource::prepare sẽ nhận diện định dạng theo magic bytes.
-                        let hint =
-                            format!("voice-{}", if msg_id.is_empty() { "clip" } else { &msg_id });
-                        cx.spawn(async move |cx: &mut AsyncApp| {
-                            let res = spawn_bg(async move {
-                                let source = system::voice::VoiceSource::parse(&u_dl)?;
-                                let path = api::save_media(&source.download_url, &hint).await?;
-                                source.prepare(std::path::Path::new(&path))
-                            })
-                            .await;
-                            match res {
-                                Ok(Ok(clip)) => {
-                                    let still_active = st_bg.read_with(cx, |s, _| {
-                                        s.session_gen == session_gen
-                                            && s.playing_voice_request == request
-                                            && s.playing_voice_url.as_deref()
-                                                == Some(u_timer.as_str())
-                                    });
-                                    if !still_active {
-                                        return;
-                                    }
-                                    let clip_path = clip.path().to_path_buf();
-                                    let play_res = spawn_bg(async move {
-                                        tokio::task::spawn_blocking(move || {
-                                            system::sound::play_preview_checked(&clip_path)
-                                        })
-                                        .await
-                                        .unwrap_or_else(|e| Err(e.to_string()))
-                                    })
-                                    .await
-                                    .unwrap_or_else(|e| Err(e.to_string()));
-                                    let playback_gen = match play_res {
-                                        Ok(gen) => gen,
-                                        Err(err) => {
-                                            st_bg.update(cx, |s, cx| {
-                                                if s.session_gen != session_gen
-                                                    || s.playing_voice_request != request
-                                                    || s.playing_voice_url.as_deref()
-                                                        != Some(u_timer.as_str())
-                                                {
-                                                    return;
-                                                }
-                                                s.playing_voice_url = None;
-                                                s.playing_voice_started_at = None;
-                                                s.show_toast(err, true, cx);
-                                            });
-                                            return;
-                                        }
-                                    };
-                                    let still_active = st_bg.read_with(cx, |s, _| {
-                                        s.session_gen == session_gen
-                                            && s.playing_voice_request == request
-                                            && s.playing_voice_url.as_deref()
-                                                == Some(u_timer.as_str())
-                                    });
-                                    if !still_active {
-                                        if system::sound::preview_generation() == playback_gen {
-                                            system::sound::stop_preview();
-                                        }
-                                        return;
-                                    }
-                                    let started = std::time::Instant::now();
-                                    st_bg.update(cx, |s, cx| {
-                                        s.playing_voice_started_at = Some(started);
-                                        cx.notify();
-                                    });
-                                    loop {
-                                        cx.background_executor()
-                                            .timer(Duration::from_millis(50))
-                                            .await;
-                                        let still_active = st_bg.read_with(cx, |s, _| {
-                                            s.session_gen == session_gen
-                                                && s.playing_voice_request == request
-                                                && s.playing_voice_url.as_deref()
-                                                    == Some(u_timer.as_str())
-                                        });
-                                        if !still_active {
-                                            if system::sound::preview_generation() == playback_gen {
-                                                system::sound::stop_preview();
-                                            }
-                                            break;
-                                        }
-                                        let running = system::sound::preview_generation()
-                                            == playback_gen
-                                            && system::sound::preview_is_playing();
-                                        st_bg.update(cx, |s, cx| {
-                                            if !running {
-                                                s.playing_voice_url = None;
-                                                s.playing_voice_started_at = None;
-                                            }
-                                            cx.notify();
-                                        });
-                                        if !running {
-                                            break;
-                                        }
-                                    }
-                                    drop(clip);
-                                }
-                                Ok(Err(e)) => {
-                                    st_bg.update(cx, |s, cx| {
-                                        if s.session_gen != session_gen
-                                            || s.playing_voice_request != request
-                                            || s.playing_voice_url.as_deref()
-                                                != Some(u_timer.as_str())
-                                        {
-                                            return;
-                                        }
-                                        s.playing_voice_url = None;
-                                        s.playing_voice_started_at = None;
-                                        s.show_toast(e, true, cx);
-                                    });
-                                }
-                                Err(e) => {
-                                    st_bg.update(cx, |s, cx| {
-                                        if s.session_gen != session_gen
-                                            || s.playing_voice_request != request
-                                            || s.playing_voice_url.as_deref()
-                                                != Some(u_timer.as_str())
-                                        {
-                                            return;
-                                        }
-                                        s.playing_voice_url = None;
-                                        s.playing_voice_started_at = None;
-                                        s.show_toast(e.to_string(), true, cx);
-                                    });
-                                }
-                            }
-                        })
-                        .detach();
+                        crate::app::media_actions::start_voice_playback(
+                            st.clone(),
+                            play_url.clone(),
+                            msg_id.clone(),
+                            cx,
+                        );
                     }
                 })
                 .child(icon(
@@ -5350,6 +5211,48 @@ fn render_voice_bubble(
                 .text_color(pal.text2)
                 .child(dur_label),
         )
+        .when(is_playing, |row| {
+            let st_spd = store.clone();
+            let spd_url = url.clone();
+            let spd_msg_id = msg.id.clone();
+            row.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "voice-speed-{idx}"
+                    ))))
+                    .px(px(6.5))
+                    .py(px(2.5))
+                    .rounded_full()
+                    .bg(pal.accent_soft)
+                    .border_1()
+                    .border_color(pal.accent_border)
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.accent_fg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.accent_border))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        st_spd.update(cx, |s, cx| {
+                            s.voice_playback_speed =
+                                crate::app::media_actions::voice_speed_cycle(
+                                    s.voice_playback_speed,
+                                );
+                            cx.notify();
+                        });
+                        if !spd_url.is_empty() {
+                            crate::app::media_actions::start_voice_playback(
+                                st_spd.clone(),
+                                spd_url.clone(),
+                                spd_msg_id.clone(),
+                                cx,
+                            );
+                        }
+                    })
+                    .child(crate::app::media_actions::format_voice_speed(speed)),
+            )
+        })
         .into_any_element()
 }
 

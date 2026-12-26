@@ -22,7 +22,7 @@ use crate::i18n::{Lang, t};
 use crate::system::SystemManager;
 use crate::ui::common::{action_btn, render_avatar};
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{hex, hexa, palette};
+use crate::ui::theme::{hex, palette};
 
 fn decode_qr_image(
     store: &Entity<AppStore>,
@@ -133,6 +133,34 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
         })
         .child(lang_btn_label);
 
+    let next_theme = if pal.is_dark { "light" } else { "dark" };
+    let theme_icon = if pal.is_dark {
+        IconKind::Sun
+    } else {
+        IconKind::Moon
+    };
+    let st_theme = store.clone();
+    let theme_toggle = div()
+        .id("login-theme-toggle")
+        .size(px(26.0))
+        .rounded(px(7.0))
+        .bg(pal.surface2)
+        .border_1()
+        .border_color(pal.border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(pal.surface3))
+        .on_click(move |_, _, cx| {
+            let next = SystemManager::update_shell_settings(json!({ "theme": next_theme }));
+            st_theme.update(cx, |s, cx| {
+                s.shell_settings = next;
+                cx.notify();
+            });
+        })
+        .child(icon(theme_icon, 14.0, pal.text2));
+
     let brand_header = div()
         .w_full()
         .flex()
@@ -169,7 +197,14 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
                         ),
                 ),
         )
-        .child(lang_toggle);
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(theme_toggle)
+                .child(lang_toggle),
+        );
 
     // Khung hiển thị mã QR hoặc trạng thái chờ.
     let qr_inner: AnyElement = if let Some(qr_img) = qr_render_img {
@@ -325,13 +360,13 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
         .py(px(8.0))
         .rounded(px(10.0))
         .bg(if qr_err {
-            hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.10 })
+            pal.danger_soft
         } else {
             pal.surface2
         })
         .border_1()
         .border_color(if qr_err {
-            hexa(0xf05d67, 0.35)
+            pal.danger_border
         } else {
             pal.border
         })

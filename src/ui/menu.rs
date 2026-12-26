@@ -147,6 +147,7 @@ pub struct MenuCtx {
     pub album: bool,
     pub mine: bool,
     pub system: bool,
+    pub recalled: bool,
     pub group: bool,
     pub oa: bool,
     pub pending: bool,
@@ -171,9 +172,8 @@ pub struct MediaMenu {
 }
 
 /// Mục menu chuột phải tin nhắn:
-/// - Giữ `forward` (Chuyển tiếp) ngay menu chính để không phụ thuộc nút hover nổi.
-/// - Đưa `hidemsg` (Ẩn tin nhắn — thao tác dùng thường xuyên) xuống đáy menu chính;
-///   đẩy `delete` (Xóa chỉ ở phía tôi) vào submenu "Tuỳ chọn khác" để tránh bấm nhầm.
+/// - Đặt các thao tác tần suất cao (`reply`, `copy`, `forward`, `pin`, `recall`, `delete`)
+///   ngay ở tầng đầu tiên để chỉ cần 1 click, không lặp lại trong submenu "Tuỳ chọn khác".
 pub fn menu_items(ctx: &MenuCtx) -> Vec<&'static str> {
     if ctx.system {
         let mut out = vec!["copy", "detail"];
@@ -182,9 +182,16 @@ pub fn menu_items(ctx: &MenuCtx) -> Vec<&'static str> {
         }
         return out;
     }
-    let mut out = vec!["copy"];
-    if !ctx.oa {
+    let mut out = Vec::new();
+    if !ctx.recalled && !ctx.oa && !ctx.pending {
+        out.push("reply");
+    }
+    out.push("copy");
+    if !ctx.oa && !ctx.recalled {
         out.push("forward");
+    }
+    if !ctx.oa && ctx.has_ids && !ctx.recalled {
+        out.push("pin");
     }
     out.push("select");
     if ctx.poll.is_some() {
@@ -223,19 +230,22 @@ pub fn menu_items(ctx: &MenuCtx) -> Vec<&'static str> {
     if !ctx.pending {
         out.push("hidemsg");
     }
+    if ctx.mine && !ctx.oa && !ctx.recalled && ctx.has_ids && !ctx.pending {
+        out.push("recall");
+    }
+    if ctx.has_ids && !ctx.pending {
+        out.push("delete");
+    }
     out
 }
 
-/// Mục trong submenu "Tuỳ chọn khác": lưu docs, mở/copy link media, ghim, đánh dấu,
-/// nhắc hẹn, chuyển vào thùng rác, xóa ở phía tôi, thu hồi.
+/// Mục trong submenu "Tuỳ chọn khác": lưu docs, mở/copy link media, đánh dấu,
+/// xem biểu cảm, nhắc hẹn, chuyển vào thùng rác.
 pub fn more_items(ctx: &MenuCtx) -> Vec<&'static str> {
     let mut out = vec!["savedoc"];
     if ctx.media.is_some() {
         out.push("open");
         out.push("copylink");
-    }
-    if !ctx.oa && ctx.has_ids {
-        out.push("pin");
     }
     out.push("star");
     if ctx.has_reactions {
@@ -244,12 +254,6 @@ pub fn more_items(ctx: &MenuCtx) -> Vec<&'static str> {
     if !ctx.system {
         out.push("remind");
         out.push("trashmsg");
-    }
-    if ctx.has_ids && !ctx.pending {
-        out.push("delete");
-    }
-    if ctx.mine && !ctx.oa && !ctx.system && ctx.has_ids && !ctx.pending {
-        out.push("recall");
     }
     out
 }
@@ -691,6 +695,7 @@ pub fn render_message_menu(
             album: album_len > 1,
             mine: m.mine,
             system: crate::ui::rows::is_system(&m),
+            recalled: m.kind == "recall" || m.kind == "chat.undo",
             group: is_group,
             oa: thread.as_ref().map(|t| t.oa).unwrap_or(false),
             pending: m.pending,
@@ -717,7 +722,9 @@ pub fn render_message_menu(
     };
 
     let items = menu_items(&ctx);
-    let seps = usize::from(items.contains(&"hidemsg")) + usize::from(items.contains(&"delete"));
+    let has_bottom_group =
+        items.contains(&"hidemsg") || items.contains(&"recall") || items.contains(&"delete");
+    let seps = usize::from(has_bottom_group);
     let est_h = menu_h(items.len(), seps);
     let (mx, my) = clamp_popover_pos(raw_x + 4.0, raw_y + 4.0, MENU_W, est_h, vp);
 
@@ -742,6 +749,7 @@ pub fn render_message_menu(
     );
 
     let mut panel = ctx_panel(mx, my, MENU_W as f32, pal);
+    let mut bottom_sep_emitted = false;
 
     for flag in &items {
         let st = store.clone();
@@ -961,6 +969,19 @@ pub fn render_message_menu(
                     },
                 ));
             }
+            "pin" => {
+                panel = panel.child(ctx_row(
+                    "mctx-pin",
+                    IconKind::Pin,
+                    t(lang, "Ghim tin nhắn", "Pin message"),
+                    false,
+                    false,
+                    false,
+                    pal,
+                    None,
+                    move |_, cx| run_msg_action(&st, idx, "pin", mx as f64, my as f64, cx),
+                ));
+            }
             "hidemsg" => {
                 let hide_lbl = if ctx.hidden {
                     if album_len > 1 {
@@ -981,7 +1002,11 @@ pub fn render_message_menu(
                 } else {
                     t(lang, "Ẩn tin nhắn", "Hide message").to_string()
                 };
-                panel = panel.child(ctx_sep(pal)).child(ctx_row(
+                if !bottom_sep_emitted {
+                    panel = panel.child(ctx_sep(pal));
+                    bottom_sep_emitted = true;
+                }
+                panel = panel.child(ctx_row(
                     "mctx-hide",
                     if ctx.hidden {
                         IconKind::Eye
@@ -997,6 +1022,32 @@ pub fn render_message_menu(
                     move |_, cx| run_msg_action(&st, idx, "hidemsg", mx as f64, my as f64, cx),
                 ));
             }
+            "recall" => {
+                let rec_lbl = if album_len > 1 {
+                    if lang.is_en() {
+                        format!("Recall all ({album_len})")
+                    } else {
+                        format!("Thu hồi tất cả ({album_len})")
+                    }
+                } else {
+                    t(lang, "Thu hồi", "Recall").to_string()
+                };
+                if !bottom_sep_emitted {
+                    panel = panel.child(ctx_sep(pal));
+                    bottom_sep_emitted = true;
+                }
+                panel = panel.child(ctx_row(
+                    "mctx-recall",
+                    IconKind::RotateCw,
+                    rec_lbl,
+                    false,
+                    false,
+                    false,
+                    pal,
+                    None,
+                    move |_, cx| run_msg_action(&st, idx, "recall", mx as f64, my as f64, cx),
+                ));
+            }
             "delete" => {
                 let del_lbl = if album_len > 1 {
                     if lang.is_en() {
@@ -1007,7 +1058,11 @@ pub fn render_message_menu(
                 } else {
                     t(lang, "Xóa chỉ ở phía tôi", "Delete for me only").to_string()
                 };
-                panel = panel.child(ctx_sep(pal)).child(ctx_row(
+                if !bottom_sep_emitted {
+                    panel = panel.child(ctx_sep(pal));
+                    bottom_sep_emitted = true;
+                }
+                panel = panel.child(ctx_row(
                     "mctx-delete",
                     IconKind::Trash,
                     del_lbl,
@@ -3695,26 +3750,38 @@ mod tests {
             ..Default::default()
         };
         let items = menu_items(&ctx);
-        for req in ["copy", "forward", "select", "detail", "more", "hidemsg"] {
+        for req in [
+            "reply", "copy", "forward", "pin", "select", "detail", "more", "hidemsg", "recall",
+            "delete",
+        ] {
             assert!(items.contains(&req), "missing {req}");
         }
-        assert_eq!(items.last().copied(), Some("hidemsg"));
-        assert!(!items.contains(&"delete"), "delete moved to more submenu");
-        // Menu chính gọn: open/copylink/pin/star/viewreact chuyển vào submenu "Tuỳ chọn khác".
-        for moved in ["open", "copylink", "pin", "star", "viewreact"] {
-            assert!(!items.contains(&moved), "{moved} should move to more submenu");
-        }
-        for dedup in ["reply", "react"] {
-            assert!(!items.contains(&dedup), "should not duplicate {dedup}");
+        assert_eq!(items.first().copied(), Some("reply"));
+        assert_eq!(items.last().copied(), Some("delete"));
+        // Submenu giữ các thao tác phụ, không nhân đôi reply/pin/recall/delete.
+        for secondary in ["open", "copylink", "star", "viewreact"] {
+            assert!(!items.contains(&secondary), "{secondary} belongs in more submenu");
         }
         let more = more_items(&ctx);
-        assert!(more.contains(&"pin"));
         assert!(more.contains(&"star"));
         assert!(more.contains(&"remind"));
         assert!(more.contains(&"trashmsg"));
-        assert!(more.contains(&"delete"));
-        assert!(more.contains(&"recall"));
-        assert!(!more.contains(&"hidemsg"));
+        for promoted in ["reply", "pin", "recall", "delete", "hidemsg"] {
+            assert!(!more.contains(&promoted), "{promoted} must not be duplicated in more");
+        }
+
+        // Tin đã thu hồi không hiện reply / forward / pin / recall.
+        let recalled_ctx = MenuCtx {
+            mine: true,
+            has_ids: true,
+            recalled: true,
+            ..Default::default()
+        };
+        let rec_items = menu_items(&recalled_ctx);
+        for forbidden in ["reply", "forward", "pin", "recall"] {
+            assert!(!rec_items.contains(&forbidden), "recalled should not offer {forbidden}");
+        }
+        assert!(rec_items.contains(&"delete"));
 
         let oa_ctx = MenuCtx {
             mine: true,
@@ -3722,12 +3789,13 @@ mod tests {
             has_ids: true,
             ..Default::default()
         };
+        assert!(!menu_items(&oa_ctx).contains(&"reply"));
         assert!(!menu_items(&oa_ctx).contains(&"pin"));
         assert!(!more_items(&oa_ctx).contains(&"pin"));
         assert!(!menu_items(&oa_ctx).contains(&"forward"));
         assert!(menu_items(&oa_ctx).contains(&"hidemsg"));
-        assert!(more_items(&oa_ctx).contains(&"delete"));
-        assert!(!more_items(&oa_ctx).contains(&"recall"));
+        assert!(menu_items(&oa_ctx).contains(&"delete"));
+        assert!(!menu_items(&oa_ctx).contains(&"recall"));
 
         let sys_ctx = MenuCtx {
             system: true,
@@ -3736,15 +3804,41 @@ mod tests {
         };
         assert_eq!(menu_items(&sys_ctx), vec!["copy", "detail", "delete"]);
 
-        // Tin nhắn đang chờ gửi (`pending = true`) không hiển thị "Ẩn tin nhắn" / "Xóa" / "Thu hồi".
+        // Tin nhắn đang chờ gửi (`pending = true`) không hiển thị Reply / Ẩn / Thu hồi / Xóa.
         let pending_ctx = MenuCtx {
             mine: true,
             pending: true,
             has_ids: false,
             ..Default::default()
         };
+        assert!(!menu_items(&pending_ctx).contains(&"reply"));
         assert!(!menu_items(&pending_ctx).contains(&"hidemsg"));
-        assert!(!more_items(&pending_ctx).contains(&"delete"));
-        assert!(!more_items(&pending_ctx).contains(&"recall"));
+        assert!(!menu_items(&pending_ctx).contains(&"delete"));
+        assert!(!menu_items(&pending_ctx).contains(&"recall"));
+    }
+
+    #[test]
+    fn menu_promotes_reply_pin_recall_delete_to_top_level() {
+        let other_msg = MenuCtx {
+            mine: false,
+            has_ids: true,
+            ..Default::default()
+        };
+        let other_items = menu_items(&other_msg);
+        assert!(other_items.contains(&"reply"));
+        assert!(other_items.contains(&"pin"));
+        assert!(other_items.contains(&"delete"));
+        assert!(!other_items.contains(&"recall"));
+
+        let my_msg = MenuCtx {
+            mine: true,
+            has_ids: true,
+            ..Default::default()
+        };
+        let my_items = menu_items(&my_msg);
+        assert!(my_items.contains(&"reply"));
+        assert!(my_items.contains(&"pin"));
+        assert!(my_items.contains(&"recall"));
+        assert!(my_items.contains(&"delete"));
     }
 }
