@@ -215,6 +215,33 @@ impl ContactManagerModalView {
         });
     }
 
+    /// Xử lý phím `Escape` theo tầng: bảo vệ tiến trình đang chạy, huỷ thanh xác nhận nội bộ trước,
+    /// rồi mới đóng modal quản lý tương tác.
+    pub fn handle_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.progress.as_ref().is_some_and(|p| !p.finished) {
+            self.store.update(cx, |s, cx| {
+                let lang = s.lang();
+                s.show_toast(
+                    t(
+                        lang,
+                        "Đang xử lý hàng loạt, vui lòng chờ hoàn tất hoặc bấm Dừng",
+                        "Batch action in progress, please wait for it to finish or click Stop",
+                    ),
+                    false,
+                    cx,
+                );
+            });
+            return true;
+        }
+        if self.pending_confirm.is_some() {
+            self.pending_confirm = None;
+            cx.notify();
+            return true;
+        }
+        self.close(cx);
+        true
+    }
+
     fn build_rows(&self, mode: usize, cx: &App) -> (Vec<ManagedRow>, Vec<api::ConvLabel>) {
         let s = self.store.read(cx);
         let labels = s.conv_labels.clone();

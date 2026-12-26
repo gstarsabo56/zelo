@@ -25,6 +25,24 @@ fn pack_inflight(cat: i64) -> Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+/// Dừng phát tin nhắn thoại đang chạy (nếu có); trả về `true` nếu đã dừng phát.
+pub fn voice_stop(store: &Entity<AppStore>, cx: &mut App) -> bool {
+    let was_playing = store.update(cx, |s, cx| {
+        if s.playing_voice_url.is_none() {
+            return false;
+        }
+        s.playing_voice_url = None;
+        s.playing_voice_started_at = None;
+        s.playing_voice_request = s.playing_voice_request.wrapping_add(1);
+        cx.notify();
+        true
+    });
+    if was_playing {
+        crate::system::sound::stop_preview();
+    }
+    was_playing
+}
+
 pub fn open_picker(store: Entity<AppStore>, tab: usize, cx: &mut App) {
     let (closed, kw) = store.update(cx, |s, cx| {
         if s.sticker_open && s.pick_tab == tab {

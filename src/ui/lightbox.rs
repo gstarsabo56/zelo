@@ -3746,10 +3746,7 @@ impl Render for LightboxView {
                             cx.notify();
                         },
                         |this, _window, cx| {
-                            let Some(res) = this.ocr_popup.result().cloned() else {
-                                return;
-                            };
-                            let text = res.full_text;
+                            let text = this.ocr_popup.current_text(cx);
                             if text.trim().is_empty() {
                                 return;
                             }

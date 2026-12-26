@@ -40,6 +40,7 @@ pub struct StorageModalView {
     selected_threads: HashSet<String>,
     select_thumbs: bool,
     select_legacy: bool,
+    confirm_clear: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -70,6 +71,7 @@ impl StorageModalView {
             selected_threads: HashSet::new(),
             select_thumbs: false,
             select_legacy: false,
+            confirm_clear: false,
             _subs: vec![sub],
         }
     }
@@ -130,6 +132,9 @@ impl StorageModalView {
                     view.select_legacy = false;
                 }
                 view.summary = Some(full);
+                if view.selected_total_bytes() == 0 {
+                    view.confirm_clear = false;
+                }
                 cx.notify();
             });
         })
@@ -138,10 +143,22 @@ impl StorageModalView {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.was_open = false;
+        self.confirm_clear = false;
         self.store.update(cx, |s, cx| {
             s.storage_modal_open = false;
             cx.notify();
         });
+    }
+
+    /// Xử lý phím `Escape`: đóng thanh xác nhận xoá trước, rồi mới đóng modal quản lý dung lượng.
+    pub fn handle_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.confirm_clear {
+            self.confirm_clear = false;
+            cx.notify();
+            return true;
+        }
+        self.close(cx);
+        true
     }
 
     fn scope_str(&self) -> &'static str {
@@ -234,10 +251,12 @@ impl StorageModalView {
                 self.select_legacy = true;
             }
         }
+        self.confirm_clear = false;
         cx.notify();
     }
 
     fn clear_selected(&mut self, cx: &mut Context<Self>) {
+        self.confirm_clear = false;
         if self.cleaning {
             return;
         }
@@ -472,10 +491,12 @@ impl Render for StorageModalView {
         };
         if !open {
             self.was_open = false;
+            self.confirm_clear = false;
             return div().into_any_element();
         }
         if !self.was_open {
             self.was_open = true;
+            self.confirm_clear = false;
             self.reload_summary(cx);
         }
 
@@ -987,8 +1008,14 @@ impl Render for StorageModalView {
                             .hover(move |s| s.bg(pal.surface3))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                let _ = std::fs::create_dir_all(&dl_open_path);
-                                crate::app::open_local(&dl_open_path);
+                                let path = dl_open_path.clone();
+                                drop(spawn_bg(async move {
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        let _ = std::fs::create_dir_all(&path);
+                                        crate::app::open_local(&path);
+                                    })
+                                    .await;
+                                }));
                             })
                             .child(icon(IconKind::ExternalLink, 12.0, pal.text2))
                             .child(t(lang, "Mở", "Open")),
@@ -1080,6 +1107,7 @@ impl Render for StorageModalView {
                         cx.stop_propagation();
                         v.update(cx, |this, cx| {
                             this.scope = idx_s;
+                            this.confirm_clear = false;
                             cx.notify();
                         });
                     })
@@ -1190,6 +1218,7 @@ impl Render for StorageModalView {
                         cx.stop_propagation();
                         v_th.update(cx, |this, cx| {
                             this.select_thumbs = !this.select_thumbs;
+                            this.confirm_clear = false;
                             cx.notify();
                         });
                     })
@@ -1448,6 +1477,7 @@ impl Render for StorageModalView {
                             if !this.selected_threads.remove(&tid_toggle) {
                                 this.selected_threads.insert(tid_toggle.clone());
                             }
+                            this.confirm_clear = false;
                             cx.notify();
                         });
                     })
@@ -1541,6 +1571,7 @@ impl Render for StorageModalView {
                         cx.stop_propagation();
                         v_lg.update(cx, |this, cx| {
                             this.select_legacy = !this.select_legacy;
+                            this.confirm_clear = false;
                             cx.notify();
                         });
                     })
@@ -1664,70 +1695,202 @@ impl Render for StorageModalView {
             t(lang, "Dọn dữ liệu đã chọn", "Clear selected").to_string()
         };
 
-        let footer = div()
-            .w_full()
-            .px(px(16.0))
-            .py(px(11.0))
-            .rounded_b(px(15.0))
-            .border_t_1()
-            .border_color(pal.border)
-            .bg(pal.surface)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon(IconKind::Shield, 13.5, pal.green))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.0))
-                            .text_color(pal.muted)
-                            .child(t(
-                                lang,
-                                "Chỉ xoá tệp & ảnh cục bộ — toàn bộ tin nhắn và tệp trong Downloads được giữ nguyên.",
-                                "Only clears local app cache/files — messages and ~/Downloads files are untouched.",
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .id("st-clear-selected")
-                    .px(px(13.0))
-                    .py(px(7.5))
-                    .rounded(px(9.0))
-                    .bg(if can_clear { pal.danger } else { pal.surface2 })
-                    .border_1()
-                    .border_color(if can_clear { pal.danger } else { pal.border })
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .flex_shrink_0()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if can_clear { hex(0xffffff) } else { pal.faint })
-                    .when(can_clear, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                view_clear.update(cx, |this, cx| this.clear_selected(cx));
-                            })
-                    })
-                    .child(icon(
-                        IconKind::Trash,
-                        13.5,
-                        if can_clear { hex(0xffffff) } else { pal.faint },
-                    ))
-                    .child(clear_label),
-            );
+        let footer = if self.confirm_clear && can_clear {
+            let view_cancel = cx.entity().clone();
+            let view_confirm = view_clear;
+            let mut danger_bg = pal.danger;
+            danger_bg.a = if pal.is_dark { 0.14 } else { 0.08 };
+            let mut danger_bd = pal.danger;
+            danger_bd.a = 0.35;
+            let confirm_msg = if lang.is_en() {
+                let items_lbl = if selected_cnt == 1 {
+                    "1 item".to_string()
+                } else {
+                    format!("{selected_cnt} items")
+                };
+                format!(
+                    "Permanently delete {items_lbl} ({})?",
+                    fmt_bytes_nonempty(selected_bytes)
+                )
+            } else {
+                format!(
+                    "Xoá vĩnh viễn {} mục ({})?",
+                    selected_cnt,
+                    fmt_bytes_nonempty(selected_bytes)
+                )
+            };
+            div()
+                .w_full()
+                .px(px(16.0))
+                .py(px(11.0))
+                .rounded_b(px(15.0))
+                .border_t_1()
+                .border_color(pal.border)
+                .bg(pal.surface)
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .rounded(px(10.0))
+                        .bg(danger_bg)
+                        .border_1()
+                        .border_color(danger_bd)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .child(icon(IconKind::Trash, 13.5, pal.danger))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.danger)
+                                        .child(confirm_msg),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id("st-clear-cancel")
+                                        .px(px(11.0))
+                                        .py(px(6.5))
+                                        .rounded(px(8.0))
+                                        .bg(pal.surface2)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text2)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pal.surface3))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            view_cancel.update(cx, |this, cx| {
+                                                this.confirm_clear = false;
+                                                cx.notify();
+                                            });
+                                        })
+                                        .child(t(lang, "Huỷ", "Cancel")),
+                                )
+                                .child(
+                                    div()
+                                        .id("st-clear-confirm")
+                                        .px(px(12.0))
+                                        .py(px(6.5))
+                                        .rounded(px(8.0))
+                                        .bg(pal.danger)
+                                        .border_1()
+                                        .border_color(pal.danger)
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(hex(0xffffff))
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.9))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            view_confirm.update(cx, |this, cx| {
+                                                this.confirm_clear = false;
+                                                this.clear_selected(cx);
+                                            });
+                                        })
+                                        .child(icon(IconKind::Trash, 12.5, hex(0xffffff)))
+                                        .child(t(lang, "Xác nhận xoá", "Confirm delete")),
+                                ),
+                        ),
+                )
+        } else {
+            div()
+                .w_full()
+                .px(px(16.0))
+                .py(px(11.0))
+                .rounded_b(px(15.0))
+                .border_t_1()
+                .border_color(pal.border)
+                .bg(pal.surface)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(icon(IconKind::Shield, 13.5, pal.green))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.0))
+                                .text_color(pal.muted)
+                                .child(t(
+                                    lang,
+                                    "Chỉ xoá tệp & ảnh cục bộ — toàn bộ tin nhắn và tệp trong Downloads được giữ nguyên.",
+                                    "Only clears local app cache/files — messages and ~/Downloads files are untouched.",
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("st-clear-selected")
+                        .px(px(13.0))
+                        .py(px(7.5))
+                        .rounded(px(9.0))
+                        .bg(if can_clear { pal.danger } else { pal.surface2 })
+                        .border_1()
+                        .border_color(if can_clear { pal.danger } else { pal.border })
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .flex_shrink_0()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if can_clear { hex(0xffffff) } else { pal.faint })
+                        .when(can_clear, |el| {
+                            el.cursor_pointer()
+                                .hover(|s| s.opacity(0.9))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    view_clear.update(cx, |this, cx| {
+                                        this.confirm_clear = true;
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .child(icon(
+                            IconKind::Trash,
+                            13.5,
+                            if can_clear { hex(0xffffff) } else { pal.faint },
+                        ))
+                        .child(clear_label),
+                )
+        };
 
         let card = div()
             .w(px(max_w))

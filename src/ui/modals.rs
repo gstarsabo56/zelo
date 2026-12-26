@@ -2656,12 +2656,18 @@ impl GlobalModalsView {
     ) -> AnyElement {
         let is_leave = act == "leave";
         let is_disperse = act == "disperse";
+        let is_block_friend = act == "block_friend";
+        let is_unfriend = act == "unfriend";
         let leave_silent = self.leave_silent;
         let leave_delete_chat = self.leave_delete_chat;
         let title = if is_disperse {
             t(lang, "Giải tán nhóm", "Disband group")
         } else if is_leave {
             t(lang, "Rời khỏi nhóm", "Leave group")
+        } else if is_block_friend {
+            t(lang, "Chặn người dùng", "Block contact")
+        } else if is_unfriend {
+            t(lang, "Huỷ kết bạn", "Unfriend")
         } else {
             t(lang, "Xoá hội thoại", "Delete conversation")
         };
@@ -2677,6 +2683,26 @@ impl GlobalModalsView {
             } else {
                 format!("Bạn có chắc muốn rời khỏi nhóm \"{name}\"?")
             }
+        } else if is_block_friend {
+            if lang.is_en() {
+                format!(
+                    "Are you sure you want to block \"{name}\"? They will no longer be able to message or call you."
+                )
+            } else {
+                format!(
+                    "Bạn có chắc muốn chặn \"{name}\"? Người này sẽ không thể nhắn tin hoặc gọi cho bạn nữa."
+                )
+            }
+        } else if is_unfriend {
+            if lang.is_en() {
+                format!(
+                    "Are you sure you want to unfriend \"{name}\"? You will need to send a friend request again to reconnect."
+                )
+            } else {
+                format!(
+                    "Bạn có chắc muốn huỷ kết bạn với \"{name}\"? Bạn sẽ cần gửi lời mời kết bạn lại nếu muốn kết nối sau này."
+                )
+            }
         } else if lang.is_en() {
             format!("All chat history with \"{name}\" on this device will be deleted.")
         } else {
@@ -2686,6 +2712,10 @@ impl GlobalModalsView {
             t(lang, "Giải tán nhóm", "Disband group")
         } else if is_leave {
             t(lang, "Rời nhóm", "Leave group")
+        } else if is_block_friend {
+            t(lang, "Chặn", "Block")
+        } else if is_unfriend {
+            t(lang, "Huỷ kết bạn", "Unfriend")
         } else {
             t(lang, "Xoá hội thoại", "Delete conversation")
         };
@@ -2835,6 +2865,20 @@ impl GlobalModalsView {
                                         name.clone(),
                                         leave_silent,
                                         leave_delete_chat,
+                                        cx,
+                                    );
+                                } else if is_block_friend {
+                                    social_actions::block_friend_now(
+                                        st_ok.clone(),
+                                        tid.clone(),
+                                        true,
+                                        cx,
+                                    );
+                                } else if is_unfriend {
+                                    social_actions::remove_friend_now(
+                                        st_ok.clone(),
+                                        tid.clone(),
+                                        name.clone(),
                                         cx,
                                     );
                                 } else {

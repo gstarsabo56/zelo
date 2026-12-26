@@ -1622,6 +1622,185 @@ impl AppStore {
         self.label_manager_open = false;
     }
 
+    /// Đóng ĐÚNG MỘT lớp overlay trên cùng theo thứ tự ưu tiên mỗi lần nhấn `Escape`:
+    /// 1) Menu & popup nổi
+    /// 2) Hộp thoại xác nhận / mã PIN
+    /// 3) Modal chi tiết / xem trước thứ cấp
+    /// 4) Modal tác vụ chính
+    /// 5) Lightbox xem ảnh/video
+    pub fn dismiss_topmost_overlay(&mut self) -> bool {
+        // 1. Menus & floating popups
+        if self.msg_menu.is_some() {
+            self.msg_menu = None;
+            self.menu_more = false;
+            return true;
+        }
+        if self.thread_menu.is_some() {
+            self.thread_menu = None;
+            self.thread_mute_sub = false;
+            return true;
+        }
+        if self.side_ctx.is_some() {
+            self.side_ctx = None;
+            return true;
+        }
+        if self.react_for.is_some() {
+            self.react_for = None;
+            self.react_more_open = false;
+            return true;
+        }
+        if self.chat_menu {
+            self.chat_menu = false;
+            return true;
+        }
+        if self.side_filter_open {
+            self.side_filter_open = false;
+            return true;
+        }
+        if self.sticker_preview_pack.is_some() {
+            self.sticker_preview_pack = None;
+            return true;
+        }
+        if self.sticker_open {
+            self.sticker_open = false;
+            self.sticker_keep_open = false;
+            return true;
+        }
+
+        // 2. Confirmation / PIN sub-dialogs
+        if self.confirm_thread_act.is_some() {
+            self.confirm_thread_act = None;
+            return true;
+        }
+        if self.logout_confirm {
+            self.logout_confirm = false;
+            return true;
+        }
+        if self.hide_conv_for.is_some() {
+            self.hide_conv_for = None;
+            return true;
+        }
+
+        // 3. Secondary detail / preview modals
+        if self.react_detail.is_some() {
+            self.react_detail = None;
+            return true;
+        }
+        if self.msg_detail.is_some() {
+            self.msg_detail = None;
+            return true;
+        }
+        if self.msg_preview_modal.is_some() {
+            self.msg_preview_modal = None;
+            return true;
+        }
+        if self.reminder_detail.is_some() {
+            self.reminder_detail = None;
+            return true;
+        }
+        if self.poll_detail_modal.is_some() {
+            self.poll_detail_modal = None;
+            return true;
+        }
+        if self.person_card.is_some() {
+            self.person_card = None;
+            return true;
+        }
+        if self.group_popup_open {
+            self.group_popup_open = false;
+            self.group_popup_settings = false;
+            self.group_popup_members = false;
+            return true;
+        }
+        if self.group_link_preview.is_some() {
+            self.group_link_preview = None;
+            return true;
+        }
+
+        // 4. Primary action modals
+        if self.forward_for.is_some()
+            || self.forward_batch.is_some()
+            || self.forward_media.is_some()
+        {
+            self.forward_for = None;
+            self.forward_batch = None;
+            self.forward_media = None;
+            return true;
+        }
+        if self.add_to_group_for.is_some() {
+            self.add_to_group_for = None;
+            return true;
+        }
+        if self.poll_modal_open {
+            self.poll_modal_open = false;
+            return true;
+        }
+        if self.reminder_modal_open {
+            self.reminder_modal_open = false;
+            return true;
+        }
+        if self.todo_modal_open {
+            self.todo_modal_open = false;
+            return true;
+        }
+        if self.create_group_open {
+            self.create_group_open = false;
+            return true;
+        }
+        if self.invite_group_open {
+            self.invite_group_open = false;
+            return true;
+        }
+        if self.group_call_pick_open {
+            self.group_call_pick_open = false;
+            return true;
+        }
+        if self.group_call_invite_open {
+            self.group_call_invite_open = false;
+            return true;
+        }
+        if self.send_card_open {
+            self.send_card_open = false;
+            return true;
+        }
+        if self.label_manager_open {
+            self.label_manager_open = false;
+            return true;
+        }
+        if self.profile_modal_open {
+            self.profile_modal_open = false;
+            return true;
+        }
+        if self.wallpaper.editor.as_ref().is_some_and(|e| !e.saving) {
+            self.wallpaper.editor = None;
+            return true;
+        }
+        if self.storage_modal_open {
+            self.storage_modal_open = false;
+            return true;
+        }
+        if self.contact_manager_open.is_some() {
+            self.contact_manager_open = None;
+            return true;
+        }
+        if self.sync_open {
+            self.sync_open = false;
+            return true;
+        }
+        if self.settings_open {
+            self.settings_open = false;
+            return true;
+        }
+
+        // 5. Lightbox
+        if self.lightbox.is_some() {
+            self.lightbox = None;
+            return true;
+        }
+
+        false
+    }
+
     pub fn show_toast(&mut self, msg: impl Into<String>, error: bool, cx: &mut Context<Self>) {
         self.toast = msg.into();
         self.toast_error = error;
@@ -2086,6 +2265,91 @@ mod draft_tests {
             ..Default::default()
         };
         assert!(!message_mentions_me(&msg_plain, "1001", true));
+    }
+
+    #[test]
+    fn dismiss_topmost_overlay_pops_single_layer_in_priority_order() {
+        let mut s = AppStore::new();
+        // Dựng đồng thời cả 5 tầng: menu -> confirm -> detail -> primary modal -> lightbox.
+        s.msg_menu = Some((0, 10.0, 20.0));
+        s.menu_more = true;
+        s.confirm_thread_act = Some(("u1".into(), "unfriend".into(), "Alice".into()));
+        s.person_card = Some(api::GroupMember {
+            uid: "u1".into(),
+            name: "Alice".into(),
+            ..Default::default()
+        });
+        s.settings_open = true;
+        s.lightbox = Some(LightboxState {
+            items: Vec::new(),
+            index: 0,
+        });
+
+        // 1) Menu popup đóng trước, các tầng dưới giữ nguyên.
+        assert!(s.dismiss_topmost_overlay());
+        assert!(s.msg_menu.is_none());
+        assert!(!s.menu_more);
+        assert!(s.confirm_thread_act.is_some());
+        assert!(s.person_card.is_some());
+        assert!(s.settings_open);
+        assert!(s.lightbox.is_some());
+
+        // 2) Hộp thoại xác nhận đóng tiếp theo.
+        assert!(s.dismiss_topmost_overlay());
+        assert!(s.confirm_thread_act.is_none());
+        assert!(s.person_card.is_some());
+        assert!(s.settings_open);
+        assert!(s.lightbox.is_some());
+
+        // 3) Modal chi tiết thứ cấp đóng tiếp theo.
+        assert!(s.dismiss_topmost_overlay());
+        assert!(s.person_card.is_none());
+        assert!(s.settings_open);
+        assert!(s.lightbox.is_some());
+
+        // 4) Modal tác vụ chính đóng tiếp theo.
+        assert!(s.dismiss_topmost_overlay());
+        assert!(!s.settings_open);
+        assert!(s.lightbox.is_some());
+
+        // 5) Lightbox đóng cuối cùng.
+        assert!(s.dismiss_topmost_overlay());
+        assert!(s.lightbox.is_none());
+
+        // 6) Không còn overlay nào -> trả về false.
+        assert!(!s.dismiss_topmost_overlay());
+    }
+
+    #[test]
+    fn dismiss_topmost_overlay_respects_wallpaper_saving_and_sublayer_order() {
+        let mut s = AppStore::new();
+        s.storage_modal_open = true;
+        s.settings_open = true;
+        let mut ed = super::super::wallpaper::Editor::default();
+        ed.saving = true;
+        s.wallpaper.editor = Some(ed);
+
+        // Khi đang lưu hình nền, editor không bị đóng; storage_modal đóng trước settings.
+        assert!(s.dismiss_topmost_overlay());
+        assert!(!s.storage_modal_open);
+        assert!(s.settings_open);
+        assert!(s.wallpaper.editor.is_some());
+
+        assert!(s.dismiss_topmost_overlay());
+        assert!(!s.settings_open);
+        assert!(s.wallpaper.editor.is_some());
+
+        // Editor đang saving không bị dismiss_topmost_overlay đóng.
+        assert!(!s.dismiss_topmost_overlay());
+        assert!(s.wallpaper.editor.is_some());
+
+        // Sau khi lưu xong (saving = false), editor có thể đóng bình thường.
+        if let Some(ed) = s.wallpaper.editor.as_mut() {
+            ed.saving = false;
+        }
+        assert!(s.dismiss_topmost_overlay());
+        assert!(s.wallpaper.editor.is_none());
+        assert!(!s.dismiss_topmost_overlay());
     }
 }
 

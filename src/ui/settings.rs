@@ -1489,6 +1489,11 @@ impl SettingsModalView {
             self.cancel_hotkey_recording(cx);
             return true;
         }
+        if self.hotkey_conflict.is_some() {
+            self.hotkey_conflict = None;
+            cx.notify();
+            return true;
+        }
         if self.primary_hex_open {
             let was_drag = self.picker_drag_sv || self.picker_drag_hue;
             self.picker_drag_sv = false;

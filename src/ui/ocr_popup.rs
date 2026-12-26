@@ -123,6 +123,31 @@ impl OcrPopupController {
             _ => None,
         }
     }
+
+    /// Trả về nội dung văn bản hiện tại trong ô nhập (giữ nguyên chỉnh sửa của người dùng),
+    /// dự phòng về `res.full_text` nếu `textarea` chưa dựng hoặc chưa đồng bộ với kết quả mới.
+    pub fn current_text(&self, cx: &App) -> String {
+        let Some(res) = self.result() else {
+            return String::new();
+        };
+        let edited = if self.textarea_dirty {
+            None
+        } else {
+            self.textarea
+                .as_ref()
+                .map(|ta| ta.read(cx).value().to_string())
+        };
+        resolve_ocr_copy_text(edited.as_deref(), &res.full_text)
+    }
+}
+
+/// Ưu tiên nội dung người dùng đã chỉnh sửa trong textarea OCR; chỉ dùng `fallback`
+/// khi `edited` là `None`.
+pub fn resolve_ocr_copy_text(edited: Option<&str>, fallback: &str) -> String {
+    match edited {
+        Some(text) => text.to_string(),
+        None => fallback.to_string(),
+    }
 }
 
 /// Chiều rộng popup theo viewport: tối đa 420px, co gọn trừ lề 2 bên.
@@ -748,9 +773,9 @@ where
                     .when_some(hint_banner, |el, b| el.child(b))
                     .into_any_element()
             } else {
-                let full_text = res.full_text.clone();
+                let fallback_text = res.full_text.clone();
                 let store_copy = store.clone();
-                let copy_text = full_text.clone();
+                let copy_ta = textarea_state.clone();
                 let copy_btn = popup_action_btn(
                     "ocr-popup-copy-all",
                     IconKind::Copy,
@@ -758,7 +783,8 @@ where
                     pal,
                     false,
                     move |_, cx| {
-                        let txt = copy_text.clone();
+                        let edited = copy_ta.as_ref().map(|ta| ta.read(cx).value().to_string());
+                        let txt = resolve_ocr_copy_text(edited.as_deref(), &fallback_text);
                         let st = store_copy.clone();
                         cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                             let ok = crate::app::spawn_bg(async move {
@@ -1043,5 +1069,16 @@ mod tests {
         assert_eq!(x, 0.0);
         assert!((y - 0.9).abs() < 1e-6);
         assert!((w - 1.0).abs() < 1e-6 && (h - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn resolve_ocr_copy_text_preserves_user_edits_and_falls_back_on_none() {
+        assert_eq!(
+            resolve_ocr_copy_text(Some("Edited line 1\nLine 2"), "Raw OCR text"),
+            "Edited line 1\nLine 2"
+        );
+        // Nếu người dùng cố ý xoá trắng ô nhập, giữ nguyên chuỗi rỗng thay vì ghi đè bằng bản cũ.
+        assert_eq!(resolve_ocr_copy_text(Some(""), "Raw OCR text"), "");
+        assert_eq!(resolve_ocr_copy_text(None, "Raw OCR text"), "Raw OCR text");
     }
 }

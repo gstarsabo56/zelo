@@ -899,56 +899,24 @@ impl RootShell {
                 cx.stop_propagation();
                 return;
             }
+            if self.store.read(cx).contact_manager_open.is_some()
+                && self.contact_manager.update(cx, |m, cx| m.handle_escape(cx))
+            {
+                cx.stop_propagation();
+                return;
+            }
+            if self.store.read(cx).storage_modal_open
+                && self.storage_modal.update(cx, |m, cx| m.handle_escape(cx))
+            {
+                cx.stop_propagation();
+                return;
+            }
             if self.sidebar.update(cx, |s, cx| s.handle_escape(cx)) {
                 cx.stop_propagation();
                 return;
             }
-            crate::system::sound::stop_preview();
             let had_modal_or_popover = self.store.update(cx, |s, cx| {
-                if s.playing_voice_url.is_some() {
-                    s.playing_voice_url = None;
-                    s.playing_voice_started_at = None;
-                    cx.notify();
-                }
-                let any = s.lightbox.is_some()
-                    || s.msg_menu.is_some()
-                    || s.thread_menu.is_some()
-                    || s.side_ctx.is_some()
-                    || s.side_filter_open
-                    || s.react_for.is_some()
-                    || s.chat_menu
-                    || s.sticker_open
-                    || s.settings_open
-                    || s.sync_open
-                    || s.storage_modal_open
-                    || s.contact_manager_open.is_some()
-                    || s.label_manager_open
-                    || s.profile_modal_open
-                    || s.person_card.is_some()
-                    || s.group_popup_open
-                    || s.forward_for.is_some()
-                    || s.forward_batch.is_some()
-                    || s.forward_media.is_some()
-                    || s.poll_modal_open
-                    || s.reminder_modal_open
-                    || s.todo_modal_open
-                    || s.poll_detail_modal.is_some()
-                    || s.hide_conv_for.is_some()
-                    || s.confirm_thread_act.is_some()
-                    || s.add_to_group_for.is_some()
-                    || s.reminder_detail.is_some()
-                    || s.sticker_preview_pack.is_some()
-                    || s.msg_preview_modal.is_some()
-                    || s.logout_confirm
-                    || s.react_detail.is_some()
-                    || s.msg_detail.is_some()
-                    || s.create_group_open
-                    || s.invite_group_open
-                    || s.group_call_pick_open
-                    || s.group_call_invite_open
-                    || s.send_card_open;
-                if any {
-                    s.close_overlay_modals();
+                if s.dismiss_topmost_overlay() {
                     cx.notify();
                     return true;
                 }
@@ -1004,6 +972,10 @@ impl RootShell {
                 }
                 if peek_open {
                     self.begin_close_unread_peek(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if crate::app::media_actions::voice_stop(&self.store, cx) {
                     cx.stop_propagation();
                     return;
                 }

@@ -1605,12 +1605,20 @@ impl ContactsPaneView {
             admin: false,
         };
 
+        let display_name = self
+            .store
+            .read(cx)
+            .alias_of(&f.uid, "")
+            .map(str::to_string)
+            .unwrap_or_else(|| f.name.clone());
+
         let st_block = self.store.clone();
         let uid_block = f.uid.clone();
+        let name_block = display_name.clone();
 
         let st_unfriend = self.store.clone();
         let uid_unfriend = f.uid.clone();
-        let name_unfriend = f.name.clone();
+        let name_unfriend = display_name;
 
         let menu = div()
             .id("friend-more-popup-card")
@@ -1662,7 +1670,14 @@ impl ContactsPaneView {
                 t(lang, "Chặn người này", "Block contact"),
                 false,
                 Box::new(move |cx| {
-                    social_actions::block_friend_now(st_block.clone(), uid_block.clone(), true, cx);
+                    st_block.update(cx, |s, cx| {
+                        s.confirm_thread_act = Some((
+                            uid_block.clone(),
+                            "block_friend".to_string(),
+                            name_block.clone(),
+                        ));
+                        cx.notify();
+                    });
                 }),
             ))
             .child(div().my(px(2.0)).h(px(1.0)).w_full().bg(pal.border))
@@ -1672,12 +1687,14 @@ impl ContactsPaneView {
                 t(lang, "Huỷ kết bạn", "Unfriend"),
                 true,
                 Box::new(move |cx| {
-                    social_actions::remove_friend_now(
-                        st_unfriend.clone(),
-                        uid_unfriend.clone(),
-                        name_unfriend.clone(),
-                        cx,
-                    );
+                    st_unfriend.update(cx, |s, cx| {
+                        s.confirm_thread_act = Some((
+                            uid_unfriend.clone(),
+                            "unfriend".to_string(),
+                            name_unfriend.clone(),
+                        ));
+                        cx.notify();
+                    });
                 }),
             ))
             .with_animation(
