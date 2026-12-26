@@ -66,6 +66,72 @@ fn clamp_char_boundary(s: &str, byte_idx: usize) -> usize {
     i
 }
 
+/// Trích đoạn `/query` ở đầu dòng ngay trước con trỏ `cursor_byte` khi gõ tin nhắn nhanh.
+/// Chỉ kích hoạt khi token bắt đầu bằng `'/'` tại byte `0` hoặc ngay sau `'\n'`,
+/// và không chứa khoảng trắng giữa `'/'` và `cursor_byte` (tránh kích hoạt nhầm trên URL hoặc `25/12`).
+pub fn snippet_query_at_cursor(draft: &str, cursor_byte: usize) -> Option<(usize, usize, &str)> {
+    let end = clamp_char_boundary(draft, cursor_byte);
+    let prefix = &draft[..end];
+    let line_start = prefix.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line_prefix = &prefix[line_start..];
+    let after = line_prefix.strip_prefix('/')?;
+    if after.contains(char::is_whitespace) || after.chars().count() > 32 {
+        return None;
+    }
+    Some((line_start, end, after))
+}
+
+fn compute_snippet_candidates(
+    draft: &str,
+    cursor_byte: usize,
+    snippets: &[crate::system::window_state::ChatSnippet],
+) -> Option<(usize, usize, String, Vec<crate::system::window_state::ChatSnippet>)> {
+    if snippets.is_empty() {
+        return None;
+    }
+    let (slash_start, end, q) = snippet_query_at_cursor(draft, cursor_byte)?;
+    let ql = q.to_lowercase();
+    let q_ascii = fold_vi_ascii(q);
+
+    let mut ranked: Vec<(u8, usize, crate::system::window_state::ChatSnippet)> = Vec::new();
+    for (idx, item) in snippets.iter().enumerate() {
+        if item.shortcut.trim().is_empty() || item.content.trim().is_empty() {
+            continue;
+        }
+        if ql.is_empty() {
+            ranked.push((0, idx, item.clone()));
+            continue;
+        }
+        let sc_l = item.shortcut.to_lowercase();
+        let sc_a = fold_vi_ascii(&item.shortcut);
+        let title_l = item.title.to_lowercase();
+        let title_a = fold_vi_ascii(&item.title);
+        let body_l = item.content.to_lowercase();
+        let body_a = fold_vi_ascii(&item.content);
+
+        let rank = if sc_l.starts_with(&ql) || (!q_ascii.is_empty() && sc_a.starts_with(&q_ascii)) {
+            Some(0u8)
+        } else if sc_l.contains(&ql) || (!q_ascii.is_empty() && sc_a.contains(&q_ascii)) {
+            Some(1u8)
+        } else if title_l.contains(&ql) || (!q_ascii.is_empty() && title_a.contains(&q_ascii)) {
+            Some(2u8)
+        } else if body_l.contains(&ql) || (!q_ascii.is_empty() && body_a.contains(&q_ascii)) {
+            Some(3u8)
+        } else {
+            None
+        };
+        if let Some(r) = rank {
+            ranked.push((r, idx, item.clone()));
+        }
+    }
+    if ranked.is_empty() {
+        return None;
+    }
+    ranked.sort_by_key(|(r, idx, _)| (*r, *idx));
+    let list = ranked.into_iter().take(8).map(|(_, _, item)| item).collect();
+    Some((slash_start, end, q.to_string(), list))
+}
+
 /// Trích đoạn `@query` ngay trước con trỏ `cursor_byte` trong `draft`.
 /// Trả `(trigger_start, cursor_end, query)` bảo đảm ranh giới UTF-8 hợp lệ.
 pub fn mention_query_at_cursor(draft: &str, cursor_byte: usize) -> Option<(usize, usize, &str)> {
@@ -855,6 +921,9 @@ pub struct ComposerView {
     mention_sel_idx: usize,
     mention_last_query: String,
     mention_dismissed_at: Option<usize>,
+    snippet_idx: usize,
+    snippet_last_query: String,
+    snippet_dismissed_at: Option<usize>,
     _subs: Vec<Subscription>,
 }
 
@@ -948,9 +1017,13 @@ impl ComposerView {
                     if is_composing {
                         return;
                     }
-                    // Nếu popup `@mention` đang mở và không bấm Shift/Ctrl: chọn ngay mục đang highlight
-                    // thay vì gửi tin nhắn thô.
-                    if !*shift && !*secondary && this.try_accept_active_mention(window, cx) {
+                    // Nếu popup `@mention` hoặc `/snippet` đang mở và không bấm Shift/Ctrl:
+                    // chèn ngay mục đang highlight thay vì gửi tin nhắn thô.
+                    if !*shift
+                        && !*secondary
+                        && (this.try_accept_active_mention(window, cx)
+                            || this.try_accept_active_snippet(window, cx))
+                    {
                         return;
                     }
                     let send_on_enter = store_in.read(cx).shell_settings.send_on_enter;
@@ -1090,6 +1163,9 @@ impl ComposerView {
             mention_sel_idx: 0,
             mention_last_query: String::new(),
             mention_dismissed_at: None,
+            snippet_idx: 0,
+            snippet_last_query: String::new(),
+            snippet_dismissed_at: None,
             _subs: subs,
         }
     }
@@ -1141,6 +1217,73 @@ impl ComposerView {
         self.mention_last_query.clear();
         self.mention_dismissed_at = None;
         self.set_draft_with_cursor(next_draft, next_cursor, window, cx);
+        true
+    }
+
+    fn active_snippet_context(
+        &self,
+        cx: &App,
+    ) -> Option<(String, usize, usize, String, Vec<crate::system::window_state::ChatSnippet>)> {
+        let (draft, cursor_byte) = {
+            let inp = self.draft_input.read(cx);
+            (inp.value().to_string(), inp.selected_range().end)
+        };
+        if !draft.contains('/') {
+            return None;
+        }
+        let snippets = self.store.read(cx).shell_settings.chat_snippets.clone();
+        let (slash_start, end, q, list) =
+            compute_snippet_candidates(&draft, cursor_byte, &snippets)?;
+        if self.snippet_dismissed_at == Some(slash_start) {
+            return None;
+        }
+        Some((draft, slash_start, end, q, list))
+    }
+
+    fn try_accept_active_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((draft, slash_start, end, _q, list)) = self.active_snippet_context(cx) else {
+            return false;
+        };
+        if list.is_empty() {
+            return false;
+        }
+        let sel = self.snippet_idx.min(list.len() - 1);
+        let replacement = list[sel].content.clone();
+        let safe_start = clamp_char_boundary(&draft, slash_start);
+        let safe_end = clamp_char_boundary(&draft, end).max(safe_start);
+        let next_draft = format!("{}{replacement}{}", &draft[..safe_start], &draft[safe_end..]);
+        let next_cursor = safe_start + replacement.len();
+        self.snippet_idx = 0;
+        self.snippet_last_query.clear();
+        self.snippet_dismissed_at = None;
+        self.set_draft_with_cursor(next_draft, next_cursor, window, cx);
+        true
+    }
+
+    fn move_snippet_selection(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some((_draft, _start, _end, _q, list)) = self.active_snippet_context(cx) else {
+            return false;
+        };
+        let total = list.len();
+        if total == 0 {
+            return false;
+        }
+        let cur = self.snippet_idx.min(total - 1);
+        self.snippet_idx = if delta < 0 {
+            if cur == 0 { total - 1 } else { cur - 1 }
+        } else {
+            (cur + 1) % total
+        };
+        cx.notify();
+        true
+    }
+
+    fn dismiss_active_snippet(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((_draft, start, _end, _q, _list)) = self.active_snippet_context(cx) else {
+            return false;
+        };
+        self.snippet_dismissed_at = Some(start);
+        cx.notify();
         true
     }
 
@@ -1503,9 +1646,11 @@ impl ComposerView {
         let key = ev.keystroke.key.as_str();
 
         // Tab thường bị focus-traversal xử lý ở tầng window (không luôn đi qua action IndentInline):
-        // chặn bằng `window.prevent_default()` + `stop_propagation()` ngay khi popup `@mention` đang mở.
+        // chặn bằng `window.prevent_default()` + `stop_propagation()` ngay khi popup `@mention` hoặc `/snippet` đang mở.
         if !ctrl && !mods.alt && key.eq_ignore_ascii_case("tab") {
-            if self.try_accept_active_mention(window, cx) {
+            if self.try_accept_active_mention(window, cx)
+                || self.try_accept_active_snippet(window, cx)
+            {
                 window.prevent_default();
                 cx.stop_propagation();
                 return;
@@ -1522,7 +1667,7 @@ impl ComposerView {
         }
 
         if key.eq_ignore_ascii_case("escape") {
-            if self.dismiss_active_mention(cx) {
+            if self.dismiss_active_mention(cx) || self.dismiss_active_snippet(cx) {
                 window.prevent_default();
                 cx.stop_propagation();
                 return;
@@ -1864,6 +2009,151 @@ impl ComposerView {
             )
             .child(list)
             .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_snippet_popup(
+        &self,
+        draft: &str,
+        slash_pos: usize,
+        cursor_end: usize,
+        snippets: &[crate::system::window_state::ChatSnippet],
+        selected_idx: usize,
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let safe_start = clamp_char_boundary(draft, slash_pos);
+        let safe_end = clamp_char_boundary(draft, cursor_end).max(safe_start);
+        let base = draft[..safe_start].to_string();
+        let tail = draft[safe_end..].to_string();
+
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(10.0))
+            .bg(pal.glass)
+            .border_1()
+            .border_color(pal.border_strong)
+            .child(
+                div()
+                    .w_full()
+                    .pb(px(3.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.muted)
+                            .child(t(lang, "Tin nhắn nhanh", "Quick Snippets")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(pal.faint)
+                            .child(t(
+                                lang,
+                                "Up/Down chọn · Tab / Enter chèn · Esc đóng",
+                                "Up/Down move · Tab / Enter insert · Esc close",
+                            )),
+                    ),
+            );
+
+        for (idx, item) in snippets.iter().enumerate() {
+            let is_sel = selected_idx == idx;
+            let replacement = item.content.clone();
+            let next_draft = format!("{base}{replacement}{tail}");
+            let next_cursor = safe_start + replacement.len();
+            let preview: String = item
+                .content
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let shortcut_lbl = format!("/{}", item.shortcut);
+            let title_lbl = item.title.clone();
+
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("snip-{idx}-{}", item.shortcut)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(8.0))
+                    .bg(if is_sel {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .border_1()
+                    .border_color(if is_sel {
+                        hexa(pal.accent_rgb, 0.35)
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(if is_sel { pal.accent_soft } else { pal.surface3 }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.snippet_idx = 0;
+                        this.snippet_last_query.clear();
+                        this.snippet_dismissed_at = None;
+                        this.set_draft_with_cursor(next_draft.clone(), next_cursor, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .px(px(7.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .bg(pal.accent_soft)
+                            .border_1()
+                            .border_color(pal.accent_border)
+                            .flex_shrink_0()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .child(shortcut_lbl),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when(!title_lbl.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text)
+                                        .child(title_lbl),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(11.5))
+                                    .text_color(pal.muted)
+                                    .truncate()
+                                    .child(preview),
+                            ),
+                    ),
+            );
+        }
+
+        list.into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3368,6 +3658,32 @@ impl Render for ComposerView {
         let mention_ctx =
             mention_ctx.filter(|(at_pos, _, _, _, _)| self.mention_dismissed_at != Some(*at_pos));
 
+        let snippet_ctx = if mention_ctx.is_none() && draft.contains('/') {
+            let snippets = &self.store.read(cx).shell_settings.chat_snippets;
+            compute_snippet_candidates(&draft, cursor_byte, snippets)
+        } else {
+            None
+        };
+        if let Some((slash_pos, _end, ref q, ref list)) = snippet_ctx {
+            let query_key = format!("{slash_pos}:{q}");
+            if self.snippet_last_query != query_key {
+                self.snippet_last_query = query_key;
+                self.snippet_idx = 0;
+                if self.snippet_dismissed_at.is_some_and(|d| d != slash_pos) {
+                    self.snippet_dismissed_at = None;
+                }
+            }
+            if !list.is_empty() && self.snippet_idx >= list.len() {
+                self.snippet_idx = 0;
+            }
+        } else {
+            self.snippet_idx = 0;
+            self.snippet_last_query.clear();
+            self.snippet_dismissed_at = None;
+        }
+        let snippet_ctx = snippet_ctx
+            .filter(|(slash_pos, _, _, _)| self.snippet_dismissed_at != Some(*slash_pos));
+
         let store_paste = self.store.clone();
         let input_paste = self.draft_input.clone();
         let view_paste = cx.entity().downgrade();
@@ -3397,22 +3713,28 @@ impl Render for ComposerView {
             // Chặn trực tiếp GPUI actions của `Textarea` ở pha capture (giống `list_popup.rs`
             // trong `gpui-component`) để ↑/↓ đổi người, Tab/Enter chọn người mà KHÔNG gửi nhầm tin nhắn!
             .capture_action(cx.listener(|this, _: &MoveUp, _window, cx| {
-                if this.move_mention_selection(-1, cx) {
+                if this.move_mention_selection(-1, cx) || this.move_snippet_selection(-1, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, _window, cx| {
-                if this.move_mention_selection(1, cx) {
+                if this.move_mention_selection(1, cx) || this.move_snippet_selection(1, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, act: &Enter, window, cx| {
-                if !act.shift && !act.secondary && this.try_accept_active_mention(window, cx) {
+                if !act.shift
+                    && !act.secondary
+                    && (this.try_accept_active_mention(window, cx)
+                        || this.try_accept_active_snippet(window, cx))
+                {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                if this.try_accept_active_mention(window, cx) {
+                if this.try_accept_active_mention(window, cx)
+                    || this.try_accept_active_snippet(window, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -3428,7 +3750,9 @@ impl Render for ComposerView {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Indent, window, cx| {
-                if this.try_accept_active_mention(window, cx) {
+                if this.try_accept_active_mention(window, cx)
+                    || this.try_accept_active_snippet(window, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -3442,7 +3766,7 @@ impl Render for ComposerView {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Escape, _window, cx| {
-                if this.dismiss_active_mention(cx) {
+                if this.dismiss_active_mention(cx) || this.dismiss_active_snippet(cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -3470,6 +3794,17 @@ impl Render for ComposerView {
                 include_all,
                 &members,
                 self.mention_sel_idx,
+                lang,
+                pal,
+                cx,
+            ));
+        } else if let Some((slash_pos, cursor_end, _q, snippets)) = snippet_ctx {
+            root = root.child(self.render_snippet_popup(
+                &draft,
+                slash_pos,
+                cursor_end,
+                &snippets,
+                self.snippet_idx,
                 lang,
                 pal,
                 cx,
@@ -3958,6 +4293,25 @@ mod tests {
         assert!(should_apply_editor_decorations(false, false));
         assert!(should_apply_editor_decorations(true, true));
         assert!(should_apply_editor_decorations(true, false));
+    }
+
+    #[test]
+    fn snippet_query_at_cursor_triggers_only_at_line_start_slash() {
+        assert_eq!(snippet_query_at_cursor("/chao", 5), Some((0, 5, "chao")));
+        assert_eq!(snippet_query_at_cursor("/", 1), Some((0, 1, "")));
+        assert_eq!(snippet_query_at_cursor("line1\n/ok", 9), Some((6, 9, "ok")));
+        assert_eq!(
+            snippet_query_at_cursor("/chao trailing", 5),
+            Some((0, 5, "chao"))
+        );
+        // Must NEVER trigger on URLs, dates, mid-line slashes, or queries containing whitespace.
+        assert_eq!(snippet_query_at_cursor("https://a.com/b", 15), None);
+        assert_eq!(snippet_query_at_cursor("25/12", 5), None);
+        assert_eq!(snippet_query_at_cursor("/with space", 11), None);
+        assert_eq!(snippet_query_at_cursor("hello /chao", 11), None);
+        // UTF-8 safety when cursor lands inside a multi-byte character.
+        let vn = "/chào";
+        assert!(snippet_query_at_cursor(vn, 4).is_some());
     }
 
 }

@@ -3521,6 +3521,74 @@ impl Render for InfoPanelView {
             body = body.child(sec_security);
         }
 
+        // 9b) Utility: Export chat history (TXT / JSON / HTML)
+        {
+            let mut pills = div().w_full().flex().items_center().gap(px(5.0));
+            for (pill_id, fmt) in [
+                ("info-export-txt", zalo_app::export::ExportFormat::Txt),
+                ("info-export-json", zalo_app::export::ExportFormat::Json),
+                ("info-export-html", zalo_app::export::ExportFormat::Html),
+            ] {
+                let st_exp = self.store.clone();
+                pills = pills.child(
+                    div()
+                        .id(pill_id)
+                        .flex_1()
+                        .h(px(26.0))
+                        .rounded(px(7.0))
+                        .bg(pal.surface)
+                        .border_1()
+                        .border_color(pal.border_strong)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.text2)
+                        .cursor_pointer()
+                        .hover(move |s| {
+                            s.bg(pal.accent_soft)
+                                .border_color(pal.accent_border)
+                                .text_color(pal.accent_fg)
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            chat_actions::export_active_thread_now(st_exp.clone(), fmt, cx);
+                        })
+                        .child(fmt.label()),
+                );
+            }
+            body = body.child(
+                div()
+                    .id("info-export-row")
+                    .w_full()
+                    .px(px(9.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(IconKind::Download, 14.5, pal.muted))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.text)
+                                    .child(t(lang, "Xuất lịch sử chat", "Export chat history")),
+                            ),
+                    )
+                    .child(pills),
+            );
+        }
+
         // 10) DANGER ZONE (Xoá lịch sử, Rời nhóm / Giải tán / Huỷ kết bạn / Chặn)
         {
             let _ = &my_uid;

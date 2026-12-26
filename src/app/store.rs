@@ -214,6 +214,8 @@ pub struct AppStore {
     pub logout_confirm: bool,
     pub logout_wipe: bool,
     pub settings_open: bool,
+    /// Mở bảng lệnh nhanh Command Palette (`Cmd/Ctrl+K`).
+    pub command_palette_open: bool,
     /// Tab ưu tiên khi mở modal Thiết lập (`Some(4)` = tab Hệ thống khi bấm nút cài đặt có update).
     pub settings_target_tab: Option<usize>,
     /// Trạng thái kiểm tra / tải / áp dụng cập nhật tự động.
@@ -528,6 +530,7 @@ impl AppStore {
             logout_confirm: false,
             logout_wipe: false,
             settings_open: false,
+            command_palette_open: false,
             settings_target_tab: None,
             update_state: crate::system::updater::UpdateState::default(),
             sync_open: false,
@@ -1283,6 +1286,7 @@ impl AppStore {
         self.profile_modal_open = false;
         self.contact_manager_open = None;
         self.storage_modal_open = false;
+        self.command_palette_open = false;
         self.select_mode = false;
         self.selected_msgs.clear();
         self.select_anchor = None;
@@ -1672,6 +1676,7 @@ impl AppStore {
     /// (nguồn sự thật duy nhất dùng chung giữa RootShell và MobileDockView để tránh lỗi Z-order).
     pub fn has_blocking_modal(&self) -> bool {
         self.app_lock.locked()
+            || self.command_palette_open
             || self.settings_open
             || self.sync_open
             || self.storage_modal_open
@@ -1737,6 +1742,7 @@ impl AppStore {
         self.hide_conv_for = None;
         self.msg_preview_modal = None;
         self.settings_open = false;
+        self.command_palette_open = false;
         self.sync_open = false;
         self.storage_modal_open = false;
         self.contact_manager_open = None;
@@ -1804,7 +1810,11 @@ impl AppStore {
             return true;
         }
 
-        // 3. Secondary detail / preview modals
+        // 3. Secondary detail / preview modals (and top-layer Command Palette)
+        if self.command_palette_open {
+            self.command_palette_open = false;
+            return true;
+        }
         if self.react_detail.is_some() {
             self.react_detail = None;
             return true;

@@ -9434,6 +9434,28 @@ pub fn reaction_emoji(code: &str) -> &'static str {
     }
 }
 
+/// Export local chat history of a thread to disk in TXT, JSON, or HTML format on a blocking pool thread.
+pub async fn export_thread_history(
+    thread_id: String,
+    thread_name: String,
+    my_uid: String,
+    format: zalo_app::export::ExportFormat,
+    dest: std::path::PathBuf,
+) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || {
+        zalo_app::export::export_thread_to_file(
+            &core().db,
+            &thread_id,
+            &thread_name,
+            &my_uid,
+            format,
+            &dest,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

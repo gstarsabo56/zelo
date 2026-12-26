@@ -9,6 +9,7 @@ pub mod call_video;
 pub mod chat;
 pub mod core;
 pub mod db;
+pub mod export;
 pub mod group_call;
 pub mod group_engine;
 pub mod group_media;

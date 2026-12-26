@@ -9616,6 +9616,193 @@ fn cleanup_recalled_notices(conn: &rusqlite::Connection) {
     }
 }
 
+impl Db {
+    /// Load all non-deleted, non-trashed messages for a thread ordered `ts ASC, id ASC`
+    /// on the background read connection (`bg_read_conn`) for history export.
+    pub fn load_messages_for_export(
+        &self,
+        thread_id: &str,
+        my_uid: &str,
+    ) -> Result<Vec<crate::export::ExportMessage>, String> {
+        let tid = thread_id.trim();
+        if tid.is_empty() {
+            return Ok(Vec::new());
+        }
+        let my_uid_clean = my_uid.trim();
+        let ram_deleted = self
+            .deleted_ids
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+
+        self.with_bg_read(|conn| -> Result<Vec<crate::export::ExportMessage>, String> {
+            let mut deleted = load_deleted_ids_from_conn(conn);
+            for k in deleted_msg_ids_from_conn(conn, tid) {
+                deleted.insert(k);
+            }
+            for k in &ram_deleted {
+                deleted.insert(k.clone());
+            }
+            let names = user_names_from_conn(conn);
+
+            let sql_full = "SELECT direction, sender, text, ts, msg_type, content, msg_id, cli_msg_id, COALESCE(sender_uid, '')
+                            FROM messages
+                            WHERE thread_id = ?1
+                              AND COALESCE(trashed, 0) = 0
+                              AND COALESCE(msg_type, '') != 'chat.delete'
+                            ORDER BY ts ASC, id ASC";
+            let sql_fallback = "SELECT direction, sender, text, ts, msg_type, content, msg_id, cli_msg_id, ''
+                                FROM messages
+                                WHERE thread_id = ?1
+                                  AND COALESCE(msg_type, '') != 'chat.delete'
+                                ORDER BY ts ASC, id ASC";
+            let mut stmt = match conn.prepare_cached(sql_full) {
+                Ok(st) => st,
+                Err(_) => conn.prepare_cached(sql_fallback).map_err(|e| e.to_string())?,
+            };
+
+            let rows = stmt
+                .query_map(rusqlite::params![tid], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+
+            let mut out = Vec::new();
+            for row in rows {
+                let (
+                    direction,
+                    raw_sender,
+                    mut text,
+                    ts,
+                    msg_type,
+                    content,
+                    msg_id,
+                    cli_msg_id,
+                    db_sender_uid,
+                ) = row.map_err(|e| e.to_string())?;
+
+                if msg_type == "chat.delete" {
+                    continue;
+                }
+                if is_deleted(&deleted, &msg_id, &cli_msg_id) {
+                    continue;
+                }
+                if ts > 0 {
+                    let ts_key = format!("ts:{tid}:{ts}");
+                    if deleted.contains(&ts_key) {
+                        continue;
+                    }
+                }
+
+                let recalled = msg_type == "chat.undo"
+                    || msg_type == "recall"
+                    || (!content.trim().is_empty()
+                        && serde_json::from_str::<Value>(&content)
+                            .ok()
+                            .and_then(|v| v.get("recalled").and_then(Value::as_bool))
+                            .unwrap_or(false));
+
+                if !recalled && should_decode_text(&msg_type, &content, &text) {
+                    if let Some(decoded) = decode_action_text(&msg_type, &content, &text) {
+                        if !decoded.trim().is_empty() {
+                            text = decoded;
+                        }
+                    }
+                }
+
+                let is_self = direction == "me"
+                    || (!my_uid_clean.is_empty()
+                        && !db_sender_uid.trim().is_empty()
+                        && db_sender_uid.trim() == my_uid_clean);
+
+                let sender_uid = if !db_sender_uid.trim().is_empty() {
+                    db_sender_uid.trim().to_string()
+                } else if is_self && !my_uid_clean.is_empty() {
+                    my_uid_clean.to_string()
+                } else if (!raw_sender.trim().is_empty()
+                    && raw_sender.trim().chars().all(|c| c.is_ascii_digit()))
+                    || crate::chat::looks_like_global_id(raw_sender.trim())
+                {
+                    raw_sender.trim().to_string()
+                } else {
+                    String::new()
+                };
+
+                let raw_s = raw_sender.trim();
+                let sender_name = if !sender_uid.is_empty() {
+                    names
+                        .get(&sender_uid)
+                        .cloned()
+                        .or_else(|| {
+                            if !raw_s.is_empty() {
+                                names.get(raw_s).cloned()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or_else(|| {
+                            if !raw_s.is_empty()
+                                && !raw_s.chars().all(|c| c.is_ascii_digit())
+                                && !crate::chat::looks_like_global_id(raw_s)
+                            {
+                                raw_s.to_string()
+                            } else if is_self {
+                                "Me".to_string()
+                            } else {
+                                sender_uid.clone()
+                            }
+                        })
+                } else if !raw_s.is_empty() {
+                    names
+                        .get(raw_s)
+                        .cloned()
+                        .unwrap_or_else(|| raw_s.to_string())
+                } else if is_self {
+                    "Me".to_string()
+                } else {
+                    String::new()
+                };
+
+                let effective_id = if !msg_id.trim().is_empty() {
+                    msg_id
+                } else {
+                    cli_msg_id
+                };
+
+                out.push(crate::export::ExportMessage {
+                    msg_id: effective_id,
+                    ts,
+                    sender_uid,
+                    sender_name,
+                    is_self,
+                    kind: msg_type,
+                    text: if recalled { String::new() } else { text },
+                    recalled,
+                });
+            }
+            Ok(out)
+        })?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_tombstone(&self, key: &str) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = record_deleted_tombstones_in_conn(&conn, &[key.to_string()]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

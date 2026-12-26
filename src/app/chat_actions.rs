@@ -8954,6 +8954,127 @@ pub(crate) fn build_group_mentions_json(
     }
 }
 
+/// Export the active conversation history to TXT, JSON, or HTML off the UI thread.
+pub fn export_active_thread_now(
+    store: Entity<AppStore>,
+    format: zalo_app::export::ExportFormat,
+    cx: &mut App,
+) {
+    let snapshot = {
+        let s = store.read(cx);
+        let Some(tid) = s.active.clone().filter(|t| !t.trim().is_empty()) else {
+            return;
+        };
+        if !s.logged_in {
+            return;
+        }
+        let thread_name = s
+            .active_thread()
+            .map(|t| {
+                let alias = s.user_aliases.get(&t.id).map(String::as_str).unwrap_or("");
+                if !alias.trim().is_empty() {
+                    alias.trim().to_string()
+                } else if !t.alias.trim().is_empty() {
+                    t.alias.trim().to_string()
+                } else if !t.name.trim().is_empty() {
+                    t.name.trim().to_string()
+                } else {
+                    t.id.clone()
+                }
+            })
+            .unwrap_or_else(|| tid.clone());
+        (
+            s.session_gen,
+            s.my_uid.clone(),
+            tid,
+            thread_name,
+            s.lang(),
+        )
+    };
+
+    let (sess_gen, owner_uid, tid, thread_name, lang) = snapshot;
+    let stem = zalo_app::export::sanitize_export_filename(&thread_name);
+    let suggested = format!("{stem}.{}", format.extension());
+    let dlg_title = i18n::t(
+        lang,
+        "Xuất lịch sử trò chuyện",
+        "Export chat history",
+    )
+    .to_string();
+    let filter_label = format.label().to_string();
+    let filter_ext = format.extension().to_string();
+
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let picked = spawn_bg(async move {
+            let default_dir = crate::system::window_state::effective_download_dir();
+            let mut dlg = rfd::AsyncFileDialog::new()
+                .set_title(&dlg_title)
+                .set_file_name(&suggested)
+                .add_filter(&filter_label, &[filter_ext.as_str()]);
+            if default_dir.is_dir() {
+                dlg = dlg.set_directory(&default_dir);
+            }
+            dlg.save_file().await.map(|h| h.path().to_path_buf())
+        })
+        .await
+        .ok()
+        .flatten();
+
+        let Some(dest) = picked else {
+            return;
+        };
+
+        let still_same = store.read_with(cx, |s, _| {
+            s.logged_in && s.session_gen == sess_gen && s.my_uid == owner_uid
+        });
+        if !still_same {
+            return;
+        }
+
+        let tid_bg = tid.clone();
+        let name_bg = thread_name.clone();
+        let uid_bg = owner_uid.clone();
+        let res = spawn_bg(async move {
+            api::export_thread_history(tid_bg, name_bg, uid_bg, format, dest).await
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|inner| inner);
+
+        store.update(cx, |s, cx| {
+            if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
+                return;
+            }
+            let l = s.lang();
+            match res {
+                Ok(count) => {
+                    let msg = if l.is_en() {
+                        format!(
+                            "Exported {count} messages ({})",
+                            format.label()
+                        )
+                    } else {
+                        format!(
+                            "Đã xuất {count} tin nhắn ({})",
+                            format.label()
+                        )
+                    };
+                    s.show_toast(msg, false, cx);
+                }
+                Err(err) => {
+                    let msg = if l.is_en() {
+                        format!("Export failed: {err}")
+                    } else {
+                        format!("Xuất lịch sử thất bại: {err}")
+                    };
+                    s.show_toast(msg, true, cx);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod pending_text_tests {
     use super::*;

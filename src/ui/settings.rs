@@ -152,7 +152,7 @@ impl SettingsTab {
     }
 }
 
-fn apply_shell_patch(
+pub(crate) fn apply_shell_patch(
     store: &Entity<AppStore>,
     patch: serde_json::Value,
     window: Option<&mut Window>,
@@ -1154,6 +1154,11 @@ pub struct SettingsModalView {
     qr_input: Entity<InputState>,
     qr_edit_input: Entity<InputState>,
     editing_qr_idx: Option<usize>,
+    quick_reply_sub: usize, // 0 = Tin nhắn nhanh (/), 1 = Từ chối cuộc gọi
+    snippet_shortcut_input: Entity<InputState>,
+    snippet_title_input: Entity<InputState>,
+    snippet_content_input: Entity<InputState>,
+    editing_snippet_idx: Option<usize>,
     profile_name_input: Entity<InputState>,
     adding_profile: bool,
     editing_profile_id: Option<String>,
@@ -1231,6 +1236,27 @@ impl SettingsModalView {
                 "Enter quick reply message…",
             ))
         });
+        let snippet_shortcut_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Lệnh tắt (vd: chao, không cần /)",
+                "Shortcut (e.g. hello, without /)",
+            ))
+        });
+        let snippet_title_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Nhãn ngắn (tuỳ chọn, vd: Lời chào)",
+                "Short label (optional, e.g. Greeting)",
+            ))
+        });
+        let snippet_content_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Nội dung tin nhắn sẽ chèn khi gõ /lệnh…",
+                "Message body inserted when typing /shortcut…",
+            ))
+        });
         let primary_hex_input = cx.new(|cx| InputState::new(window, cx).placeholder("#0b7cff"));
         let profile_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t(
@@ -1285,6 +1311,7 @@ impl SettingsModalView {
                     apply_shell_patch(&store, json!({ "primary_color": norm }), None, cx);
                 }
                 this.editing_qr_idx = None;
+                this.editing_snippet_idx = None;
                 this.adding_profile = false;
                 this.editing_profile_id = None;
                 this.confirm_delete_profile_id = None;
@@ -1327,6 +1354,15 @@ impl SettingsModalView {
             },
         ));
         subs.push(cx.subscribe_in(
+            &snippet_content_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_chat_snippet(window, cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
             &primary_hex_input,
             window,
             |this, _, ev: &InputEvent, window, cx| {
@@ -1360,6 +1396,11 @@ impl SettingsModalView {
             qr_input,
             qr_edit_input,
             editing_qr_idx: None,
+            quick_reply_sub: 0,
+            snippet_shortcut_input,
+            snippet_title_input,
+            snippet_content_input,
+            editing_snippet_idx: None,
             profile_name_input,
             adding_profile: false,
             editing_profile_id: None,
@@ -1598,6 +1639,7 @@ impl SettingsModalView {
         sound::stop_preview();
         self.playing_file = None;
         self.editing_qr_idx = None;
+        self.editing_snippet_idx = None;
         self.release_preview_open = false;
         self.font_picker.cancel();
         self.font_dropdown_open = false;
@@ -1657,6 +1699,7 @@ impl SettingsModalView {
         }
         if tab != SettingsTab::QuickReply {
             self.editing_qr_idx = None;
+            self.editing_snippet_idx = None;
         }
         if tab != SettingsTab::System {
             self.adding_profile = false;
@@ -1835,6 +1878,152 @@ impl SettingsModalView {
 
     fn cancel_edit_quick_reply(&mut self, cx: &mut Context<Self>) {
         self.editing_qr_idx = None;
+        cx.notify();
+    }
+
+    fn save_chat_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw_shortcut = self.snippet_shortcut_input.read(cx).value().to_string();
+        let shortcut = window_state::normalize_snippet_shortcut(&raw_shortcut);
+        let title = self
+            .snippet_title_input
+            .read(cx)
+            .value()
+            .trim()
+            .chars()
+            .take(60)
+            .collect::<String>();
+        let content = self
+            .snippet_content_input
+            .read(cx)
+            .value()
+            .trim()
+            .chars()
+            .take(1000)
+            .collect::<String>();
+
+        let lang = self.store.read(cx).lang();
+        if shortcut.is_empty() {
+            self.store.update(cx, |s, cx| {
+                s.show_toast(
+                    t(
+                        lang,
+                        "Nhập lệnh tắt hợp lệ (chữ cái, số, _ hoặc -)",
+                        "Enter a valid shortcut (letters, digits, _ or -)",
+                    ),
+                    true,
+                    cx,
+                );
+            });
+            return;
+        }
+        if content.is_empty() {
+            self.store.update(cx, |s, cx| {
+                s.show_toast(
+                    t(
+                        lang,
+                        "Nội dung tin nhắn nhanh không được để trống",
+                        "Snippet content cannot be empty",
+                    ),
+                    true,
+                    cx,
+                );
+            });
+            return;
+        }
+
+        let mut next = self.store.read(cx).shell_settings.chat_snippets.clone();
+        let editing = self.editing_snippet_idx;
+        let dup_exists = next
+            .iter()
+            .enumerate()
+            .any(|(i, s)| Some(i) != editing && s.shortcut == shortcut);
+        if dup_exists {
+            self.store.update(cx, |s, cx| {
+                s.show_toast(
+                    if lang.is_en() {
+                        format!("Shortcut /{shortcut} already exists")
+                    } else {
+                        format!("Lệnh tắt /{shortcut} đã tồn tại")
+                    },
+                    true,
+                    cx,
+                );
+            });
+            return;
+        }
+
+        let item = window_state::ChatSnippet {
+            shortcut,
+            title,
+            content,
+        };
+        if let Some(idx) = editing {
+            if idx < next.len() {
+                next[idx] = item;
+            } else {
+                next.push(item);
+            }
+        } else {
+            if next.len() >= 50 {
+                self.store.update(cx, |s, cx| {
+                    s.show_toast(
+                        t(
+                            lang,
+                            "Đã đạt tối đa 50 mẫu tin nhắn nhanh",
+                            "Maximum of 50 chat snippets reached",
+                        ),
+                        true,
+                        cx,
+                    );
+                });
+                return;
+            }
+            next.push(item);
+        }
+
+        apply_shell_patch(
+            &self.store,
+            json!({ "chat_snippets": next }),
+            Some(window),
+            cx,
+        );
+        self.editing_snippet_idx = None;
+        self.snippet_shortcut_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        self.snippet_title_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        self.snippet_content_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn start_edit_chat_snippet(
+        &mut self,
+        idx: usize,
+        snippet: window_state::ChatSnippet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_snippet_idx = Some(idx);
+        self.snippet_shortcut_input
+            .update(cx, |inp, cx| inp.set_value(snippet.shortcut, window, cx));
+        self.snippet_title_input
+            .update(cx, |inp, cx| inp.set_value(snippet.title, window, cx));
+        self.snippet_content_input.update(cx, |inp, cx| {
+            inp.set_value(snippet.content, window, cx);
+            inp.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn cancel_edit_chat_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_snippet_idx = None;
+        self.snippet_shortcut_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        self.snippet_title_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        self.snippet_content_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
         cx.notify();
     }
 
@@ -5485,6 +5674,53 @@ impl SettingsModalView {
         is_wide: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let sub = self.quick_reply_sub;
+        let view_s0 = cx.entity().clone();
+        let view_s1 = cx.entity().clone();
+        let pill_bg = if pal.is_dark { pal.surface } else { pal.surface2 };
+        let sub_switch = div()
+            .w_full()
+            .p(px(3.0))
+            .rounded(px(9.0))
+            .bg(pill_bg)
+            .border_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .child(seg_btn(
+                "set-qr-sub-snippets",
+                None,
+                t(lang, "Tin nhắn nhanh (/)", "Chat Snippets (/)"),
+                sub == 0,
+                pal,
+                move |_, cx| {
+                    view_s0.update(cx, |this, cx| {
+                        this.quick_reply_sub = 0;
+                        this.editing_qr_idx = None;
+                        cx.notify();
+                    });
+                },
+            ))
+            .child(seg_btn(
+                "set-qr-sub-call",
+                None,
+                t(lang, "Từ chối cuộc gọi", "Call Decline"),
+                sub == 1,
+                pal,
+                move |_, cx| {
+                    view_s1.update(cx, |this, cx| {
+                        this.quick_reply_sub = 1;
+                        this.editing_snippet_idx = None;
+                        cx.notify();
+                    });
+                },
+            ));
+
+        if sub == 0 {
+            return self.render_chat_snippets_subtab(sub_switch, lang, cfg, pal, is_wide, cx);
+        }
+
         let replies = cfg.quick_replies.clone();
         let count = replies.len();
         let head_label = if lang.is_en() {
@@ -5786,7 +6022,7 @@ impl SettingsModalView {
                             .child(t(lang, "Thêm", "Add")),
                     );
 
-        if is_wide {
+        let call_body = if is_wide {
             div()
                 .w_full()
                 .flex()
@@ -5824,7 +6060,388 @@ impl SettingsModalView {
                 .child(list_col)
                 .child(add_el)
                 .into_any_element()
+        };
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(sub_switch)
+            .child(call_body)
+            .into_any_element()
+    }
+
+    fn render_chat_snippets_subtab(
+        &self,
+        sub_switch: gpui::Div,
+        lang: Lang,
+        cfg: &window_state::ShellSettings,
+        pal: Palette,
+        is_wide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let snippets = cfg.chat_snippets.clone();
+        let count = snippets.len();
+        let head_label = if lang.is_en() {
+            format!("Slash snippets ({count}/50) - type / at line start")
+        } else {
+            format!("Mẫu tin nhắn nhanh ({count}/50) - gõ / ở đầu dòng")
+        };
+
+        let st_reset = self.store.clone();
+        let head_el = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text2)
+                    .child(head_label),
+            )
+            .child(
+                div()
+                    .id("set-snip-reset")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.accent_fg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.accent_soft))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.cancel_edit_chat_snippet(window, cx);
+                        apply_shell_patch(
+                            &st_reset,
+                            json!({ "chat_snippets": window_state::default_chat_snippets() }),
+                            Some(window),
+                            cx,
+                        );
+                    }))
+                    .child(icon(IconKind::RotateCw, 12.5, pal.accent_fg))
+                    .child(t(lang, "Khôi phục mẫu", "Reset defaults")),
+            );
+
+        let mut list_col = div().w_full().flex().flex_col().gap(px(7.0));
+        if snippets.is_empty() {
+            list_col = list_col.child(
+                div()
+                    .w_full()
+                    .p(px(12.0))
+                    .rounded(px(11.0))
+                    .bg(pal.surface)
+                    .border_1()
+                    .border_color(pal.border)
+                    .text_size(px(12.0))
+                    .text_color(pal.muted)
+                    .child(t(
+                        lang,
+                        "Chưa có mẫu tin nhắn nhanh - tạo mới bên cạnh hoặc bấm Khôi phục mẫu.",
+                        "No chat snippets yet - add one or click Reset defaults.",
+                    )),
+            );
+        } else {
+            for (idx, item) in snippets.iter().enumerate() {
+                let is_editing = self.editing_snippet_idx == Some(idx);
+                let st_del = self.store.clone();
+                let item_edit = item.clone();
+                let item_click = item.clone();
+                let shortcut_lbl = format!("/{}", item.shortcut);
+                let title_lbl = item.title.clone();
+                let body_lbl = item.content.clone();
+
+                list_col = list_col.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "set-snip-row-{idx}"
+                        ))))
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(11.0))
+                        .bg(if is_editing { pal.accent_soft } else { pal.surface })
+                        .border_1()
+                        .border_color(if is_editing {
+                            pal.accent_border
+                        } else {
+                            pal.border
+                        })
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "set-snip-body-{idx}"
+                                ))))
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.start_edit_chat_snippet(
+                                        idx,
+                                        item_click.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .px(px(7.0))
+                                                .py(px(2.0))
+                                                .rounded(px(6.0))
+                                                .bg(pal.accent_soft)
+                                                .border_1()
+                                                .border_color(pal.accent_border)
+                                                .text_size(px(11.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.accent_fg)
+                                                .child(shortcut_lbl),
+                                        )
+                                        .when(!title_lbl.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .text_size(px(12.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(pal.text)
+                                                    .truncate()
+                                                    .child(title_lbl),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(pal.muted)
+                                        .truncate()
+                                        .child(body_lbl),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "set-snip-edit-{idx}"
+                                ))))
+                                .size(px(28.0))
+                                .rounded(px(7.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.accent_soft))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.start_edit_chat_snippet(
+                                        idx,
+                                        item_edit.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }))
+                                .child(icon(IconKind::Edit, 13.5, pal.accent_fg)),
+                        )
+                        .child(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!(
+                                    "set-snip-del-{idx}"
+                                ))))
+                                .size(px(28.0))
+                                .rounded(px(7.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hexa(0xf05d67, 0.18)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if this.editing_snippet_idx == Some(idx) {
+                                        this.cancel_edit_chat_snippet(window, cx);
+                                    } else if let Some(ed) = this.editing_snippet_idx {
+                                        if idx < ed {
+                                            this.editing_snippet_idx = Some(ed - 1);
+                                        }
+                                    }
+                                    let mut next =
+                                        st_del.read(cx).shell_settings.chat_snippets.clone();
+                                    if idx < next.len() {
+                                        next.remove(idx);
+                                        apply_shell_patch(
+                                            &st_del,
+                                            json!({ "chat_snippets": next }),
+                                            Some(window),
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .child(icon(IconKind::Trash, 14.0, pal.danger)),
+                        ),
+                );
+            }
         }
+
+        let is_editing_any = self.editing_snippet_idx.is_some();
+        let form_title = if is_editing_any {
+            t(lang, "Chỉnh sửa tin nhắn nhanh", "Edit chat snippet")
+        } else {
+            t(lang, "Thêm tin nhắn nhanh mới", "Add new chat snippet")
+        };
+        let save_label = if is_editing_any {
+            t(lang, "Lưu thay đổi", "Save changes")
+        } else {
+            t(lang, "Thêm mẫu", "Add snippet")
+        };
+
+        let form_card = div()
+            .w_full()
+            .p(px(12.0))
+            .rounded(px(11.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(if is_editing_any {
+                pal.accent_border
+            } else {
+                pal.border
+            })
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text)
+                    .child(form_title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(150.0))
+                            .flex_shrink_0()
+                            .child(Input::new(&self.snippet_shortcut_input).small().w_full()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.snippet_title_input).small().w_full()),
+                    ),
+            )
+            .child(Input::new(&self.snippet_content_input).small().w_full())
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .when(is_editing_any, |d| {
+                        d.child(
+                            div()
+                                .id("set-snip-cancel")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text2)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.surface3))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_edit_chat_snippet(window, cx);
+                                }))
+                                .child(t(lang, "Huỷ", "Cancel")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("set-snip-save")
+                            .px(px(13.0))
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(pal.accent)
+                            .text_color(pal.accent_ink)
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.accent2))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.save_chat_snippet(window, cx);
+                            }))
+                            .child(save_label),
+                    ),
+            );
+
+        let body = if is_wide {
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(head_el)
+                        .child(list_col),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(form_card),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(head_el)
+                .child(form_card)
+                .child(list_col)
+                .into_any_element()
+        };
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(sub_switch)
+            .child(body)
+            .into_any_element()
     }
 
     // -----------------------------------------------------------------------

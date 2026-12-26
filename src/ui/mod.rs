@@ -8,6 +8,7 @@ pub mod bubbles;
 pub mod call;
 pub mod call_window;
 pub mod chat;
+pub mod command_palette;
 pub mod common;
 pub mod composer;
 pub mod contacts;
@@ -147,6 +148,7 @@ pub struct RootShell {
     call_pill: Entity<call::CallPillView>,
     profile_modal: Entity<profile::ProfileModalView>,
     settings_modal: Entity<settings::SettingsModalView>,
+    command_palette_modal: Entity<command_palette::CommandPaletteModalView>,
     storage_modal: Entity<storage_modal::StorageModalView>,
     contact_manager: Entity<contact_manager::ContactManagerModalView>,
     lightbox: Entity<lightbox::LightboxView>,
@@ -235,6 +237,8 @@ impl RootShell {
         let profile_modal = cx.new(|cx| profile::ProfileModalView::new(store.clone(), window, cx));
         let settings_modal =
             cx.new(|cx| settings::SettingsModalView::new(store.clone(), window, cx));
+        let command_palette_modal =
+            cx.new(|cx| command_palette::CommandPaletteModalView::new(store.clone(), window, cx));
         let storage_modal =
             cx.new(|cx| storage_modal::StorageModalView::new(store.clone(), window, cx));
         let contact_manager =
@@ -413,6 +417,7 @@ impl RootShell {
             call_pill,
             profile_modal,
             settings_modal,
+            command_palette_modal,
             storage_modal,
             contact_manager,
             lightbox,
@@ -1109,7 +1114,15 @@ impl RootShell {
 
         if matches_hotkey(&hotkeys.quick_switch) {
             if self.store.read(cx).logged_in {
-                self.open_global_search(cx);
+                self.store.update(cx, |s, cx| {
+                    if !s.app_lock.locked() {
+                        s.command_palette_open = !s.command_palette_open;
+                        if s.command_palette_open {
+                            s.close_popovers();
+                        }
+                        cx.notify();
+                    }
+                });
                 cx.stop_propagation();
             }
             return;
@@ -1642,7 +1655,7 @@ impl Render for RootShell {
             drop_color_mode, cfg_drop_y_ratio, bubble_ttl_ms, bubble_timer_bar, sticker_open, toast, toast_error,
             person_card, group_popup_open, create_group_open, invite_group_open,
             group_call_pick_open, group_call_invite_open, profile_modal_open,
-            settings_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open,
+            settings_open, command_palette_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open,
             send_card_open, lang) = {
             let s = self.store.read(cx);
             (
@@ -1684,6 +1697,7 @@ impl Render for RootShell {
                 s.group_call_invite_open,
                 s.profile_modal_open,
                 s.settings_open,
+                s.command_palette_open,
                 s.sync_open,
                 s.storage_modal_open,
                 s.contact_manager_open.is_some(),
@@ -2786,6 +2800,16 @@ impl Render for RootShell {
         // đồng thời vẫn cho phép popup cảm xúc & chi tiết cảm xúc chung ở tầng 65 nổi phía trên) ---
         if lightbox_open {
             root = root.child(gpui::deferred(lightbox::render_lightbox(&self.lightbox)).with_priority(55));
+        }
+
+        // --- Command Palette (Cmd/Ctrl+K) luôn nổi tầng trên cùng ---
+        if command_palette_open {
+            root = root.child(
+                gpui::deferred(command_palette::render_command_palette(
+                    &self.command_palette_modal,
+                ))
+                .with_priority(70),
+            );
         }
 
         if let Some(dialog) = wallpaper::render(&self.store, pal, lang, cx) {

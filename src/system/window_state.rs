@@ -95,6 +95,53 @@ pub fn default_quick_replies() -> Vec<String> {
     ]
 }
 
+/// Một mẫu tin nhắn nhanh gõ qua `/shortcut` trong khung soạn tin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSnippet {
+    pub shortcut: String,
+    pub title: String,
+    pub content: String,
+}
+
+/// Chuẩn hoá mã gọi tắt snippet: bỏ dấu `/` đầu, bỏ khoảng trắng, chữ thường,
+/// chỉ giữ chữ/số/`_`/`-` và giới hạn tối đa 24 ký tự.
+pub fn normalize_snippet_shortcut(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('/')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+        .take(24)
+        .collect()
+}
+
+/// 4 mẫu tin nhắn nhanh mặc định dùng trong ô soạn tin với tiền tố `/`.
+pub fn default_chat_snippets() -> Vec<ChatSnippet> {
+    vec![
+        ChatSnippet {
+            shortcut: "chao".into(),
+            title: "Lời chào".into(),
+            content: "Xin chào, mình có thể hỗ trợ gì cho bạn?".into(),
+        },
+        ChatSnippet {
+            shortcut: "camon".into(),
+            title: "Cảm ơn".into(),
+            content: "Cảm ơn bạn rất nhiều, mình đã nhận được thông tin.".into(),
+        },
+        ChatSnippet {
+            shortcut: "doi".into(),
+            title: "Chờ một lát".into(),
+            content: "Bạn vui lòng chờ mình một lát, mình sẽ phản hồi ngay.".into(),
+        },
+        ChatSnippet {
+            shortcut: "lienhe".into(),
+            title: "Thông tin liên hệ".into(),
+            content: "Bạn để lại số điện thoại hoặc email để mình liên hệ lại nhé.".into(),
+        },
+    ]
+}
+
 /// Khoá JSON của cờ ghim nhóm Tin nhắn từ người lạ trong `shell-settings.json`.
 pub const PIN_STRANGERS: &str = "strangers_pinned";
 
@@ -383,6 +430,9 @@ pub struct ShellSettings {
     pub quick_reply_enabled: bool,
     /// Tối đa 5 câu trả lời mẫu.
     pub quick_replies: Vec<String>,
+    /// Danh sách tin nhắn nhanh `/snippet` trong khung soạn tin.
+    #[serde(default = "default_chat_snippets")]
+    pub chat_snippets: Vec<ChatSnippet>,
     /// Cảm xúc mặc định khi click trái nút thả nhanh góc bong bóng.
     pub quick_react_default: String,
     /// Thanh cảm xúc cá nhân (1..=8 icon) khi chuột phải / bấm nút cảm xúc.
@@ -480,6 +530,7 @@ impl Default for ShellSettings {
             call_noise_suppression: true,
             quick_reply_enabled: true,
             quick_replies: default_quick_replies(),
+            chat_snippets: default_chat_snippets(),
             quick_react_default: "/-heart".to_string(),
             quick_react_bar: default_quick_react_bar(),
             download_dir: String::new(),
@@ -691,6 +742,48 @@ impl ShellSettings {
                             .filter(|s| !s.is_empty())
                             .take(5)
                             .collect();
+                    }
+                }
+                "chat_snippets" => {
+                    if v.is_null() {
+                        out.chat_snippets = default_chat_snippets();
+                    } else if let Some(arr) = v.as_array() {
+                        let mut seen = std::collections::HashSet::new();
+                        let mut next = Vec::new();
+                        for item in arr {
+                            let Some(obj) = item.as_object() else {
+                                continue;
+                            };
+                            let shortcut = obj
+                                .get("shortcut")
+                                .and_then(|x| x.as_str())
+                                .map(normalize_snippet_shortcut)
+                                .unwrap_or_default();
+                            let title = obj
+                                .get("title")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.trim().chars().take(60).collect::<String>())
+                                .unwrap_or_default();
+                            let content = obj
+                                .get("content")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.trim().chars().take(1000).collect::<String>())
+                                .unwrap_or_default();
+                            if shortcut.is_empty() || content.is_empty() {
+                                continue;
+                            }
+                            if seen.insert(shortcut.clone()) {
+                                next.push(ChatSnippet {
+                                    shortcut,
+                                    title,
+                                    content,
+                                });
+                            }
+                            if next.len() >= 50 {
+                                break;
+                            }
+                        }
+                        out.chat_snippets = next;
                     }
                 }
                 "quick_react_default" => {
@@ -1487,6 +1580,7 @@ mod tests {
             call_noise_suppression: false,
             quick_reply_enabled: true,
             quick_replies: vec!["Đang bận".into()],
+            chat_snippets: default_chat_snippets(),
             quick_react_default: "/-heart".into(),
             quick_react_bar: default_quick_react_bar(),
             download_dir: String::new(),
@@ -1524,7 +1618,8 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 45);
+        assert_eq!(obj.len(), 46);
+        assert_eq!(v["chat_snippets"].as_array().unwrap().len(), 4);
         // 5 trường mới (S5) serialize/deserialize chuẩn.
         assert_eq!(v["screenshot_default_send"], false);
         assert_eq!(v["screenshot_show_loupe"], false);
@@ -1845,5 +1940,31 @@ mod tests {
             serde_json::from_str(r#"{"hotkeys":{"toggle_sidebar":"mod+j"}}"#).unwrap();
         assert_eq!(partial.hotkeys.toggle_sidebar, "mod+j");
         assert_eq!(partial.hotkeys.find_in_chat, "mod+f");
+    }
+
+    #[test]
+    fn normalize_snippet_shortcut_and_chat_snippets_patch() {
+        assert_eq!(normalize_snippet_shortcut("  ///Chao_Ban-1! "), "chao_ban-1");
+        assert_eq!(normalize_snippet_shortcut("///"), "");
+        let long = format!("/{}", "a".repeat(40));
+        assert_eq!(normalize_snippet_shortcut(&long).chars().count(), 24);
+
+        let base = ShellSettings::default();
+        assert_eq!(base.chat_snippets.len(), 4);
+        let patched = base.merged_with_patch(&serde_json::json!({
+            "chat_snippets": [
+                { "shortcut": "/Hi!", "title": "  Greeting ", "content": "Hello there" },
+                { "shortcut": "hi", "title": "Dup", "content": "Ignored duplicate" },
+                { "shortcut": "", "title": "Empty", "content": "Ignored" },
+                { "shortcut": "ok", "title": "Empty body", "content": "   " }
+            ]
+        }));
+        assert_eq!(patched.chat_snippets.len(), 1);
+        assert_eq!(patched.chat_snippets[0].shortcut, "hi");
+        assert_eq!(patched.chat_snippets[0].title, "Greeting");
+        assert_eq!(patched.chat_snippets[0].content, "Hello there");
+
+        let reset = patched.merged_with_patch(&serde_json::json!({ "chat_snippets": null }));
+        assert_eq!(reset.chat_snippets.len(), 4);
     }
 }
