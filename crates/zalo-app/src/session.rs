@@ -84,7 +84,26 @@ pub fn session_path(data_dir: &Path) -> PathBuf {
 
 #[cfg(not(test))]
 fn keyring_entry() -> Result<keyring::Entry, keyring::Error> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+    let user = crate::profile::keyring_user_for_profile(
+        KEYRING_USER,
+        crate::profile::active_profile_id(),
+    );
+    keyring::Entry::new(KEYRING_SERVICE, &user)
+}
+
+/// Xoá mục keyring phiên cũ (nếu có) của một hồ sơ khi xoá hồ sơ phụ.
+pub fn clear_session_keyring_for_profile(profile_id: &str) {
+    #[cfg(test)]
+    {
+        let _ = profile_id;
+    }
+    #[cfg(not(test))]
+    {
+        let user = crate::profile::keyring_user_for_profile(KEYRING_USER, profile_id);
+        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &user) {
+            let _ = entry.delete_credential();
+        }
+    }
 }
 
 /// Đọc secret bản cũ (`user="session"`) từ keyring để migrate mượt sang `master_key_v1`.

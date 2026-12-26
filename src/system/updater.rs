@@ -362,7 +362,9 @@ pub fn cleanup_stale_update_files() {
 }
 
 fn updates_cache_dir() -> PathBuf {
-    window_state::shell_data_dir().join("updates")
+    zalo_app::profile::base_data_dir()
+        .unwrap_or_else(|_| window_state::shell_data_dir())
+        .join("updates")
 }
 
 fn append_suffix(path: &Path, suffix: &str) -> PathBuf {

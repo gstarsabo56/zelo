@@ -17,7 +17,7 @@ use gpui::{
 };
 use serde_json::json;
 
-use crate::app::{AppEvent, AppStore, media_cache, social_actions};
+use crate::app::{AppEvent, AppStore, media_cache, profile_actions, social_actions};
 use crate::i18n::{Lang, t};
 use crate::system::SystemManager;
 use crate::ui::common::{action_btn, render_avatar};
@@ -60,7 +60,19 @@ fn decode_qr_image(
 
 /// Dựng toàn bộ màn hình đăng nhập QR (400×640, tự căn giữa khi cửa sổ lớn hơn).
 pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App) -> AnyElement {
-    let (lang, theme_name, qr_raw, qr_busy, qr_name, qr_avatar, qr_msg, qr_err) = {
+    let (
+        lang,
+        theme_name,
+        qr_raw,
+        qr_busy,
+        qr_name,
+        qr_avatar,
+        qr_msg,
+        qr_err,
+        profiles,
+        running_ids,
+        active_profile_id,
+    ) = {
         let s = store.read(cx);
         (
             s.lang(),
@@ -71,6 +83,9 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
             s.qr_avatar.clone(),
             s.qr_msg.clone(),
             s.qr_err,
+            s.profiles.clone(),
+            s.running_profile_ids.clone(),
+            s.active_profile_id.clone(),
         )
     };
     let pal = palette(&theme_name);
@@ -467,6 +482,114 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
             "Open Zalo on your phone → QR scanner icon → scan this code. Using a secondary account is recommended.",
         ));
 
+    let active_profile_label = profiles
+        .iter()
+        .find(|p| p.id == active_profile_id)
+        .map(|p| p.label.clone())
+        .unwrap_or_else(zalo_app::profile::active_profile_label);
+
+    let profile_pill: Option<AnyElement> = (!zalo_app::profile::is_default_profile()).then(|| {
+        div()
+            .px(px(11.0))
+            .py(px(4.5))
+            .rounded_full()
+            .bg(pal.accent_soft)
+            .border_1()
+            .border_color(pal.accent_border)
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.accent_fg)
+            .child(icon(IconKind::Users, 13.0, pal.accent_fg))
+            .child(format!(
+                "{}: {active_profile_label}",
+                t(lang, "Hồ sơ", "Profile")
+            ))
+            .into_any_element()
+    });
+
+    let other_profiles: Vec<zalo_app::profile::ProfileMeta> = profiles
+        .iter()
+        .filter(|p| p.id != active_profile_id)
+        .cloned()
+        .collect();
+    let total_profiles = profiles.len().max(1);
+    let can_add_profile = total_profiles < zalo_app::profile::MAX_PROFILES;
+
+    let mut profiles_footer = div()
+        .w_full()
+        .pt(px(4.0))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0));
+    for (idx, p) in other_profiles.iter().enumerate() {
+        let is_running = running_ids.contains(&p.id);
+        let st_switch = store.clone();
+        let pid = p.id.clone();
+        profiles_footer = profiles_footer.child(
+            div()
+                .id(("login-switch-profile", idx))
+                .px(px(9.0))
+                .py(px(4.0))
+                .rounded_full()
+                .bg(pal.surface2)
+                .border_1()
+                .border_color(pal.border)
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(pal.text2)
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.surface3).text_color(pal.text))
+                .on_click(move |_, _, cx| {
+                    profile_actions::launch_or_focus_profile_async(
+                        st_switch.clone(),
+                        pid.clone(),
+                        cx,
+                    );
+                })
+                .child(
+                    div()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(if is_running { pal.green } else { pal.faint }),
+                )
+                .child(p.label.clone()),
+        );
+    }
+    if can_add_profile {
+        let st_add = store.clone();
+        profiles_footer = profiles_footer.child(
+            div()
+                .id("login-add-profile")
+                .px(px(9.0))
+                .py(px(4.0))
+                .rounded_full()
+                .bg(pal.accent_soft)
+                .border_1()
+                .border_color(pal.accent_border)
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(pal.accent_fg)
+                .cursor_pointer()
+                .hover(move |s| s.opacity(0.9))
+                .on_click(move |_, _, cx| {
+                    profile_actions::create_and_launch_profile_async(st_add.clone(), None, cx);
+                })
+                .child(icon(IconKind::UserPlus, 12.0, pal.accent_fg))
+                .child(t(lang, "Mở thêm tài khoản", "Open another account")),
+        );
+    }
+
     div()
         .id("login-screen")
         .size_full()
@@ -491,8 +614,9 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(18.0))
+                .gap(px(14.0))
                 .child(brand_header)
+                .when_some(profile_pill, |d, pill| d.child(pill))
                 .child(
                     div()
                         .w_full()
@@ -504,7 +628,10 @@ pub fn render_login(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App
                         .child(status_el)
                         .child(actions),
                 )
-                .child(hint_el),
+                .child(hint_el)
+                .when(!other_profiles.is_empty() || can_add_profile, |d| {
+                    d.child(profiles_footer)
+                }),
         )
         .into_any_element()
 }

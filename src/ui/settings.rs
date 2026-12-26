@@ -25,7 +25,10 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use serde_json::json;
 
-use crate::app::{AppStore, call_actions, media_cache, open_external, social_actions, updater_actions};
+use crate::app::{
+    AppStore, call_actions, media_cache, open_external, profile_actions, social_actions,
+    updater_actions,
+};
 use crate::i18n::{Lang, t};
 use crate::system::updater::{self, UpdatePhase, UpdateState};
 use crate::system::{SystemManager, sound, window_state};
@@ -1151,6 +1154,10 @@ pub struct SettingsModalView {
     qr_input: Entity<InputState>,
     qr_edit_input: Entity<InputState>,
     editing_qr_idx: Option<usize>,
+    profile_name_input: Entity<InputState>,
+    adding_profile: bool,
+    editing_profile_id: Option<String>,
+    confirm_delete_profile_id: Option<String>,
     release_preview_open: bool,
     release_diff_only: bool,
     selected_release_tag: Option<String>,
@@ -1225,12 +1232,20 @@ impl SettingsModalView {
             ))
         });
         let primary_hex_input = cx.new(|cx| InputState::new(window, cx).placeholder("#0b7cff"));
+        let profile_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Tên hồ sơ (vd: Công việc)…",
+                "Profile label (e.g. Work)…",
+            ))
+        });
 
         let mut subs = Vec::new();
         let mut was_active = {
             let s = store.read(cx);
             s.settings_open || s.sync_open
         };
+        let mut was_settings_open = store.read(cx).settings_open;
         subs.push(cx.observe(&store, move |this, store, cx| {
             let (is_active, settings_open, stop_audio_tests) = {
                 let s = store.read(cx);
@@ -1240,9 +1255,14 @@ impl SettingsModalView {
                     !s.settings_open || s.call_state.is_some() || s.group_call.is_some(),
                 )
             };
+            let just_opened_settings = settings_open && !was_settings_open;
+            was_settings_open = settings_open;
             let notify = crate::ui::common::should_notify_gated(is_active, &mut was_active);
             if !notify {
                 return;
+            }
+            if just_opened_settings && this.tab == SettingsTab::System {
+                profile_actions::refresh_profiles_async(store.clone(), cx);
             }
             if stop_audio_tests {
                 this.audio_call.stop_all_tests();
@@ -1265,6 +1285,9 @@ impl SettingsModalView {
                     apply_shell_patch(&store, json!({ "primary_color": norm }), None, cx);
                 }
                 this.editing_qr_idx = None;
+                this.adding_profile = false;
+                this.editing_profile_id = None;
+                this.confirm_delete_profile_id = None;
                 this.release_preview_open = false;
                 this.font_picker.cancel();
                 this.font_dropdown_open = false;
@@ -1312,6 +1335,15 @@ impl SettingsModalView {
                 }
             },
         ));
+        subs.push(cx.subscribe_in(
+            &profile_name_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.commit_profile_input(window, cx);
+                }
+            },
+        ));
 
         Self {
             store,
@@ -1328,6 +1360,10 @@ impl SettingsModalView {
             qr_input,
             qr_edit_input,
             editing_qr_idx: None,
+            profile_name_input,
+            adding_profile: false,
+            editing_profile_id: None,
+            confirm_delete_profile_id: None,
             release_preview_open: false,
             release_diff_only: true,
             selected_release_tag: None,
@@ -1622,6 +1658,11 @@ impl SettingsModalView {
         if tab != SettingsTab::QuickReply {
             self.editing_qr_idx = None;
         }
+        if tab != SettingsTab::System {
+            self.adding_profile = false;
+            self.editing_profile_id = None;
+            self.confirm_delete_profile_id = None;
+        }
         self.font_picker.cancel();
         self.font_dropdown_open = false;
         self.sidebar_config_open = false;
@@ -1633,6 +1674,7 @@ impl SettingsModalView {
         self.tab_changed_by_keyboard = false;
         if tab == SettingsTab::System {
             updater_actions::load_releases_history(self.store.clone(), false, cx);
+            profile_actions::refresh_profiles_async(self.store.clone(), cx);
         }
         if tab == SettingsTab::Privacy {
             self.load_account_display_seen(false, cx);
@@ -5789,6 +5831,583 @@ impl SettingsModalView {
     // Tab 5: Hệ thống (System)
     // -----------------------------------------------------------------------
 
+    fn commit_profile_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.profile_name_input.read(cx).value().trim().to_string();
+        if self.adding_profile {
+            self.adding_profile = false;
+            self.profile_name_input.update(cx, |inp, cx| {
+                inp.set_value(String::new(), window, cx);
+            });
+            let label_opt = (!text.is_empty()).then_some(text);
+            profile_actions::create_and_launch_profile_async(self.store.clone(), label_opt, cx);
+            cx.notify();
+        } else if let Some(pid) = self.editing_profile_id.take() {
+            self.profile_name_input.update(cx, |inp, cx| {
+                inp.set_value(String::new(), window, cx);
+            });
+            if !text.is_empty() {
+                profile_actions::rename_profile_async(self.store.clone(), pid, text, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn render_profiles_card(
+        &self,
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (profiles, running_ids, active_profile_id, me_name) = {
+            let s = self.store.read(cx);
+            (
+                s.profiles.clone(),
+                s.running_profile_ids.clone(),
+                s.active_profile_id.clone(),
+                s.me.name.clone(),
+            )
+        };
+        let display_profiles: Vec<zalo_app::profile::ProfileMeta> = if profiles.is_empty() {
+            vec![zalo_app::profile::ProfileMeta {
+                id: active_profile_id.clone(),
+                label: zalo_app::profile::active_profile_label(),
+                last_uid: None,
+                last_name: (!me_name.trim().is_empty()).then_some(me_name.clone()),
+                last_avatar: None,
+                created_at_ms: 0,
+            }]
+        } else {
+            profiles
+        };
+        let can_add = display_profiles.len() < zalo_app::profile::MAX_PROFILES;
+
+        let mut card = div()
+            .w_full()
+            .rounded(px(12.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.border)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            // Header row
+            .child(
+                div()
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(9.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .size(px(26.0))
+                                    .rounded(px(7.5))
+                                    .bg(pal.accent_soft)
+                                    .border_1()
+                                    .border_color(pal.accent_border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(icon(IconKind::Users, 14.0, pal.accent_fg)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.text)
+                                            .child(t(
+                                                lang,
+                                                "Đa hồ sơ tài khoản (tối đa 3)",
+                                                "Multi-Profile Accounts (up to 3)",
+                                            )),
+                                    )
+                                    .child(pill_badge(
+                                        format!(
+                                            "{}/{}",
+                                            display_profiles.len(),
+                                            zalo_app::profile::MAX_PROFILES
+                                        ),
+                                        pal.surface3,
+                                        pal.text2,
+                                    )),
+                            ),
+                    )
+                    .when(can_add && !self.adding_profile, |d| {
+                        d.child(
+                            div()
+                                .id("set-sys-profile-add-open")
+                                .px(px(9.0))
+                                .py(px(5.0))
+                                .rounded(px(8.0))
+                                .bg(pal.accent_soft)
+                                .border_1()
+                                .border_color(pal.accent_border)
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.accent_fg)
+                                .whitespace_nowrap()
+                                .flex_shrink_0()
+                                .cursor_pointer()
+                                .hover(move |s| s.opacity(0.9))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let lang = this.store.read(cx).lang();
+                                    this.adding_profile = true;
+                                    this.editing_profile_id = None;
+                                    this.confirm_delete_profile_id = None;
+                                    this.profile_name_input.update(cx, |inp, cx| {
+                                        inp.set_placeholder(
+                                            t(
+                                                lang,
+                                                "Tên hồ sơ (vd: Công việc) — để trống tự đặt",
+                                                "Profile label (e.g. Work) — optional",
+                                            ),
+                                            window,
+                                            cx,
+                                        );
+                                        inp.set_value(String::new(), window, cx);
+                                        inp.focus(window, cx);
+                                    });
+                                    cx.notify();
+                                }))
+                                .child(icon(IconKind::UserPlus, 13.0, pal.accent_fg))
+                                .child(t(lang, "Thêm tài khoản", "Add account")),
+                        )
+                    }),
+            );
+
+        // Inline add profile bar
+        if self.adding_profile {
+            card = card.child(
+                div()
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .bg(pal.surface2)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(Input::new(&self.profile_name_input).xsmall()),
+                    )
+                    .child(
+                        div()
+                            .id("set-sys-profile-add-submit")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(7.5))
+                            .bg(pal.accent)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_ink)
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.accent2))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.commit_profile_input(window, cx);
+                            }))
+                            .child(t(lang, "Tạo & Mở", "Create & Open")),
+                    )
+                    .child(
+                        div()
+                            .id("set-sys-profile-add-cancel")
+                            .px(px(9.0))
+                            .py(px(5.0))
+                            .rounded(px(7.5))
+                            .bg(pal.surface)
+                            .border_1()
+                            .border_color(pal.border)
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface3))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.adding_profile = false;
+                                cx.notify();
+                            }))
+                            .child(t(lang, "Huỷ", "Cancel")),
+                    ),
+            );
+        }
+
+        // Profile rows
+        for (idx, p) in display_profiles.iter().enumerate() {
+            let is_active = p.id == active_profile_id;
+            let is_running = is_active || running_ids.contains(&p.id);
+            let is_default = p.id == zalo_app::profile::DEFAULT_PROFILE_ID;
+            let is_editing = self.editing_profile_id.as_deref() == Some(p.id.as_str());
+            let is_confirm_del = self.confirm_delete_profile_id.as_deref() == Some(p.id.as_str());
+
+            if is_editing {
+                card = card.child(
+                    div()
+                        .id(("set-sys-profile-edit-row", idx))
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(7.5))
+                        .border_t_1()
+                        .border_color(pal.line_soft)
+                        .bg(pal.surface2)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(Input::new(&self.profile_name_input).xsmall()),
+                        )
+                        .child(
+                            div()
+                                .id(("set-sys-profile-edit-save", idx))
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded(px(7.5))
+                                .bg(pal.accent)
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.accent_ink)
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.accent2))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.commit_profile_input(window, cx);
+                                }))
+                                .child(t(lang, "Lưu", "Save")),
+                        )
+                        .child(
+                            div()
+                                .id(("set-sys-profile-edit-cancel", idx))
+                                .px(px(9.0))
+                                .py(px(5.0))
+                                .rounded(px(7.5))
+                                .bg(pal.surface)
+                                .border_1()
+                                .border_color(pal.border)
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.surface3))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.editing_profile_id = None;
+                                    cx.notify();
+                                }))
+                                .child(t(lang, "Huỷ", "Cancel")),
+                        ),
+                );
+                continue;
+            }
+
+            if is_confirm_del {
+                let pid_del = p.id.clone();
+                card = card.child(
+                    div()
+                        .id(("set-sys-profile-del-confirm-row", idx))
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(7.5))
+                        .border_t_1()
+                        .border_color(pal.line_soft)
+                        .bg(pal.danger_soft)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.danger)
+                                .truncate()
+                                .child(if lang.is_en() {
+                                    format!("Delete \"{}\" and all its local data?", p.label)
+                                } else {
+                                    format!("Xoá hồ sơ \"{}\" và toàn bộ dữ liệu cục bộ?", p.label)
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id(("set-sys-profile-del-yes", idx))
+                                        .px(px(9.0))
+                                        .py(px(4.5))
+                                        .rounded(px(7.0))
+                                        .bg(pal.danger)
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(hex(0xffffff))
+                                        .whitespace_nowrap()
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.9))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.confirm_delete_profile_id = None;
+                                            profile_actions::delete_profile_async(
+                                                this.store.clone(),
+                                                pid_del.clone(),
+                                                cx,
+                                            );
+                                            cx.notify();
+                                        }))
+                                        .child(t(lang, "Xác nhận xoá", "Confirm delete")),
+                                )
+                                .child(
+                                    div()
+                                        .id(("set-sys-profile-del-no", idx))
+                                        .px(px(8.5))
+                                        .py(px(4.5))
+                                        .rounded(px(7.0))
+                                        .bg(pal.surface)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .text_size(px(11.5))
+                                        .text_color(pal.text2)
+                                        .whitespace_nowrap()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pal.surface3))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.confirm_delete_profile_id = None;
+                                            cx.notify();
+                                        }))
+                                        .child(t(lang, "Huỷ", "Cancel")),
+                                ),
+                        ),
+                );
+                continue;
+            }
+
+            let acct_sub = p
+                .last_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| (is_active && !me_name.trim().is_empty()).then(|| me_name.clone()))
+                .unwrap_or_else(|| t(lang, "Chưa đăng nhập", "Not signed in").to_string());
+
+            let status_el = if is_active {
+                pill_badge(
+                    t(lang, "Đang dùng", "Current"),
+                    pal.accent_soft,
+                    pal.accent_fg,
+                )
+            } else if is_running {
+                pill_badge(
+                    t(lang, "Đang mở", "Running"),
+                    hexa(0x22c55e, if pal.is_dark { 0.18 } else { 0.12 }),
+                    pal.green,
+                )
+            } else {
+                pill_badge(t(lang, "Chưa mở", "Closed"), pal.surface3, pal.muted)
+            };
+
+            let mut actions_box = div().flex().items_center().gap(px(5.0)).flex_shrink_0();
+            if !is_active {
+                let st_open = self.store.clone();
+                let pid_open = p.id.clone();
+                actions_box = actions_box.child(
+                    div()
+                        .id(("set-sys-profile-launch", idx))
+                        .px(px(8.5))
+                        .py(px(4.0))
+                        .rounded(px(7.0))
+                        .bg(pal.surface2)
+                        .border_1()
+                        .border_color(pal.border_strong)
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text)
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface3))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            profile_actions::launch_or_focus_profile_async(
+                                st_open.clone(),
+                                pid_open.clone(),
+                                cx,
+                            );
+                        })
+                        .child(if is_running {
+                            t(lang, "Chuyển", "Switch")
+                        } else {
+                            t(lang, "Mở", "Open")
+                        }),
+                );
+            }
+
+            let pid_rename = p.id.clone();
+            let cur_lbl = p.label.clone();
+            actions_box = actions_box.child(
+                div()
+                    .id(("set-sys-profile-rename", idx))
+                    .size(px(26.0))
+                    .rounded(px(7.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.surface3))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Đổi tên hồ sơ", "Rename profile")).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.adding_profile = false;
+                        this.confirm_delete_profile_id = None;
+                        this.editing_profile_id = Some(pid_rename.clone());
+                        this.profile_name_input.update(cx, |inp, cx| {
+                            inp.set_value(cur_lbl.clone(), window, cx);
+                            inp.focus(window, cx);
+                        });
+                        cx.notify();
+                    }))
+                    .child(icon(IconKind::Edit, 13.0, pal.muted)),
+            );
+
+            let can_delete = !is_default && !is_running;
+            let del_tip: &'static str = if is_default {
+                t(lang, "Không thể xoá hồ sơ mặc định", "Default profile cannot be deleted")
+            } else if is_running {
+                t(
+                    lang,
+                    "Đóng cửa sổ hồ sơ này trước khi xoá",
+                    "Close this profile window before deleting",
+                )
+            } else {
+                t(lang, "Xoá hồ sơ", "Delete profile")
+            };
+            let pid_del_ask = p.id.clone();
+            let mut del_btn = div()
+                .id(("set-sys-profile-del", idx))
+                .size(px(26.0))
+                .rounded(px(7.0))
+                .bg(pal.surface2)
+                .border_1()
+                .border_color(pal.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .tooltip(move |window, cx| Tooltip::new(del_tip).build(window, cx))
+                .child(icon(
+                    IconKind::Trash,
+                    13.0,
+                    if can_delete { pal.danger } else { pal.faint },
+                ));
+            if can_delete {
+                del_btn = del_btn
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.danger_soft).border_color(pal.danger_border))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.adding_profile = false;
+                        this.editing_profile_id = None;
+                        this.confirm_delete_profile_id = Some(pid_del_ask.clone());
+                        cx.notify();
+                    }));
+            } else {
+                del_btn = del_btn.opacity(0.45);
+            }
+            actions_box = actions_box.child(del_btn);
+
+            card = card.child(
+                div()
+                    .id(("set-sys-profile-row", idx))
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(7.5))
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(pal.text)
+                                                    .truncate()
+                                                    .child(p.label.clone()),
+                                            )
+                                            .child(status_el),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(pal.muted)
+                                            .truncate()
+                                            .child(acct_sub),
+                                    ),
+                            ),
+                    )
+                    .child(actions_box),
+            );
+        }
+
+        card.into_any_element()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_system_tab(
         &self,
@@ -6508,6 +7127,8 @@ impl SettingsModalView {
                     )),
             );
 
+        let profiles_card = self.render_profiles_card(lang, pal, cx);
+
         if is_wide {
             let st_auto_w = self.store.clone();
             let st_start_minimized_w = self.store.clone();
@@ -6799,6 +7420,7 @@ impl SettingsModalView {
                 .flex_col()
                 .gap(px(14.0))
                 .child(version_card)
+                .child(profiles_card)
                 .child(
                     div()
                         .w_full()
@@ -6848,6 +7470,7 @@ impl SettingsModalView {
                 .flex_col()
                 .gap(px(10.0))
                 .child(version_card)
+                .child(profiles_card)
                 .child(
                     div()
                         .mt(px(2.0))

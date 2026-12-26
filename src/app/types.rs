@@ -2761,6 +2761,8 @@ pub enum AppEvent {
     StartScreenshotCapture { exclude_zalux: bool },
     /// Menu chuột phải ảnh trong Lightbox yêu cầu quét chữ OCR ngay (Slice S9).
     LightboxRunOcr,
+    /// Sự kiện đa hồ sơ phát từ menu khay hệ thống (Milestone 6A).
+    TrayEvent(crate::system::tray::TrayEvent),
 }
 
 /// Phiên chụp màn hình đang chờ xử lý (Slice S6: đính kèm ngay; S7 mở editor overlay).

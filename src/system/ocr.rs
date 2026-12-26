@@ -335,9 +335,10 @@ fn all_model_files() -> Vec<&'static ModelFile> {
     out
 }
 
-/// Thư mục chứa mô hình OCR: `<shell_data_dir>/models/ocr/ppocrv5`.
+/// Thư mục chứa mô hình OCR dùng chung giữa các hồ sơ: `<base_data_dir>/models/ocr/ppocrv5`.
 pub fn model_dir() -> std::path::PathBuf {
-    crate::system::window_state::shell_data_dir()
+    zalo_app::profile::base_data_dir()
+        .unwrap_or_else(|_| crate::system::window_state::shell_data_dir())
         .join("models")
         .join("ocr")
         .join("ppocrv5")

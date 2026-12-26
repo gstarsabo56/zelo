@@ -1022,21 +1022,22 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     let saved_packs = api::saved_packs();
     let sticker_recent = api::recent_stickers();
 
-    store.update(cx, |s, cx| {
+    let (sync_uid, sync_name, sync_avatar) = store.update(cx, |s, cx| {
         let qr_name = std::mem::take(&mut s.qr_name);
         let qr_avatar = std::mem::take(&mut s.qr_avatar);
         s.reset_account_session_state();
         s.saved_packs = saved_packs;
         s.sticker_recent = sticker_recent;
         s.account = format!("uid {uid}");
-        s.my_uid = uid;
+        s.my_uid = uid.clone();
         s.logged_in = true;
         s.qr_image = None;
         s.qr_msg.clear();
         s.qr_err = false;
         s.qr_busy = false;
+        let sync_avatar = (!qr_avatar.trim().is_empty()).then(|| qr_avatar.clone());
         s.me = api::MeProfile {
-            name: qr_name,
+            name: qr_name.clone(),
             avatar: qr_avatar,
             ..Default::default()
         };
@@ -1077,7 +1078,16 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
         cx.emit(AppEvent::SyncActiveCallWindow(ActiveCallSnapshot::None));
         cx.emit(AppEvent::LoggedInChanged(true));
         cx.notify();
+        (uid, qr_name, sync_avatar)
     });
+
+    crate::app::profile_actions::sync_active_profile_identity_async(
+        store.clone(),
+        sync_uid,
+        sync_name,
+        sync_avatar,
+        cx,
+    );
 
     crate::app::outbox_actions::hydrate_drafts_and_outbox_on_login(store.clone(), cx);
     load_emoji(store.clone(), cx);
@@ -1266,6 +1276,7 @@ fn handle_call_state(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     }
 
     if terminal {
+        crate::app::profile_actions::release_media_lock_bg();
         let sess_gen = store.read(cx).session_gen;
         if !sync_peer_after_call.is_empty() {
             let store_sync = store.clone();
@@ -1556,6 +1567,7 @@ fn handle_group_call_state(store: &Entity<AppStore>, payload: Value, cx: &mut Ap
 fn handle_group_call_ended(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     system::sound::stop_ringtone_loop();
     system::notification::close_incoming_call_notification();
+    crate::app::profile_actions::release_media_lock_bg();
     let id = json_id(payload.get("call_id"));
     let mut sync_group_id = json_id(payload.get("conv_id").or_else(|| payload.get("group_id")));
     store.update(cx, |s, cx| {
@@ -2924,6 +2936,13 @@ pub fn handle_system_event(store: &Entity<AppStore>, payload: Value, cx: &mut Ap
         return;
     }
 
+    if let Some(tray_ev) = system::tray::parse_tray_event(&payload) {
+        store.update(cx, |_, cx| {
+            cx.emit(AppEvent::TrayEvent(tray_ev));
+        });
+        return;
+    }
+
     match action {
         "tray-unavailable" => {
             store.update(cx, |_, cx| cx.emit(AppEvent::TrayUnavailable));
@@ -3112,10 +3131,23 @@ fn sys_call_accept(store: Entity<AppStore>, cam_start_off: bool, cx: &mut App) {
     });
     let Some(id) = call_id else { return };
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                if let Some(c) = s.call_state.as_mut() {
+                    c.state = "incoming".into();
+                }
+                s.emit_incoming_call_window(cx);
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res = spawn_bg(async move { api::call_accept_with_options(&id, cam_start_off).await })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         if let Err(e) = res {
+            crate::app::profile_actions::release_media_lock_bg();
             store.update(cx, |s, cx| s.show_toast(e, true, cx));
         }
     })
@@ -3238,6 +3270,7 @@ fn sys_call_decline_with_reply(store: Entity<AppStore>, message: String, cx: &mu
 fn sys_call_hangup(store: Entity<AppStore>, cx: &mut App) {
     system::sound::stop_ringtone_loop();
     system::notification::close_incoming_call_notification();
+    crate::app::profile_actions::release_media_lock_bg();
     let call_id = store.update(cx, |s, cx| {
         let c = s.call_state.as_mut()?;
         let id = c.call_id.to_string();
@@ -3351,10 +3384,23 @@ fn sys_group_accept(store: Entity<AppStore>, cx: &mut App) {
     });
     let Some(id) = call_id else { return };
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                if let Some(g) = s.group_call.as_mut() {
+                    g.state = "incoming".into();
+                }
+                s.emit_incoming_call_window(cx);
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res = spawn_bg(async move { api::group_accept(&id).await })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         if let Err(e) = res {
+            crate::app::profile_actions::release_media_lock_bg();
             store.update(cx, |s, cx| s.show_toast(e, true, cx));
         }
     })
@@ -3381,6 +3427,7 @@ fn sys_group_decline(store: Entity<AppStore>, cx: &mut App) {
 fn sys_group_hangup(store: Entity<AppStore>, cx: &mut App) {
     system::sound::stop_ringtone_loop();
     system::notification::close_incoming_call_notification();
+    crate::app::profile_actions::release_media_lock_bg();
     store.update(cx, |s, cx| {
         s.group_call = None;
         s.emit_incoming_call_window(cx);
@@ -3568,12 +3615,22 @@ fn sys_start_group_call(store: Entity<AppStore>, member_ids: Option<Vec<String>>
         return;
     };
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                s.group_call = None;
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res = spawn_bg(async move {
             api::group_start(&tid, &name, &avatar, video, member_ids.as_deref()).await
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
         if let Err(e) = res {
+            crate::app::profile_actions::release_media_lock_bg();
             store.update(cx, |s, cx| {
                 s.group_call = None;
                 s.emit_active_call_window(cx);

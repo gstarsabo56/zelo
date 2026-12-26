@@ -14,6 +14,7 @@ pub mod group_engine;
 pub mod group_media;
 pub mod live;
 pub mod media;
+pub mod profile;
 pub mod rich;
 pub mod rtf;
 pub mod screen_portal;

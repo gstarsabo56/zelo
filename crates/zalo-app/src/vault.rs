@@ -179,8 +179,11 @@ pub fn try_load_or_create_master_key() -> Result<[u8; 32], String> {
                 return Ok(k);
             }
         }
-        let entry =
-            keyring::Entry::new(KEYRING_SERVICE, MASTER_KEY_USER).map_err(|e| e.to_string())?;
+        let user = crate::profile::keyring_user_for_profile(
+            MASTER_KEY_USER,
+            crate::profile::active_profile_id(),
+        );
+        let entry = keyring::Entry::new(KEYRING_SERVICE, &user).map_err(|e| e.to_string())?;
         let key = load_or_create_master_key_with(
             || match entry.get_password() {
                 Ok(hex) => Ok(Some(hex)),
@@ -194,6 +197,22 @@ pub fn try_load_or_create_master_key() -> Result<[u8; 32], String> {
         }
         record_keyring_unavailable(None);
         Ok(key)
+    }
+}
+
+/// Xoá `master_key` của một hồ sơ trong OS Keyring (dùng khi người dùng xoá hồ sơ phụ).
+/// Trong `#[cfg(test)]` không bao giờ chạm OS Keyring thật.
+pub fn clear_master_key_for_profile(profile_id: &str) {
+    #[cfg(test)]
+    {
+        let _ = profile_id;
+    }
+    #[cfg(not(test))]
+    {
+        let user = crate::profile::keyring_user_for_profile(MASTER_KEY_USER, profile_id);
+        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &user) {
+            let _ = entry.delete_credential();
+        }
     }
 }
 

@@ -819,16 +819,32 @@ pub fn load_me(store: Entity<AppStore>, cx: &mut App) {
     }
     cx.spawn(async move |cx: &mut AsyncApp| {
         if let Ok(me) = spawn_bg(async move { api::own_profile().await }).await {
-            store.update(cx, |s, cx| {
+            let sync_info = store.update(cx, |s, cx| {
                 if !s.logged_in || s.session_gen != sess_gen {
-                    return;
+                    return None;
                 }
                 if !me.uid.is_empty() && s.my_uid.is_empty() {
                     s.my_uid = me.uid.clone();
                 }
+                let uid = if !me.uid.is_empty() {
+                    me.uid.clone()
+                } else {
+                    s.my_uid.clone()
+                };
+                let name = me.name.clone();
+                let avatar = (!me.avatar.trim().is_empty()).then(|| me.avatar.clone());
                 s.me = me;
                 cx.notify();
+                Some((uid, name, avatar))
             });
+            if let Some((uid, name, avatar)) = sync_info {
+                let st = store.clone();
+                cx.update(|cx| {
+                    crate::app::profile_actions::sync_active_profile_identity_async(
+                        st, uid, name, avatar, cx,
+                    );
+                });
+            }
         }
     })
     .detach();
@@ -893,20 +909,36 @@ pub fn upload_own_avatar_now(
         .await;
         match res {
             Ok(Ok(fresh)) => {
-                store.update(cx, |s, cx| {
+                let sync_info = store.update(cx, |s, cx| {
                     if !s.logged_in || s.session_gen != sess_gen {
-                        return;
+                        return None;
                     }
                     let lang = s.lang();
                     if !fresh.uid.is_empty() || !fresh.avatar.is_empty() {
                         s.me = fresh;
                     }
+                    let uid = if !s.me.uid.is_empty() {
+                        s.me.uid.clone()
+                    } else {
+                        s.my_uid.clone()
+                    };
+                    let name = s.me.name.clone();
+                    let avatar = (!s.me.avatar.trim().is_empty()).then(|| s.me.avatar.clone());
                     s.show_toast(
                         t(lang, "Đã cập nhật ảnh đại diện", "Profile photo updated"),
                         false,
                         cx,
                     );
+                    Some((uid, name, avatar))
                 });
+                if let Some((uid, name, avatar)) = sync_info {
+                    let st = store.clone();
+                    cx.update(|cx| {
+                        crate::app::profile_actions::sync_active_profile_identity_async(
+                            st, uid, name, avatar, cx,
+                        );
+                    });
+                }
             }
             Ok(Err(e)) => toast_async_if_sess(&store, sess_gen, e, true, cx),
             Err(e) => toast_async_if_sess(&store, sess_gen, e.to_string(), true, cx),

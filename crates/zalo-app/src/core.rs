@@ -735,40 +735,11 @@ pub fn data_dir_from(
 }
 
 pub fn default_data_dir() -> Result<PathBuf, String> {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(p) = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("LOCALAPPDATA"))
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
-        {
-            return Ok(p.join("me.zalo.lite.unofficial"));
-        }
-        if let Some(h) = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
-        {
-            return Ok(h
-                .join("AppData")
-                .join("Roaming")
-                .join("me.zalo.lite.unofficial"));
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(h) = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
-        {
-            return Ok(h
-                .join("Library")
-                .join("Application Support")
-                .join("me.zalo.lite.unofficial"));
-        }
-    }
-    let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    data_dir_from(xdg, home)
+    let base = crate::profile::base_data_dir()?;
+    Ok(crate::profile::profile_data_dir(
+        &base,
+        crate::profile::active_profile_id(),
+    ))
 }
 
 #[cfg(test)]

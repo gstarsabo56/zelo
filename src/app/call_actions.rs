@@ -165,6 +165,19 @@ pub fn start_group_call(
         return;
     };
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                if !s.logged_in || s.session_gen != sess_gen {
+                    return;
+                }
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                s.group_call = None;
+                s.emit_incoming_call_window(cx);
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res = spawn_bg(async move {
             api::group_start(&tid, &name, &avatar, video, member_ids.as_deref()).await
         })
@@ -172,6 +185,7 @@ pub fn start_group_call(
         match res {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => {
+                crate::app::profile_actions::release_media_lock_bg();
                 store.update(cx, |s, cx| {
                     if !s.logged_in || s.session_gen != sess_gen {
                         return;
@@ -183,6 +197,7 @@ pub fn start_group_call(
                 });
             }
             Err(e) => {
+                crate::app::profile_actions::release_media_lock_bg();
                 store.update(cx, |s, cx| {
                     if !s.logged_in || s.session_gen != sess_gen {
                         return;
@@ -217,8 +232,24 @@ pub fn group_accept(store: Entity<AppStore>, cx: &mut App) {
         return;
     };
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                if !s.logged_in || s.session_gen != sess_gen {
+                    return;
+                }
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                if let Some(g) = s.group_call.as_mut() {
+                    g.state = "incoming".into();
+                }
+                s.emit_incoming_call_window(cx);
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res = spawn_bg(async move { api::group_accept(&id).await }).await;
         if let Ok(Err(e)) = res {
+            crate::app::profile_actions::release_media_lock_bg();
             store.update(cx, |s, cx| {
                 if s.logged_in && s.session_gen == sess_gen {
                     s.show_toast(e, true, cx);
@@ -251,6 +282,7 @@ pub fn group_decline(store: Entity<AppStore>, cx: &mut App) {
 pub fn group_hangup(store: Entity<AppStore>, cx: &mut App) {
     system::sound::stop_ringtone_loop();
     system::notification::close_incoming_call_notification();
+    crate::app::profile_actions::release_media_lock_bg();
     store.update(cx, |s, cx| {
         s.group_call = None;
         s.emit_incoming_call_window(cx);
@@ -504,11 +536,21 @@ pub fn group_rejoin_call(
         return;
     }
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                if s.logged_in && s.session_gen == sess_gen {
+                    let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                    s.show_toast(msg, true, cx);
+                }
+            });
+            return;
+        }
         let res = spawn_bg(async move {
             api::group_rejoin(&call_id, &group_id, &host_id, &name, &avatar, video).await
         })
         .await;
         if let Ok(Err(e)) = res {
+            crate::app::profile_actions::release_media_lock_bg();
             store.update(cx, |s, cx| {
                 if s.logged_in && s.session_gen == sess_gen {
                     s.show_toast(e, true, cx);
@@ -652,6 +694,19 @@ pub fn start_call_with_peer(
     };
 
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                if !s.logged_in || s.session_gen != sess_gen {
+                    return;
+                }
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                s.call_state = None;
+                s.emit_incoming_call_window(cx);
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res = spawn_bg(async move { api::call_invite(&peer_uid, video).await }).await;
         match res {
             Ok(Ok(v)) => {
@@ -689,6 +744,7 @@ fn end_call_with_error_async(
     error: String,
     cx: &mut AsyncApp,
 ) {
+    crate::app::profile_actions::release_media_lock_bg();
     let valid = store.update(cx, |s, cx| {
         if !s.logged_in || s.session_gen != sess_gen {
             return false;
@@ -755,6 +811,21 @@ pub fn call_accept_opts(store: Entity<AppStore>, cam_start_off: bool, cx: &mut A
         return;
     };
     cx.spawn(async move |cx: &mut AsyncApp| {
+        if let Err(owner) = crate::app::profile_actions::try_acquire_media_lock_bg().await {
+            store.update(cx, |s, cx| {
+                if !s.logged_in || s.session_gen != sess_gen {
+                    return;
+                }
+                let msg = crate::app::profile_actions::media_lock_conflict_message(s.lang(), &owner);
+                if let Some(c) = s.call_state.as_mut() {
+                    c.state = "incoming".into();
+                }
+                s.emit_incoming_call_window(cx);
+                s.emit_active_call_window(cx);
+                s.show_toast(msg, true, cx);
+            });
+            return;
+        }
         let res =
             spawn_bg(async move { api::call_accept_with_options(&call_id, cam_start_off).await })
                 .await;
@@ -951,6 +1022,7 @@ pub fn call_decline_with_reply(store: Entity<AppStore>, message: String, cx: &mu
 pub fn call_hangup(store: Entity<AppStore>, cx: &mut App) {
     system::sound::stop_ringtone_loop();
     system::notification::close_incoming_call_notification();
+    crate::app::profile_actions::release_media_lock_bg();
     let prepared = store.update(cx, |s, cx| {
         if !s.logged_in {
             return None;

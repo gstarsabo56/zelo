@@ -308,7 +308,8 @@ impl RootShell {
                 | AppEvent::FocusChatSearch
                 | AppEvent::FocusGlobalSearch
                 | AppEvent::LightboxRunOcr
-                | AppEvent::StartScreenshotCapture { .. } => {}
+                | AppEvent::StartScreenshotCapture { .. }
+                | AppEvent::TrayEvent(_) => {}
             },
         ));
 
@@ -1733,18 +1734,28 @@ impl Render for RootShell {
             theme::sync_gpui_component_theme(&theme_name, Some(window), cx);
         }
 
+        let base_window_title = crate::system::tray::window_title(0);
         if self.store.read(cx).app_lock.mode != crate::app::app_lock::Mode::Ready {
-            if self.last_window_title != "Zalux" {
-                self.last_window_title = "Zalux".to_string();
-                window.set_window_title("Zalux");
+            if self.last_window_title != base_window_title {
+                self.last_window_title = base_window_title.clone();
+                window.set_window_title(&base_window_title);
             }
             return app_lock::render(&self.store, &self.focus_handle, window, cx);
         }
 
-        let title = if logged_in && !me_name.is_empty() {
-            format!("Zalux - {me_name}")
+        let title = if zalo_app::profile::is_default_profile() {
+            if logged_in && !me_name.is_empty() {
+                format!("Zalux - {me_name}")
+            } else {
+                base_window_title
+            }
+        } else if logged_in
+            && !me_name.is_empty()
+            && me_name != zalo_app::profile::active_profile_label()
+        {
+            format!("{base_window_title} ({me_name})")
         } else {
-            "Zalux".to_string()
+            base_window_title
         };
         if title != self.last_window_title {
             self.last_window_title = title.clone();

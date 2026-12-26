@@ -37,12 +37,38 @@ gpui::actions!(
         AppQuit,
         QuitNow,
         OpenSettings,
+        ManageAccounts,
+        AddNewAccount,
         CloseActiveWindow,
         MinimizeActiveWindow,
         ZoomActiveWindow,
         ToggleActiveWindowFullScreen
     ]
 );
+
+/// Đọc cờ `--profile <id>` hoặc `--profile=<id>` từ danh sách tham số dòng lệnh.
+fn parse_cli_profile_arg<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut it = args.into_iter().skip(1);
+    while let Some(arg) = it.next() {
+        let s = arg.as_ref();
+        if let Some(val) = s.strip_prefix("--profile=") {
+            if !val.trim().is_empty() {
+                return Some(val.to_string());
+            }
+        } else if s == "--profile" {
+            if let Some(next) = it.next() {
+                if !next.as_ref().trim().is_empty() {
+                    return Some(next.as_ref().to_string());
+                }
+            }
+        }
+    }
+    None
+}
 
 fn detect_display_hz(cx: &App) -> u32 {
     cx.primary_display()
@@ -109,10 +135,20 @@ fn open_main_window(
     } else {
         WindowBounds::Windowed(bounds)
     };
-    let initial_title = if logged_in && !me_name.is_empty() {
-        format!("Zalux - {me_name}")
+    let initial_title = if zalo_app::profile::is_default_profile() {
+        if logged_in && !me_name.is_empty() {
+            format!("Zalux - {me_name}")
+        } else {
+            "Zalux".to_string()
+        }
     } else {
-        "Zalux".to_string()
+        let base = system::tray::window_title(0);
+        if logged_in && !me_name.is_empty() && me_name != zalo_app::profile::active_profile_label()
+        {
+            format!("{base} ({me_name})")
+        } else {
+            base
+        }
     };
 
     let opts = WindowOptions {
@@ -702,6 +738,12 @@ fn configure_safe_stdio_log_windows() {
 }
 
 fn main() {
+    // Khởi tạo hồ sơ hoạt động (`--profile <id>` / `--profile=<id>`) TRƯỚC mọi thao tác
+    // đọc log, single_instance, window_state hay api để cô lập 100% đường dẫn & keyring.
+    let cli_profile = parse_cli_profile_arg(std::env::args());
+    let _active_profile = zalo_app::profile::init_active_profile(cli_profile.as_deref());
+    zalo_app::profile::refresh_active_profile_label_from_disk();
+
     // Chế độ kiểm tra API liên tục không cần mở GUI (`--api-check` / `--api-watch [giây]`
     // hoặc `ZALUX_API_CHECK=1` / `ZALUX_API_WATCH=60`).
     if let Some(watch_secs) = selftest::cli_api_check_mode() {
@@ -906,6 +948,11 @@ fn main() {
                         OsAction::SelectAll,
                     ),
                 ]),
+                Menu::new("Accounts").items([
+                    MenuItem::action("New Account Window", AddNewAccount),
+                    MenuItem::separator(),
+                    MenuItem::action("Manage Accounts…", ManageAccounts),
+                ]),
                 Menu::new("Window").items([
                     MenuItem::action("Minimize", MinimizeActiveWindow),
                     MenuItem::action("Zoom", ZoomActiveWindow),
@@ -927,6 +974,28 @@ fn main() {
             let store_settings = store.clone();
             cx.on_action(move |_: &OpenSettings, cx| {
                 app::toggle_settings_modal(&store_settings, cx);
+            });
+            let store_add_account = store.clone();
+            cx.on_action(move |_: &AddNewAccount, cx| {
+                app::profile_actions::create_and_launch_profile_async(
+                    store_add_account.clone(),
+                    None,
+                    cx,
+                );
+            });
+            let store_manage_accounts = store.clone();
+            cx.on_action(move |_: &ManageAccounts, cx| {
+                store_manage_accounts.update(cx, |s, cx| {
+                    if s.logged_in && !s.app_lock.locked() {
+                        s.close_overlay_modals();
+                        s.profile_modal_open = true;
+                    } else {
+                        s.settings_open = true;
+                    }
+                    cx.emit(app::AppEvent::FocusMainWindow);
+                    cx.notify();
+                });
+                app::profile_actions::refresh_profiles_async(store_manage_accounts.clone(), cx);
             });
             cx.on_action(move |_: &MinimizeActiveWindow, cx| {
                 if let Some(win) = cx.active_window() {
@@ -967,6 +1036,28 @@ fn main() {
             let store_settings = store.clone();
             cx.on_action(move |_: &OpenSettings, cx| {
                 app::toggle_settings_modal(&store_settings, cx);
+            });
+            let store_add_account = store.clone();
+            cx.on_action(move |_: &AddNewAccount, cx| {
+                app::profile_actions::create_and_launch_profile_async(
+                    store_add_account.clone(),
+                    None,
+                    cx,
+                );
+            });
+            let store_manage_accounts = store.clone();
+            cx.on_action(move |_: &ManageAccounts, cx| {
+                store_manage_accounts.update(cx, |s, cx| {
+                    if s.logged_in && !s.app_lock.locked() {
+                        s.close_overlay_modals();
+                        s.profile_modal_open = true;
+                    } else {
+                        s.settings_open = true;
+                    }
+                    cx.emit(app::AppEvent::FocusMainWindow);
+                    cx.notify();
+                });
+                app::profile_actions::refresh_profiles_async(store_manage_accounts.clone(), cx);
             });
             cx.on_action(move |_: &ToggleActiveWindowFullScreen, cx| {
                 if let Some(win) = cx.active_window() {
@@ -1111,6 +1202,7 @@ fn main() {
                         });
                     }
                     let had_sync = api::force_stop_sync_now();
+                    zalo_app::profile::release_media_lock();
                     system::mark_quitting();
                     for win in cx.windows() {
                         let _ = win.update(cx, |_, window, _| window.remove_window());
@@ -1374,6 +1466,22 @@ fn main() {
                     })
                     .detach();
                 }
+                app::AppEvent::TrayEvent(tray_ev) => match tray_ev {
+                    system::tray::TrayEvent::OpenProfile(profile_id) => {
+                        app::profile_actions::launch_or_focus_profile_async(
+                            store.clone(),
+                            profile_id.clone(),
+                            cx,
+                        );
+                    }
+                    system::tray::TrayEvent::CreateNewProfile => {
+                        app::profile_actions::create_and_launch_profile_async(
+                            store.clone(),
+                            None,
+                            cx,
+                        );
+                    }
+                },
                 _ => {}
             })
             .detach();
@@ -1381,6 +1489,7 @@ fn main() {
 
         // Khởi chạy event pump WS/Sync/Call/System + refresh định kỳ + kiểm tra cập nhật nền + khôi phục phiên.
         app::events::start_event_pump(store.clone(), cx);
+        app::profile_actions::refresh_profiles_async(store.clone(), cx);
         app::events::start_periodic_refresh(store.clone(), cx);
         app::updater_actions::start_background_update_check(store.clone(), cx);
         ui::app_lock::start(store.clone(), cx);
@@ -1413,6 +1522,7 @@ fn main() {
                         && system::SystemManager::tray_available());
                 if cx.windows().is_empty() && (system::is_quitting() || !keep_in_tray) {
                     let had_sync = api::force_stop_sync_now();
+                    zalo_app::profile::release_media_lock();
                     system::mark_quitting();
                     if had_sync {
                         cx.spawn(async move |cx: &mut AsyncApp| {
@@ -1560,4 +1670,20 @@ mod stdio_log_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn parse_cli_profile_arg_supports_both_forms() {
+    assert_eq!(parse_cli_profile_arg(["zalux-r"]), None);
+    assert_eq!(
+        parse_cli_profile_arg(["zalux-r", "--profile", "profile-2"]),
+        Some("profile-2".to_string())
+    );
+    assert_eq!(
+        parse_cli_profile_arg(["zalux-r", "--profile=Work_3"]),
+        Some("Work_3".to_string())
+    );
+    assert_eq!(parse_cli_profile_arg(["zalux-r", "--profile"]), None);
+    assert_eq!(parse_cli_profile_arg(["zalux-r", "--profile="]), None);
 }

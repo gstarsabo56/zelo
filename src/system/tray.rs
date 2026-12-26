@@ -76,6 +76,29 @@ pub enum ShellAction {
     Quit,
 }
 
+/// Sự kiện đa hồ sơ phát ra từ menu khay hệ thống (Linux SNI / Windows Win32).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrayEvent {
+    OpenProfile(String),
+    CreateNewProfile,
+}
+
+/// Giải mã payload `system-event` từ khay hệ thống thành [`TrayEvent`] nếu khớp.
+pub fn parse_tray_event(payload: &serde_json::Value) -> Option<TrayEvent> {
+    match payload.get("action").and_then(|x| x.as_str()) {
+        Some("open-profile") => {
+            let id = payload
+                .get("profile_id")
+                .and_then(|x| x.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            Some(TrayEvent::OpenProfile(id.to_string()))
+        }
+        Some("create-new-profile") => Some(TrayEvent::CreateNewProfile),
+        _ => None,
+    }
+}
+
 pub fn set_unread(total: i64) {
     let clamped = total.max(0);
     if BADGE_TOTAL.swap(clamped, Ordering::SeqCst) != clamped {
@@ -117,11 +140,52 @@ pub fn badge_label(count: i64) -> String {
     }
 }
 
-pub fn window_title(count: i64) -> String {
-    if count <= 0 {
+pub fn window_title_for_profile(count: i64, profile_id: &str, profile_label: &str) -> String {
+    let base = if profile_id == zalo_app::profile::DEFAULT_PROFILE_ID {
         TRAY_TITLE.to_string()
     } else {
-        format!("({count}) {TRAY_TITLE}")
+        let lbl = profile_label.trim();
+        let shown = if lbl.is_empty() { profile_id } else { lbl };
+        format!("{TRAY_TITLE} — {shown}")
+    };
+    if count <= 0 {
+        base
+    } else {
+        format!("({count}) {base}")
+    }
+}
+
+pub fn window_title(count: i64) -> String {
+    window_title_for_profile(
+        count,
+        zalo_app::profile::active_profile_id(),
+        &zalo_app::profile::active_profile_label(),
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn tray_profile_menu_label(
+    p: &zalo_app::profile::ProfileMeta,
+    is_current: bool,
+    is_running: bool,
+    lang: crate::i18n::Lang,
+) -> String {
+    let name_part = match p.last_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) if n != p.label => format!("{} ({n})", p.label),
+        _ => p.label.clone(),
+    };
+    if is_current {
+        format!(
+            "{name_part} — {}",
+            crate::i18n::t(lang, "Đang dùng", "Current")
+        )
+    } else if is_running {
+        format!(
+            "{name_part} — {}",
+            crate::i18n::t(lang, "Đang mở", "Running")
+        )
+    } else {
+        name_part
     }
 }
 
@@ -444,7 +508,12 @@ mod platform {
 
     impl ksni::Tray for ZaluxTray {
         fn id(&self) -> String {
-            "zalux-r".to_string()
+            let pid = zalo_app::profile::active_profile_id();
+            if pid == zalo_app::profile::DEFAULT_PROFILE_ID {
+                "zalux-r".to_string()
+            } else {
+                format!("zalux-r-{pid}")
+            }
         }
 
         fn title(&self) -> String {
@@ -485,12 +554,53 @@ mod platform {
             use ksni::menu::*;
             let settings = window_state::settings();
             let lang = Lang::from_code(&settings.lang);
+
+            let profiles = zalo_app::profile::list_profiles();
+            let active_id = zalo_app::profile::active_profile_id();
+            let mut account_items: Vec<ksni::MenuItem<Self>> = Vec::new();
+            for p in &profiles {
+                let is_current = p.id == active_id;
+                let is_running = is_current
+                    || crate::system::single_instance::is_profile_running(&p.id);
+                let item_label = super::tray_profile_menu_label(p, is_current, is_running, lang);
+                let pid = p.id.clone();
+                account_items.push(
+                    StandardItem {
+                        label: item_label,
+                        activate: Box::new(move |this: &mut Self| {
+                            this.emit(json!({ "action": "open-profile", "profile_id": pid }));
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            if profiles.len() < zalo_app::profile::MAX_PROFILES {
+                account_items.push(MenuItem::Separator);
+                account_items.push(
+                    StandardItem {
+                        label: t(lang, "Thêm tài khoản mới...", "Add new account...").to_string(),
+                        activate: Box::new(|this: &mut Self| {
+                            this.emit(json!({ "action": "create-new-profile" }));
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+
             vec![
                 StandardItem {
                     label: t(lang, "Mở Zalux", "Open Zalux").to_string(),
                     activate: Box::new(|this: &mut Self| {
                         this.emit(json!({ "action": "show-main" }));
                     }),
+                    ..Default::default()
+                }
+                .into(),
+                SubMenu {
+                    label: t(lang, "Tài khoản", "Accounts").to_string(),
+                    submenu: account_items,
                     ..Default::default()
                 }
                 .into(),
@@ -585,10 +695,10 @@ mod platform {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, HICON,
-        HWND_MESSAGE, ICONINFO, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-        RegisterClassW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_DESTROY,
-        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW,
+        HWND_MESSAGE, ICONINFO, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
+        TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+        WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW,
     };
 
     use super::{
@@ -605,6 +715,8 @@ mod platform {
     const CMD_SHOW_MAIN: usize = 1001;
     const CMD_SETTINGS: usize = 1002;
     const CMD_QUIT: usize = 1003;
+    const CMD_PROFILE_BASE: usize = 2000;
+    const CMD_CREATE_PROFILE: usize = 2100;
 
     /// Cỡ icon tray chuẩn của hệ thống theo DPI hiện hành (`SM_CXSMICON` — 16px
     /// logical nhân DPI scale). Cấp đúng cỡ này cho `Shell_NotifyIconW` thay vì
@@ -830,10 +942,32 @@ mod platform {
             return;
         }
         let lbl_open = wide_nul(t(lang, "Mở Zalux", "Open Zalux"));
+        let lbl_accounts = wide_nul(t(lang, "Tài khoản", "Accounts"));
         let lbl_settings = wide_nul(t(lang, "Cài đặt", "Settings"));
         let lbl_quit = wide_nul(t(lang, "Thoát", "Quit"));
 
         AppendMenuW(hmenu, MF_STRING, CMD_SHOW_MAIN, lbl_open.as_ptr());
+
+        let profiles = zalo_app::profile::list_profiles();
+        let active_id = zalo_app::profile::active_profile_id();
+        let hsub = CreatePopupMenu();
+        if !hsub.is_null() {
+            for (idx, p) in profiles.iter().enumerate() {
+                let is_current = p.id == active_id;
+                let is_running = is_current
+                    || crate::system::single_instance::is_profile_running(&p.id);
+                let item_lbl =
+                    wide_nul(&super::tray_profile_menu_label(p, is_current, is_running, lang));
+                AppendMenuW(hsub, MF_STRING, CMD_PROFILE_BASE + idx, item_lbl.as_ptr());
+            }
+            if profiles.len() < zalo_app::profile::MAX_PROFILES {
+                AppendMenuW(hsub, MF_SEPARATOR, 0, ptr::null());
+                let lbl_add = wide_nul(t(lang, "Thêm tài khoản mới...", "Add new account..."));
+                AppendMenuW(hsub, MF_STRING, CMD_CREATE_PROFILE, lbl_add.as_ptr());
+            }
+            AppendMenuW(hmenu, MF_POPUP, hsub as usize, lbl_accounts.as_ptr());
+        }
+
         AppendMenuW(hmenu, MF_STRING, CMD_SETTINGS, lbl_settings.as_ptr());
         AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(hmenu, MF_STRING, CMD_QUIT, lbl_quit.as_ptr());
@@ -856,6 +990,11 @@ mod platform {
         match cmd {
             CMD_SHOW_MAIN => emit_action(json!({ "action": "show-main" })),
             CMD_SETTINGS => emit_action(json!({ "action": "open-settings" })),
+            CMD_CREATE_PROFILE => emit_action(json!({ "action": "create-new-profile" })),
+            c if c >= CMD_PROFILE_BASE && c < CMD_PROFILE_BASE + profiles.len() => {
+                let pid = profiles[c - CMD_PROFILE_BASE].id.clone();
+                emit_action(json!({ "action": "open-profile", "profile_id": pid }));
+            }
             CMD_QUIT => {
                 crate::system::mark_quitting();
                 emit_action(json!({ "action": "quit" }));
@@ -1045,6 +1184,33 @@ mod tests {
     fn window_title_with_badge() {
         assert_eq!(window_title(0), "Zalux");
         assert_eq!(window_title(3), "(3) Zalux");
+        assert_eq!(
+            window_title_for_profile(0, "profile-2", "Công việc"),
+            "Zalux — Công việc"
+        );
+        assert_eq!(
+            window_title_for_profile(5, "profile-2", "Công việc"),
+            "(5) Zalux — Công việc"
+        );
+    }
+
+    #[test]
+    fn parse_tray_event_handles_profile_actions() {
+        assert_eq!(
+            parse_tray_event(&serde_json::json!({
+                "action": "open-profile",
+                "profile_id": "profile-2"
+            })),
+            Some(TrayEvent::OpenProfile("profile-2".to_string()))
+        );
+        assert_eq!(
+            parse_tray_event(&serde_json::json!({ "action": "create-new-profile" })),
+            Some(TrayEvent::CreateNewProfile)
+        );
+        assert_eq!(
+            parse_tray_event(&serde_json::json!({ "action": "show-main" })),
+            None
+        );
     }
 
     fn blank(size: usize) -> Vec<u8> {

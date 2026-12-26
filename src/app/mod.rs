@@ -11,6 +11,7 @@ pub mod media_actions;
 pub mod media_cache;
 pub mod ocr_actions;
 pub mod outbox_actions;
+pub mod profile_actions;
 pub mod screenshot_actions;
 pub mod screenshot_raster;
 pub mod social_actions;

@@ -18,9 +18,9 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::api;
-use crate::app::{AppStore, call_actions, social_actions, spawn_bg};
+use crate::app::{AppStore, call_actions, profile_actions, social_actions, spawn_bg};
 use crate::i18n::t;
-use crate::ui::common::{action_btn, modal_backdrop, modal_header, render_avatar};
+use crate::ui::common::{action_btn, modal_backdrop, modal_header, pill_badge, render_avatar};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::theme::{Palette, hexa, palette};
 
@@ -386,8 +386,14 @@ impl ProfileModalView {
         });
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |this, store, cx| {
-            if !store.read(cx).profile_modal_open {
+        let mut was_open = store.read(cx).profile_modal_open;
+        subs.push(cx.observe(&store, move |this, store, cx| {
+            let is_open = store.read(cx).profile_modal_open;
+            if is_open && !was_open {
+                profile_actions::refresh_profiles_async(store.clone(), cx);
+            }
+            was_open = is_open;
+            if !is_open {
                 this.synced_open = false;
                 this.last_synced_uid.clear();
                 this.last_synced_name.clear();
@@ -603,7 +609,7 @@ impl Render for ProfileModalView {
         }
         self.sync_from_store_if_opened(window, cx);
 
-        let (lang, pal, me, avatar, uid) = {
+        let (lang, pal, me, avatar, uid, profiles, running_ids, active_profile_id) = {
             let s = self.store.read(cx);
             let avatar = if s.me.avatar.is_empty() {
                 s.qr_avatar.clone()
@@ -621,8 +627,226 @@ impl Render for ProfileModalView {
                 s.me.clone(),
                 avatar,
                 uid,
+                s.profiles.clone(),
+                s.running_profile_ids.clone(),
+                s.active_profile_id.clone(),
             )
         };
+        let display_profiles: Vec<zalo_app::profile::ProfileMeta> = if profiles.is_empty() {
+            vec![zalo_app::profile::ProfileMeta {
+                id: active_profile_id.clone(),
+                label: zalo_app::profile::active_profile_label(),
+                last_uid: (!uid.is_empty()).then(|| uid.clone()),
+                last_name: (!me.name.trim().is_empty()).then(|| me.name.clone()),
+                last_avatar: (!avatar.is_empty()).then(|| avatar.clone()),
+                created_at_ms: 0,
+            }]
+        } else {
+            profiles
+        };
+        let mut profiles_list = div()
+            .w_full()
+            .rounded(px(12.0))
+            .bg(pal.surface2)
+            .border_1()
+            .border_color(pal.border)
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        for (idx, p) in display_profiles.iter().enumerate() {
+            let is_active = p.id == active_profile_id;
+            let is_running = is_active || running_ids.contains(&p.id);
+            let acct_sub = p
+                .last_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    (is_active && !me.name.trim().is_empty()).then(|| me.name.clone())
+                })
+                .unwrap_or_else(|| t(lang, "Chưa đăng nhập", "Not signed in").to_string());
+            let status_el = if is_active {
+                pill_badge(
+                    t(lang, "Đang dùng", "Current"),
+                    pal.accent_soft,
+                    pal.accent_fg,
+                )
+            } else if is_running {
+                pill_badge(
+                    t(lang, "Đang mở", "Running"),
+                    hexa(0x22c55e, if pal.is_dark { 0.18 } else { 0.12 }),
+                    pal.green,
+                )
+            } else {
+                pill_badge(t(lang, "Chưa mở", "Closed"), pal.surface3, pal.muted)
+            };
+
+            let mut row = div()
+                .id(("profile-slot-row", idx))
+                .w_full()
+                .px(px(12.0))
+                .py(px(8.0))
+                .when(idx > 0, |d| d.border_t_1().border_color(pal.line_soft))
+                .flex()
+                .items_center()
+                .gap(px(9.0))
+                .child(
+                    div()
+                        .size(px(28.0))
+                        .rounded_full()
+                        .bg(if is_active {
+                            pal.accent_soft
+                        } else {
+                            pal.surface3
+                        })
+                        .border_1()
+                        .border_color(if is_active {
+                            pal.accent_border
+                        } else {
+                            pal.border
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(icon(
+                            IconKind::Users,
+                            13.5,
+                            if is_active { pal.accent_fg } else { pal.muted },
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.text)
+                                .truncate()
+                                .child(p.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(pal.muted)
+                                .truncate()
+                                .child(acct_sub),
+                        ),
+                )
+                .child(status_el);
+
+            if !is_active {
+                let st_launch = self.store.clone();
+                let pid = p.id.clone();
+                let btn_lbl = if is_running {
+                    t(lang, "Chuyển", "Switch")
+                } else {
+                    t(lang, "Mở", "Open")
+                };
+                row = row.child(
+                    div()
+                        .id(("profile-slot-open", idx))
+                        .px(px(9.0))
+                        .py(px(4.5))
+                        .rounded(px(7.0))
+                        .bg(pal.surface)
+                        .border_1()
+                        .border_color(pal.border_strong)
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text)
+                        .whitespace_nowrap()
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface3))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            profile_actions::launch_or_focus_profile_async(
+                                st_launch.clone(),
+                                pid.clone(),
+                                cx,
+                            );
+                        })
+                        .child(btn_lbl),
+                );
+            }
+            profiles_list = profiles_list.child(row);
+        }
+
+        let can_add_profile = display_profiles.len() < zalo_app::profile::MAX_PROFILES;
+        let st_add_profile = self.store.clone();
+        let profiles_section = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.muted)
+                                    .child(t(lang, "Tài khoản & Hồ sơ", "Accounts & Profiles")),
+                            )
+                            .child(pill_badge(
+                                format!(
+                                    "{}/{}",
+                                    display_profiles.len(),
+                                    zalo_app::profile::MAX_PROFILES
+                                ),
+                                pal.surface3,
+                                pal.muted,
+                            )),
+                    )
+                    .when(can_add_profile, |d| {
+                        d.child(
+                            div()
+                                .id("profile-add-account-btn")
+                                .px(px(9.0))
+                                .py(px(4.0))
+                                .rounded(px(7.0))
+                                .bg(pal.accent_soft)
+                                .border_1()
+                                .border_color(pal.accent_border)
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.accent_fg)
+                                .cursor_pointer()
+                                .hover(move |s| s.opacity(0.9))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    profile_actions::create_and_launch_profile_async(
+                                        st_add_profile.clone(),
+                                        None,
+                                        cx,
+                                    );
+                                })
+                                .child(icon(IconKind::UserPlus, 12.5, pal.accent_fg))
+                                .child(t(lang, "Thêm tài khoản", "Add account")),
+                        )
+                    }),
+            )
+            .child(profiles_list);
 
         let display_name = if me.name.trim().is_empty() {
             t(lang, "Tài khoản Zalo", "Zalo Account").to_string()
@@ -936,6 +1160,8 @@ impl Render for ProfileModalView {
                                     ),
                             ),
                     )
+                    // Multi-profile accounts section
+                    .child(profiles_section)
                     // Account & data quick actions
                     .child(
                         div()

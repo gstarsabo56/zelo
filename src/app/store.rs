@@ -358,6 +358,11 @@ pub struct AppStore {
     pub ocr_download: Option<crate::system::ocr::OcrDownloadProgress>,
     /// Tăng mỗi khi tải xong/xoá mô hình để Settings và Lightbox tự refresh.
     pub ocr_model_rev: u64,
+
+    // --- Đa hồ sơ tài khoản (Milestone 6A) ---
+    pub profiles: Vec<zalo_app::profile::ProfileMeta>,
+    pub running_profile_ids: HashSet<String>,
+    pub active_profile_id: String,
 }
 
 impl EventEmitter<AppEvent> for AppStore {}
@@ -637,6 +642,13 @@ impl AppStore {
             screenshot_seq: 0,
             ocr_download: None,
             ocr_model_rev: 0,
+            profiles: Vec::new(),
+            running_profile_ids: {
+                let mut set = HashSet::new();
+                set.insert(zalo_app::profile::active_profile_id().to_string());
+                set
+            },
+            active_profile_id: zalo_app::profile::active_profile_id().to_string(),
         }
     }
 
