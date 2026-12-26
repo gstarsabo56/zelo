@@ -3198,7 +3198,6 @@ impl Render for ComposerView {
             send_on_enter,
             is_group,
             send_locked,
-            group_members,
             reply_to,
         ) = {
             let s = self.store.read(cx);
@@ -3216,7 +3215,6 @@ impl Render for ComposerView {
                 s.shell_settings.send_on_enter,
                 grp,
                 s.is_active_group_send_locked(),
-                s.group_info.members.clone(),
                 s.reply_to.clone(),
             )
         };
@@ -3266,9 +3264,12 @@ impl Render for ComposerView {
         }
         let can_send = !draft.trim().is_empty() || !pending_att.is_empty();
 
-        let mention_aliases = self.store.read(cx).user_aliases.clone();
-        let mention_ctx =
-            compute_mention_candidates(&draft, is_group, &group_members, &mention_aliases);
+        let mention_ctx = if is_group && draft.contains('@') {
+            let s = self.store.read(cx);
+            compute_mention_candidates(&draft, is_group, &s.group_info.members, &s.user_aliases)
+        } else {
+            None
+        };
         if let Some((at_pos, ref q, include_all, ref list)) = mention_ctx {
             let query_key = format!("{at_pos}:{q}");
             if self.mention_last_query != query_key {

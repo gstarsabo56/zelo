@@ -386,8 +386,18 @@ impl InfoPanelView {
         });
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |this, store, cx| {
-            let cur_tid = store.read(cx).active.clone().unwrap_or_default();
+        let mut was_active = {
+            let s = store.read(cx);
+            s.show_info && s.active.is_some()
+        };
+        subs.push(cx.observe(&store, move |this, store, cx| {
+            let (is_active, cur_tid) = {
+                let s = store.read(cx);
+                (
+                    s.show_info && s.active.is_some(),
+                    s.active.clone().unwrap_or_default(),
+                )
+            };
             if this.last_tid != cur_tid {
                 this.last_tid = cur_tid;
                 this.archive_tab = None;
@@ -404,7 +414,9 @@ impl InfoPanelView {
                 this.group_link.clear();
                 this.group_link_tid.clear();
             }
-            cx.notify();
+            if crate::ui::common::should_notify_gated(is_active, &mut was_active) {
+                cx.notify();
+            }
         }));
 
         // Đồng bộ input -> AppStore & hỗ trợ Enter submit

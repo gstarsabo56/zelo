@@ -208,6 +208,11 @@ impl RootShell {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
 
+        let hover_state = cx.new(|_| crate::app::store::ChatHoverState::default());
+        store.update(cx, |s, _| {
+            s.hover_state = Some(hover_state);
+        });
+
         let sidebar = cx.new(|cx| sidebar::SidebarView::new(store.clone(), window, cx));
         let chat = cx.new(|cx| chat::ChatPaneView::new(store.clone(), window, cx));
         let composer = cx.new(|cx| composer::ComposerView::new(store.clone(), window, cx, false));

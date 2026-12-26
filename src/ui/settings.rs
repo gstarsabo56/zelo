@@ -1227,15 +1227,27 @@ impl SettingsModalView {
         let primary_hex_input = cx.new(|cx| InputState::new(window, cx).placeholder("#0b7cff"));
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |this, store, cx| {
-            let stop_audio_tests = {
+        let mut was_active = {
+            let s = store.read(cx);
+            s.settings_open || s.sync_open
+        };
+        subs.push(cx.observe(&store, move |this, store, cx| {
+            let (is_active, settings_open, stop_audio_tests) = {
                 let s = store.read(cx);
-                !s.settings_open || s.call_state.is_some() || s.group_call.is_some()
+                (
+                    s.settings_open || s.sync_open,
+                    s.settings_open,
+                    !s.settings_open || s.call_state.is_some() || s.group_call.is_some(),
+                )
             };
+            let notify = crate::ui::common::should_notify_gated(is_active, &mut was_active);
+            if !notify {
+                return;
+            }
             if stop_audio_tests {
                 this.audio_call.stop_all_tests();
             }
-            if !store.read(cx).settings_open {
+            if !settings_open {
                 if this.playing_file.is_some() {
                     sound::stop_preview();
                     this.playing_file = None;

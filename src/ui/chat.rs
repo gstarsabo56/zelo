@@ -359,6 +359,12 @@ impl ChatPaneView {
         });
         subscriptions.push(sub_observe);
 
+        if let Some(hover_state) = store.read(cx).hover_state.clone() {
+            subscriptions.push(cx.observe(&hover_state, |_, _, cx| {
+                cx.notify();
+            }));
+        }
+
         Self {
             store,
             chat_search_input,
@@ -706,6 +712,11 @@ impl ChatPaneView {
             top_pad_bits: top_pad_px.to_bits(),
         };
         let entries_rebuilt = self.cached_entries_key != cache_key;
+        let prev_entries = if entries_rebuilt {
+            Some(self.cached_entries.clone())
+        } else {
+            None
+        };
         if entries_rebuilt {
             let rows = {
                 let s = self.store.read(cx);
@@ -801,7 +812,20 @@ impl ChatPaneView {
             }
         } else if total_entries != old_len {
             if self.list_state.is_following_tail() {
-                self.list_state.splice(0..old_len, total_entries);
+                let keep = old_len.saturating_sub(2);
+                let tail_append_only = !first_msg_id.is_empty()
+                    && first_msg_id == self.prev_first_msg_id
+                    && total_entries >= old_len
+                    && old_len > 0
+                    && prev_entries.as_deref().is_some_and(|prev| {
+                        prev.len() == old_len
+                            && prev.get(..keep) == self.cached_entries.get(..keep)
+                    });
+                if tail_append_only {
+                    self.list_state.splice(keep..old_len, total_entries - keep);
+                } else {
+                    self.list_state.splice(0..old_len, total_entries);
+                }
                 self.list_state.set_follow_mode(FollowMode::Tail);
                 self.list_state.scroll_to_end();
             } else if total_entries > old_len && old_len > 0 {

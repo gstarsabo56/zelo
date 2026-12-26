@@ -323,7 +323,13 @@ impl ContactsPaneView {
         });
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |_, _, cx| cx.notify()));
+        let mut was_active = store.read(cx).rail_tab == 1;
+        subs.push(cx.observe(&store, move |_, store, cx| {
+            let is_active = store.read(cx).rail_tab == 1;
+            if crate::ui::common::should_notify_gated(is_active, &mut was_active) {
+                cx.notify();
+            }
+        }));
         subs.push(cx.subscribe(&store, |this, _, event, _| {
             if matches!(event, crate::app::AppEvent::ZoomChanged) {
                 this.friends_list_state.remeasure();
@@ -2476,16 +2482,16 @@ impl CreateGroupModalView {
         });
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |this, store, cx| {
+        let mut was_active = store.read(cx).create_group_open;
+        subs.push(cx.observe(&store, move |this, store, cx| {
             let open = store.read(cx).create_group_open;
+            if !crate::ui::common::should_notify_gated(open, &mut was_active) {
+                return;
+            }
             if !open {
-                let was_open = this.was_open;
                 this.was_open = false;
                 this.selected.clear();
                 this.last_search_fold.clear();
-                if !was_open {
-                    return;
-                }
             }
             cx.notify();
         }));
@@ -3095,16 +3101,16 @@ impl InviteMembersModalView {
         });
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |this, store, cx| {
+        let mut was_active = store.read(cx).invite_group_open;
+        subs.push(cx.observe(&store, move |this, store, cx| {
             let open = store.read(cx).invite_group_open;
+            if !crate::ui::common::should_notify_gated(open, &mut was_active) {
+                return;
+            }
             if !open {
-                let was_open = this.was_open;
                 this.was_open = false;
                 this.selected.clear();
                 this.last_search_fold.clear();
-                if !was_open {
-                    return;
-                }
             }
             cx.notify();
         }));

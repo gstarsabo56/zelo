@@ -1413,21 +1413,19 @@ pub fn thread_name_from_db(tid: &str) -> Option<String> {
     core().db.conversation_name(tid)
 }
 
-pub fn is_thread_muted_in_db(tid: &str) -> bool {
-    let t = tid.trim();
+pub async fn is_thread_muted_in_db(tid: &str) -> bool {
+    let t = tid.trim().to_string();
     if t.is_empty() {
         return false;
     }
-    if core().db.server_muted_ids().contains(t) {
-        return true;
-    }
-    core()
-        .db
-        .conversations()
-        .into_iter()
-        .find(|c| c.id == t)
-        .map(|c| c.muted)
-        .unwrap_or(false)
+    tokio::task::spawn_blocking(move || {
+        if core().db.server_muted_ids().contains(&t) {
+            return true;
+        }
+        core().db.is_thread_muted(&t).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn parse_mentions_value(raw: &Value) -> Vec<MentionSpan> {
@@ -5938,11 +5936,10 @@ async fn load_notifications_inner(
             continue;
         }
         let tid = str_of(&ev, "thread_id");
-        let suppressed = threads
-            .iter()
-            .find(|t| t.id == tid)
-            .map(|t| t.hidden || (t.muted && kind != "reminder"))
-            .unwrap_or_else(|| kind != "reminder" && is_thread_muted_in_db(&tid));
+        let suppressed = match threads.iter().find(|t| t.id == tid) {
+            Some(t) => t.hidden || (t.muted && kind != "reminder"),
+            None => kind != "reminder" && is_thread_muted_in_db(&tid).await,
+        };
         if suppressed {
             continue;
         }
@@ -6115,8 +6112,10 @@ pub fn lightbox_window_bounds() -> Option<(f32, f32, f32, f32, bool)> {
 }
 
 pub fn save_lightbox_window_bounds(x: f32, y: f32, w: f32, h: f32, maximized: bool) {
-    let v = json!({"x": x, "y": y, "w": w, "h": h, "maximized": maximized});
-    core().db.set_setting("lightbox_window", &v.to_string());
+    let payload = json!({"x": x, "y": y, "w": w, "h": h, "maximized": maximized}).to_string();
+    crate::app::tokio_rt().spawn_blocking(move || {
+        core().db.set_setting("lightbox_window", &payload);
+    });
 }
 
 /// Thông tin nhóm xem trước từ link mời công khai (`/api/group/link/ginfo`, #122).

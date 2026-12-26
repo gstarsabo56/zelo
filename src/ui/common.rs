@@ -32,6 +32,17 @@ use crate::ui::theme::{Palette, hex, hexa};
 #[allow(unused_imports)]
 pub use crate::ui::media::{MediaKind, MediaSrc, media_src};
 
+/// Cổng kiểm soát `cx.observe(&store, ...)` cho các view/modal ẩn:
+/// trả `true` khi view đang mở (`is_active`) hoặc vừa chuyển từ mở sang đóng
+/// (`*was_active == true`) để view render đúng 1 nhịp dọn dẹp khi đóng, rồi
+/// bỏ qua hoàn toàn các lần `store.notify()` tiếp theo khi vẫn đang đóng.
+#[inline]
+pub fn should_notify_gated(is_active: bool, was_active: &mut bool) -> bool {
+    let should = is_active || *was_active;
+    *was_active = is_active;
+    should
+}
+
 /// Thanh cuộn dọc chuẩn đồng bộ sáng/tối dùng chung cho mọi khung danh sách GPUI
 /// (`ScrollHandle`, `ListState`, `UniformListScrollHandle`).
 pub fn vertical_scrollbar<H: ScrollbarHandle + Clone>(
@@ -2229,5 +2240,25 @@ mod tests {
     #[test]
     fn avatar_bg_is_deterministic() {
         assert_eq!(avatar_bg("Nguyễn Văn A"), avatar_bg("Nguyễn Văn A"));
+    }
+
+    #[test]
+    fn should_notify_gated_transition_table() {
+        let mut was_active = false;
+        // closed -> closed: false
+        assert!(!should_notify_gated(false, &mut was_active));
+        assert!(!was_active);
+        // closed -> open: true
+        assert!(should_notify_gated(true, &mut was_active));
+        assert!(was_active);
+        // open -> open: true
+        assert!(should_notify_gated(true, &mut was_active));
+        assert!(was_active);
+        // open -> closed: true (one final render to clean up / unmount)
+        assert!(should_notify_gated(false, &mut was_active));
+        assert!(!was_active);
+        // closed -> closed: false
+        assert!(!should_notify_gated(false, &mut was_active));
+        assert!(!was_active);
     }
 }

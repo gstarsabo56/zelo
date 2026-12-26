@@ -107,6 +107,8 @@ fn render_react_glyph(
 // Bộ nhớ đệm nhẹ cho ReactionDetail (filter tab + hồ sơ người thả)
 // ---------------------------------------------------------------------------
 
+const MAX_REACT_PROFILES_ENTRIES: usize = 4096;
+
 static REACT_FILTER: OnceLock<Mutex<Option<(usize, String)>>> = OnceLock::new();
 static REACT_PROFILES: OnceLock<Mutex<HashMap<String, api::UserMini>>> = OnceLock::new();
 static REACT_LAST_FETCH: OnceLock<Mutex<String>> = OnceLock::new();
@@ -2947,6 +2949,11 @@ pub fn render_reaction_detail(
                         .lock()
                     {
                         for (k, v) in fetched {
+                            if map.len() >= MAX_REACT_PROFILES_ENTRIES && !map.contains_key(&k) {
+                                if let Some(evict_k) = map.keys().next().cloned() {
+                                    map.remove(&evict_k);
+                                }
+                            }
                             if map.get(&k) != Some(&v) {
                                 map.insert(k, v);
                                 changed = true;

@@ -210,6 +210,11 @@ pub struct PickerView {
     bar_scroll: ScrollHandle,
     /// Nhóm emoji đang lọc (`None` = hiển thị tất cả theo từng nhóm).
     emoji_group_filter: Option<&'static str>,
+    /// Bộ nhớ đệm danh sách hàng emoji đã lọc theo `(entries_len, query_lower, emoji_group_filter)`.
+    emoji_rows_cache_key: Option<(usize, String, Option<&'static str>)>,
+    emoji_all_empty: bool,
+    emoji_cat_sprites: std::rc::Rc<HashMap<&'static str, String>>,
+    emoji_filtered_rows: std::rc::Rc<Vec<(usize, String, String)>>,
     /// Số bộ tối đa đang hiển thị trong Sticker Store (tăng dần +48 khi bấm "Xem thêm").
     store_limit: usize,
     /// Ô GIF duy nhất đang rê chuột để phát động mượt từng khung (tránh tràn GPU atlas gây giật giao diện).
@@ -236,7 +241,13 @@ impl PickerView {
         }
 
         let mut subs = Vec::new();
-        subs.push(cx.observe(&store, |_, _, cx| cx.notify()));
+        let mut was_active = store.read(cx).sticker_open;
+        subs.push(cx.observe(&store, move |_, store, cx| {
+            let is_active = store.read(cx).sticker_open;
+            if crate::ui::common::should_notify_gated(is_active, &mut was_active) {
+                cx.notify();
+            }
+        }));
 
         let store_ev = store.clone();
         subs.push(cx.subscribe_in(
@@ -332,6 +343,10 @@ impl PickerView {
             body_scroll: ScrollHandle::new(),
             bar_scroll: ScrollHandle::new(),
             emoji_group_filter: None,
+            emoji_rows_cache_key: None,
+            emoji_all_empty: true,
+            emoji_cat_sprites: std::rc::Rc::new(HashMap::new()),
+            emoji_filtered_rows: std::rc::Rc::new(Vec::new()),
             store_limit: STORE_PAGE_STEP,
             hovered_gif: None,
             last_placeholder_key: (init_tab, init_store_view, init_lang.is_en()),
@@ -1784,8 +1799,7 @@ impl PickerView {
     }
 
     fn render_emoji_tab(
-        &self,
-        entries: &[api::EmojiEntry],
+        &mut self,
         query: &str,
         big: bool,
         lang: Lang,
@@ -1794,37 +1808,48 @@ impl PickerView {
     ) -> AnyElement {
         let q = query.to_lowercase();
         let filtering = !q.is_empty();
-        let all_rows = api::emoji_picker_rows(entries);
+        let entries_len = self.store.read(cx).emoji_entries.len();
+        let cache_key = (entries_len, q.clone(), self.emoji_group_filter);
+        if self.emoji_rows_cache_key.as_ref() != Some(&cache_key) {
+            let all_rows = {
+                let s = self.store.read(cx);
+                api::emoji_picker_rows(&s.emoji_entries)
+            };
+            self.emoji_all_empty = all_rows.is_empty();
+            let mut cat_sprite_pos: HashMap<&'static str, String> = HashMap::new();
+            for (idx, _, pos) in &all_rows {
+                let grp = api::emoji_group_label(*idx);
+                cat_sprite_pos.entry(grp).or_insert_with(|| pos.clone());
+            }
+            let filtered_rows: Vec<(usize, String, String)> = all_rows
+                .into_iter()
+                .filter(|(idx, code, _)| {
+                    if filtering {
+                        code.to_lowercase().contains(&q)
+                            || api::emoji_search_keywords(code).is_some_and(|kw| kw.contains(&q))
+                    } else if let Some(grp) = self.emoji_group_filter {
+                        api::emoji_group_label(*idx) == grp
+                    } else {
+                        true
+                    }
+                })
+                .collect();
+            self.emoji_cat_sprites = std::rc::Rc::new(cat_sprite_pos);
+            self.emoji_filtered_rows = std::rc::Rc::new(filtered_rows);
+            self.emoji_rows_cache_key = Some(cache_key);
+        }
         let cols: usize = if big { 11 } else { 8 };
 
         // Chỉ dùng bộ emoji sprite Zalo — khi đang nạp lần đầu hiện trạng thái chờ (không trộn font hệ thống).
-        if all_rows.is_empty() && !filtering {
+        if self.emoji_all_empty && !filtering {
             return Self::stub_text(
                 t(lang, "Đang tải bộ emoji Zalo…", "Loading Zalo emojis…"),
                 pal,
             );
         }
 
-        // Lấy sprite emoji thật đại diện cho từng danh mục (không dùng ký tự Unicode color-emoji hay bị trống).
-        let mut cat_sprite_pos: HashMap<&'static str, String> = HashMap::new();
-        for (idx, _, pos) in &all_rows {
-            let grp = api::emoji_group_label(*idx);
-            cat_sprite_pos.entry(grp).or_insert_with(|| pos.clone());
-        }
-
-        let filtered_rows: Vec<(usize, String, String)> = all_rows
-            .into_iter()
-            .filter(|(idx, code, _)| {
-                if filtering {
-                    code.to_lowercase().contains(&q)
-                        || api::emoji_search_keywords(code).is_some_and(|kw| kw.contains(&q))
-                } else if let Some(grp) = self.emoji_group_filter {
-                    api::emoji_group_label(*idx) == grp
-                } else {
-                    true
-                }
-            })
-            .collect();
+        let cat_sprite_pos = self.emoji_cat_sprites.clone();
+        let filtered_rows = self.emoji_filtered_rows.clone();
 
         let mut col = div().flex().flex_col().gap(px(8.0)).w_full();
 
@@ -1930,8 +1955,9 @@ impl PickerView {
         }
 
         // Nhóm theo danh mục gốc Zalo khi không lọc từ khoá.
-        let mut sections: Vec<(String, Vec<(usize, String, String)>)> = Vec::new();
-        for row in filtered_rows {
+        type EmojiRow = (usize, String, String);
+        let mut sections: Vec<(String, Vec<&EmojiRow>)> = Vec::new();
+        for row in filtered_rows.iter() {
             if filtering {
                 match sections.last_mut() {
                     Some((_, items)) => items.push(row),
@@ -2312,21 +2338,6 @@ impl Render for PickerView {
             store_tab,
             pack_view,
             kw,
-            hits,
-            mine,
-            saved,
-            owned,
-            store_packs,
-            pack_hits,
-            pack_loading,
-            recent,
-            store_loading,
-            searching,
-            search_err,
-            emoji_entries,
-            gif_items,
-            gif_loading,
-            gif_err,
             show_info,
             rail_tab,
             has_active,
@@ -2341,21 +2352,6 @@ impl Render for PickerView {
                 s.pick_store_tab,
                 s.pick_pack_view,
                 s.sticker_kw.clone(),
-                s.sticker_hits.clone(),
-                s.downloaded_packs(),
-                s.saved_packs.clone(),
-                s.owned_packs.clone(),
-                s.sticker_store_packs.clone(),
-                s.sticker_pack_hits.clone(),
-                s.sticker_pack_loading.clone(),
-                s.sticker_recent.clone(),
-                s.sticker_loading,
-                s.sticker_searching,
-                s.sticker_search_err.clone(),
-                s.emoji_entries.clone(),
-                s.gif_items.clone(),
-                s.gif_loading,
-                s.gif_err.clone(),
                 s.show_info,
                 s.rail_tab,
                 s.active.is_some(),
@@ -2368,11 +2364,6 @@ impl Render for PickerView {
         } else {
             String::new()
         };
-        let main_packs: Vec<api::StickerPack> = mine
-            .iter()
-            .take(media_actions::MAIN_PACK_LIMIT)
-            .cloned()
-            .collect();
         let show_bar = tab == 0 && (!store_view || store_tab == 1 || pack_view.is_some());
         let search_active = tab == 0 && !store_view && pack_view.is_none() && !query.is_empty();
 
@@ -2411,62 +2402,182 @@ impl Render for PickerView {
             (PICKER_W_NORMAL.min(avail_w), PICKER_H_NORMAL.min(avail_h))
         };
 
-        let body_content: AnyElement = if tab == 1 {
-            self.render_emoji_tab(&emoji_entries, &query, effective_big, lang, pal, cx)
-        } else if tab == 2 {
-            self.render_gif_tab(&gif_items, gif_loading, &gif_err, &kw, effective_big, lang, pal, cx)
-        } else if let Some(pv) = pack_view {
-            let items = pack_hits.get(&pv).cloned().unwrap_or_default();
-            let loading = pack_loading.contains(&pv);
-            if loading && items.is_empty() {
-                Self::stub_text(t(lang, "Đang tải bộ…", "Loading pack…"), pal)
-            } else if items.is_empty() {
-                Self::stub_text(
-                    t(lang, "Không tải được bộ này.", "Failed to load this pack."),
-                    pal,
-                )
-            } else {
-                self.render_sticker_grid("pv", &items, effective_big, pal, cx)
-            }
-        } else if store_view {
-            self.render_store_body(
-                store_tab,
-                &query,
-                &mine,
-                &saved,
-                &owned,
-                &store_packs,
-                &pack_hits,
-                store_loading,
-                lang,
-                pal,
-                cx,
+        // Chỉ clone dữ liệu thuộc tab đang hiển thị (tránh clone toàn bộ Sticker/GIF khi cuộn Emoji).
+        let (body_content, pack_detail_header, bottom_bar): (
+            AnyElement,
+            Option<AnyElement>,
+            Option<AnyElement>,
+        ) = if tab == 1 {
+            (
+                self.render_emoji_tab(&query, effective_big, lang, pal, cx),
+                None,
+                None,
             )
-        } else if search_active {
-            self.render_sticker_search(
-                &query,
-                &hits,
-                &mine,
-                &store_packs,
-                searching,
-                &search_err,
-                effective_big,
-                lang,
-                pal,
-                cx,
+        } else if tab == 2 {
+            let (gif_items, gif_loading, gif_err) = {
+                let s = self.store.read(cx);
+                (s.gif_items.clone(), s.gif_loading, s.gif_err.clone())
+            };
+            (
+                self.render_gif_tab(
+                    &gif_items,
+                    gif_loading,
+                    &gif_err,
+                    &kw,
+                    effective_big,
+                    lang,
+                    pal,
+                    cx,
+                ),
+                None,
+                None,
             )
         } else {
-            self.render_sticker_main(
-                &main_packs,
-                &recent,
-                &pack_hits,
-                &pack_loading,
+            let (
+                hits,
+                mine,
+                saved,
+                owned,
+                store_packs,
+                pack_hits,
+                pack_loading,
+                recent,
                 store_loading,
-                effective_big,
-                lang,
-                pal,
-                cx,
-            )
+                searching,
+                search_err,
+            ) = {
+                let s = self.store.read(cx);
+                let need_store_meta = store_view || pack_view.is_some();
+                (
+                    if search_active {
+                        s.sticker_hits.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    s.downloaded_packs(),
+                    if need_store_meta {
+                        s.saved_packs.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    if need_store_meta {
+                        s.owned_packs.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    if need_store_meta || search_active {
+                        s.sticker_store_packs.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    if !search_active || show_bar {
+                        s.sticker_pack_hits.clone()
+                    } else {
+                        HashMap::new()
+                    },
+                    if pack_view.is_some() || (!store_view && !search_active) {
+                        s.sticker_pack_loading.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    if !store_view && pack_view.is_none() && !search_active {
+                        s.sticker_recent.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    s.sticker_loading,
+                    s.sticker_searching,
+                    if search_active {
+                        s.sticker_search_err.clone()
+                    } else {
+                        String::new()
+                    },
+                )
+            };
+            let body = if let Some(pv) = pack_view {
+                let items = pack_hits.get(&pv).cloned().unwrap_or_default();
+                let loading = pack_loading.contains(&pv);
+                if loading && items.is_empty() {
+                    Self::stub_text(t(lang, "Đang tải bộ…", "Loading pack…"), pal)
+                } else if items.is_empty() {
+                    Self::stub_text(
+                        t(lang, "Không tải được bộ này.", "Failed to load this pack."),
+                        pal,
+                    )
+                } else {
+                    self.render_sticker_grid("pv", &items, effective_big, pal, cx)
+                }
+            } else if store_view {
+                self.render_store_body(
+                    store_tab,
+                    &query,
+                    &mine,
+                    &saved,
+                    &owned,
+                    &store_packs,
+                    &pack_hits,
+                    store_loading,
+                    lang,
+                    pal,
+                    cx,
+                )
+            } else if search_active {
+                self.render_sticker_search(
+                    &query,
+                    &hits,
+                    &mine,
+                    &store_packs,
+                    searching,
+                    &search_err,
+                    effective_big,
+                    lang,
+                    pal,
+                    cx,
+                )
+            } else {
+                let main_packs: Vec<api::StickerPack> = mine
+                    .iter()
+                    .take(media_actions::MAIN_PACK_LIMIT)
+                    .cloned()
+                    .collect();
+                self.render_sticker_main(
+                    &main_packs,
+                    &recent,
+                    &pack_hits,
+                    &pack_loading,
+                    store_loading,
+                    effective_big,
+                    lang,
+                    pal,
+                    cx,
+                )
+            };
+            let pd_header = pack_view.map(|pv| {
+                self.render_pack_detail_header(
+                    pv,
+                    &mine,
+                    &saved,
+                    &owned,
+                    &store_packs,
+                    &pack_hits,
+                    lang,
+                    pal,
+                )
+            });
+            let bar = if show_bar {
+                Some(self.render_bottom_bar(
+                    &mine,
+                    &pack_hits,
+                    pack_view,
+                    store_view,
+                    store_tab,
+                    pal,
+                    cx,
+                ))
+            } else {
+                None
+            };
+            (body, pd_header, bar)
         };
 
         let mut panel = div()
@@ -2506,21 +2617,10 @@ impl Render for PickerView {
             panel = panel.child(self.render_search_bar(pal, cx));
         }
 
-        if tab == 0 {
-            if let Some(pv) = pack_view {
-                panel = panel.child(self.render_pack_detail_header(
-                    pv,
-                    &mine,
-                    &saved,
-                    &owned,
-                    &store_packs,
-                    &pack_hits,
-                    lang,
-                    pal,
-                ));
-            } else if store_view {
-                panel = panel.child(self.render_store_header(store_tab, lang, pal));
-            }
+        if let Some(hdr) = pack_detail_header {
+            panel = panel.child(hdr);
+        } else if tab == 0 && store_view {
+            panel = panel.child(self.render_store_header(store_tab, lang, pal));
         }
 
         panel = panel.child(
@@ -2553,16 +2653,8 @@ impl Render for PickerView {
                 )),
         );
 
-        if show_bar {
-            panel = panel.child(self.render_bottom_bar(
-                &mine,
-                &pack_hits,
-                pack_view,
-                store_view,
-                store_tab,
-                pal,
-                cx,
-            ));
+        if let Some(bar) = bottom_bar {
+            panel = panel.child(bar);
         }
 
         panel.into_any_element()

@@ -94,38 +94,58 @@ pub fn sync_summary(v: &Value) -> String {
 // Khởi động phiên & Event Pump
 // ---------------------------------------------------------------------------
 
+pub(crate) const MAX_EVENT_BATCH: usize = 64;
+
+/// Gom 1 sự kiện đầu tiên kèm tối đa `max_batch - 1` sự kiện đã sẵn sàng trong hàng đợi
+/// qua `try_recv()` để xử lý gộp trong một lượt `cx.update(...)`, tránh bão re-render khi WS burst.
+pub(crate) fn drain_event_batch<T>(
+    first: T,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<T>,
+    max_batch: usize,
+) -> Vec<T> {
+    let cap = max_batch.max(1);
+    let mut batch = Vec::with_capacity(cap.min(16));
+    batch.push(first);
+    while batch.len() < cap {
+        match rx.try_recv() {
+            Ok(item) => batch.push(item),
+            Err(_) => break,
+        }
+    }
+    batch
+}
+
 /// Khởi động bơm sự kiện realtime từ `api::take_events()` vào GPUI UI loop.
 pub fn start_event_pump(store: Entity<AppStore>, cx: &mut App) {
     let Some(mut rx) = api::take_events() else {
         return;
     };
-    // Cầu nối qua tokio::sync::mpsc::unbounded_channel (executor-agnostic) để
-    // nhận sự kiện từ backend Tokio và xử lý trên luồng UI GPUI.
-    let (bridge_tx, mut bridge_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Value)>();
-    spawn_bg(async move {
-        while let Some(item) = rx.recv().await {
-            if bridge_tx.send(item).is_err() {
-                break;
-            }
-        }
-    });
 
+    // `tokio::sync::mpsc::UnboundedReceiver::recv()` hoàn toàn executor-agnostic:
+    // await trực tiếp trên GPUI executor (bỏ double-hop bridge channel) và gom burst tối đa
+    // `MAX_EVENT_BATCH` sự kiện vào một lần `cx.update` duy nhất.
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some((ev, payload)) = bridge_rx.recv().await {
-            if ev == "system-event"
-                && payload.get("action").and_then(|x| x.as_str()) == Some("quit")
-            {
-                system::mark_quitting();
-                cx.update(|cx| {
-                    store.update(cx, |_, cx| {
-                        cx.emit(AppEvent::QuitApp);
-                    });
-                });
+        while let Some(first) = rx.recv().await {
+            let batch = drain_event_batch(first, &mut rx, MAX_EVENT_BATCH);
+            let mut should_quit = false;
+            cx.update(|cx| {
+                for (ev, payload) in batch {
+                    if ev == "system-event"
+                        && payload.get("action").and_then(|x| x.as_str()) == Some("quit")
+                    {
+                        system::mark_quitting();
+                        store.update(cx, |_, cx| {
+                            cx.emit(AppEvent::QuitApp);
+                        });
+                        should_quit = true;
+                        break;
+                    }
+                    handle_event(&store, &ev, payload, cx);
+                }
+            });
+            if should_quit {
                 break;
             }
-            cx.update(|cx| {
-                handle_event(&store, &ev, payload, cx);
-            });
         }
     })
     .detach();
@@ -2001,9 +2021,11 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         spawn_bg(async move {
                             let (mut tname, muted, t_group) = match other {
                                 Some(v) => v,
-                                None => {
-                                    (String::new(), api::is_thread_muted_in_db(&tid_noti), false)
-                                }
+                                None => (
+                                    String::new(),
+                                    api::is_thread_muted_in_db(&tid_noti).await,
+                                    false,
+                                ),
                             };
                             if tname.trim().is_empty() {
                                 tname = api::thread_name_from_db(&tid_noti).unwrap_or_default();
@@ -2594,7 +2616,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         // Vô hiệu các chỉ số `usize` phụ thuộc vị trí trong `s.messages` để tránh thao tác nhầm tin liền kề.
                         s.selected_msgs.clear();
                         s.forward_for = None;
-                        s.hovered_msg_idx = None;
+                        s.clear_hover_state(cx);
                         s.msg_menu = None;
                         s.react_for = None;
                         if let Some(cur) = s.lightbox.as_ref().and_then(|lb| lb.current()) {
@@ -3700,5 +3722,32 @@ mod active_thread_read_tests {
         assert!(!should_treat_active_thread_as_read(true, false));
         assert!(!should_treat_active_thread_as_read(false, true));
         assert!(!should_treat_active_thread_as_read(false, false));
+    }
+}
+
+#[cfg(test)]
+mod event_batch_tests {
+    use super::{drain_event_batch, MAX_EVENT_BATCH};
+
+    #[test]
+    fn drain_event_batch_coalesces_ready_items_up_to_cap() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<usize>();
+        for i in 1..=10 {
+            tx.send(i).unwrap();
+        }
+        let batch = drain_event_batch(0, &mut rx, 4);
+        assert_eq!(batch, vec![0, 1, 2, 3]);
+        // Remaining items stay queued for the next tick.
+        let next_first = rx.try_recv().unwrap();
+        let rest = drain_event_batch(next_first, &mut rx, MAX_EVENT_BATCH);
+        assert_eq!(rest, vec![4, 5, 6, 7, 8, 9, 10]);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn drain_event_batch_returns_single_item_when_queue_empty() {
+        let (_tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<&str>();
+        let batch = drain_event_batch("only", &mut rx, MAX_EVENT_BATCH);
+        assert_eq!(batch, vec!["only"]);
     }
 }

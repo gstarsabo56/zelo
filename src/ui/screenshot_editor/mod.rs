@@ -78,6 +78,8 @@ pub struct ScreenshotEditorView {
     text_is_new: bool,
     text_sub: Option<Subscription>,
     blur_cache: HashMap<u64, (String, Arc<RenderImage>)>,
+    blur_gen: u64,
+    blur_inflight: HashMap<u64, (String, u64)>,
     chip: Option<(String, u64)>,
     chip_seq: u64,
     finishing: bool,
@@ -107,6 +109,7 @@ impl Drop for ScreenshotEditorView {
         for (_, (_, img)) in self.blur_cache.drain() {
             media_cache::queue_drop_image(img);
         }
+        self.blur_inflight.clear();
     }
 }
 
@@ -188,6 +191,8 @@ impl ScreenshotEditorView {
             text_is_new: false,
             text_sub: None,
             blur_cache: HashMap::new(),
+            blur_gen: 0,
+            blur_inflight: HashMap::new(),
             chip: None,
             chip_seq: 0,
             finishing: false,
@@ -470,6 +475,7 @@ impl ScreenshotEditorView {
             self.commit_text_inner(cx);
         }
         self.state.undo();
+        self.sync_blur_previews(cx);
         cx.notify();
     }
 
@@ -478,6 +484,7 @@ impl ScreenshotEditorView {
             self.commit_text_inner(cx);
         }
         self.state.redo();
+        self.sync_blur_previews(cx);
         cx.notify();
     }
 
@@ -486,6 +493,7 @@ impl ScreenshotEditorView {
             self.commit_text_inner(cx);
         }
         self.state.clear_annotations();
+        self.sync_blur_previews(cx);
         cx.notify();
     }
 
@@ -519,6 +527,7 @@ impl ScreenshotEditorView {
                         *m = mode;
                     }
                 }
+                self.sync_blur_previews(cx);
             }
         }
         cx.notify();
@@ -538,6 +547,7 @@ impl ScreenshotEditorView {
                         *s = strength.min(2);
                     }
                 }
+                self.sync_blur_previews(cx);
             }
         }
         cx.notify();
@@ -702,6 +712,8 @@ impl ScreenshotEditorView {
         for (_, (_, img)) in self.blur_cache.drain() {
             let _ = window.drop_image(img);
         }
+        self.blur_inflight.clear();
+        self.blur_gen = self.blur_gen.wrapping_add(1);
         crate::app::screenshot_actions::close_screenshot_session(self.store.clone(), cx);
         window.remove_window();
     }
@@ -729,6 +741,8 @@ impl ScreenshotEditorView {
         for (_, (_, img)) in self.blur_cache.drain() {
             let _ = window.drop_image(img);
         }
+        self.blur_inflight.clear();
+        self.blur_gen = self.blur_gen.wrapping_add(1);
         let crop = self.state.selection.unwrap_or(CropRect {
             x: 0.0,
             y: 0.0,
@@ -1119,6 +1133,9 @@ impl ScreenshotEditorView {
                 }
                 self.state
                     .move_annotation_by(id, ix - start_img.0, iy - start_img.1);
+                if matches!(orig.kind, AnnotationKind::Blur { .. }) {
+                    self.sync_blur_previews(cx);
+                }
             }
             Drag::MoveTail { id } => {
                 self.state.set_annotation_tail(id, ix, iy);
@@ -1252,7 +1269,11 @@ impl ScreenshotEditorView {
                         _ => true,
                     };
                     if valid {
+                        let is_blur = matches!(draft.kind, AnnotationKind::Blur { .. });
                         self.state.commit_kind(draft.kind);
+                        if is_blur {
+                            self.sync_blur_previews(cx);
+                        }
                     }
                 }
             }
@@ -1360,14 +1381,17 @@ impl ScreenshotEditorView {
             let handled = match lower.as_str() {
                 "z" if shift => {
                     self.state.redo();
+                    self.sync_blur_previews(cx);
                     true
                 }
                 "z" => {
                     self.state.undo();
+                    self.sync_blur_previews(cx);
                     true
                 }
                 "y" => {
                     self.state.redo();
+                    self.sync_blur_previews(cx);
                     true
                 }
                 "a" => {
@@ -1393,6 +1417,7 @@ impl ScreenshotEditorView {
 
         if lower == "delete" || lower == "backspace" {
             if self.state.delete_selected() {
+                self.sync_blur_previews(cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -1512,20 +1537,13 @@ impl ScreenshotEditorView {
         }
     }
 
-    /// Ảnh xem trước Blur/Mosaic cho canvas (cache theo annotation + vùng).
-    fn blur_preview_elements(
-        &mut self,
-        vp_w: f32,
-        vp_h: f32,
-    ) -> Vec<AnyElement> {
-        let (ox, oy, rw, rh) = self.state.image_rect(vp_w, vp_h);
-        let rx = rw / self.state.img_w.max(1.0);
-        let ry = rh / self.state.img_h.max(1.0);
+    /// Lên lịch rasterize xem trước Blur/Mosaic trên nền (`spawn_bg` + `spawn_blocking`)
+    /// kèm bộ đếm thế hệ `blur_gen` để bỏ qua kết quả cũ, tuyệt đối không chặn luồng UI.
+    fn sync_blur_previews(&mut self, cx: &mut Context<Self>) {
         let scale = self.session.screen.scale_factor.max(1.0);
-        let mut out: Vec<AnyElement> = Vec::new();
-        let anns: Vec<Annotation> = self.state.annotations.clone();
-        // Dọn cache preview của các vùng Blur đã xoá/undo để giải phóng VRAM ngay.
-        let active_blur_ids: std::collections::HashSet<u64> = anns
+        let active_blur_ids: std::collections::HashSet<u64> = self
+            .state
+            .annotations
             .iter()
             .filter(|a| matches!(a.kind, AnnotationKind::Blur { .. }))
             .map(|a| a.id)
@@ -1538,8 +1556,110 @@ impl ScreenshotEditorView {
                 false
             }
         });
-        for ann in &anns {
-            let AnnotationKind::Blur { x1, y1, x2, y2, mode, strength } = &ann.kind else {
+        self.blur_inflight.retain(|id, _| active_blur_ids.contains(id));
+
+        let blur_jobs: Vec<(u64, CropRect, BlurMode, u8, String)> = self
+            .state
+            .annotations
+            .iter()
+            .filter_map(|ann| {
+                let AnnotationKind::Blur {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    mode,
+                    strength,
+                } = &ann.kind
+                else {
+                    return None;
+                };
+                let rect = CropRect {
+                    x: (*x1).min(*x2),
+                    y: (*y1).min(*y2),
+                    w: (*x2 - *x1).abs(),
+                    h: (*y2 - *y1).abs(),
+                };
+                if rect.w < 1.0 || rect.h < 1.0 {
+                    return None;
+                }
+                let key = format!(
+                    "{mode:?}:{strength}:{:.1},{:.1},{:.1},{:.1}:{}",
+                    rect.x, rect.y, rect.w, rect.h, scale
+                );
+                if self.blur_cache.get(&ann.id).is_some_and(|(k, _)| *k == key) {
+                    return None;
+                }
+                if self
+                    .blur_inflight
+                    .get(&ann.id)
+                    .is_some_and(|(k, _)| *k == key)
+                {
+                    return None;
+                }
+                Some((ann.id, rect, *mode, *strength, key))
+            })
+            .collect();
+
+        for (ann_id, rect, mode, strength, key) in blur_jobs {
+            self.blur_gen = self.blur_gen.wrapping_add(1);
+            let job_gen = self.blur_gen;
+            self.blur_inflight.insert(ann_id, (key.clone(), job_gen));
+            let screen = Arc::clone(&self.session.screen);
+            cx.spawn(async move |weak, cx| {
+                let computed = crate::app::spawn_bg(async move {
+                    tokio::task::spawn_blocking(move || {
+                        let sub = crate::app::screenshot_raster::compute_blur_preview_rgba(
+                            &screen.rgba,
+                            rect,
+                            mode,
+                            strength,
+                            scale,
+                        )?;
+                        let (w, h) = sub.dimensions();
+                        media_cache::render_image_from_rgba(w, h, sub.into_raw())
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                })
+                .await
+                .ok()
+                .flatten();
+
+                let _ = weak.update(cx, |this, cx| {
+                    let still_current = this
+                        .blur_inflight
+                        .get(&ann_id)
+                        .is_some_and(|(k, g)| *g == job_gen && *k == key);
+                    if !still_current {
+                        if let Some(img) = computed {
+                            media_cache::queue_drop_image(img);
+                        }
+                        return;
+                    }
+                    this.blur_inflight.remove(&ann_id);
+                    if let Some(img) = computed {
+                        if let Some((_, old)) = this.blur_cache.insert(ann_id, (key, img)) {
+                            media_cache::queue_drop_image(old);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Ảnh xem trước Blur/Mosaic cho canvas (chỉ đọc `blur_cache` trong `render()`,
+    /// tuyệt đối không rasterize đồng bộ trên luồng UI GPUI).
+    fn blur_preview_elements(&self, vp_w: f32, vp_h: f32) -> Vec<AnyElement> {
+        let (ox, oy, rw, rh) = self.state.image_rect(vp_w, vp_h);
+        let rx = rw / self.state.img_w.max(1.0);
+        let ry = rh / self.state.img_h.max(1.0);
+        let mut out: Vec<AnyElement> = Vec::new();
+        for ann in &self.state.annotations {
+            let AnnotationKind::Blur { x1, y1, x2, y2, .. } = &ann.kind else {
                 continue;
             };
             let rect = CropRect {
@@ -1548,47 +1668,35 @@ impl ScreenshotEditorView {
                 w: (*x2 - *x1).abs(),
                 h: (*y2 - *y1).abs(),
             };
-            let key = format!(
-                "{mode:?}:{strength}:{:.1},{:.1},{:.1},{:.1}:{}",
-                rect.x, rect.y, rect.w, rect.h, scale
-            );
-            let cached = match self.blur_cache.get(&ann.id) {
-                Some((k, img)) if *k == key => Some(img.clone()),
-                _ => {
-                    let computed = crate::app::screenshot_raster::compute_blur_preview_rgba(
-                        &self.session.screen.rgba,
-                        rect,
-                        *mode,
-                        *strength,
-                        scale,
-                    )
-                    .and_then(|sub| {
-                        let (w, h) = sub.dimensions();
-                        media_cache::render_image_from_rgba(w, h, sub.into_raw())
-                    });
-                    match computed {
-                        Some(img) => {
-                            if let Some((_, old)) = self.blur_cache.insert(ann.id, (key, img.clone())) {
-                                media_cache::queue_drop_image(old);
-                            }
-                            Some(img)
-                        }
-                        None => None,
-                    }
-                }
-            };
-            if let Some(preview_img) = cached {
+            if rect.w < 1.0 || rect.h < 1.0 {
+                continue;
+            }
+            if let Some((_, preview_img)) = self.blur_cache.get(&ann.id) {
                 out.push(
                     div()
                         .absolute()
                         .left(px(ox + rect.x * rx))
                         .top(px(oy + rect.y * ry))
                         .child(
-                            img(ImageSource::Render(preview_img))
+                            img(ImageSource::Render(preview_img.clone()))
                                 .w(px(rect.w * rx))
                                 .h(px(rect.h * ry))
                                 .object_fit(ObjectFit::Fill),
                         )
+                        .into_any_element(),
+                );
+            } else {
+                // Placeholder mờ gọn trong vài ms chờ worker rasterize hoàn tất.
+                out.push(
+                    div()
+                        .absolute()
+                        .left(px(ox + rect.x * rx))
+                        .top(px(oy + rect.y * ry))
+                        .w(px(rect.w * rx))
+                        .h(px(rect.h * ry))
+                        .bg(hexa(0x0f172a, 0.28))
+                        .border_1()
+                        .border_color(hexa(0xffffff, 0.22))
                         .into_any_element(),
                 );
             }

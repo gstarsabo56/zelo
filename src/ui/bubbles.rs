@@ -2,7 +2,7 @@
 //! (`quote_of`, `poll_of`, `sticker_url_hint`, `parse_bank_syntax`, `parse_lat_lon`,
 //! `recalled_orig_text`, `reminder_of`, `decor_class_of`, `voice_duration`, `sender_avatar_src`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -63,6 +63,239 @@ fn poll_fetched_once() -> &'static RwLock<HashSet<i64>> {
 }
 
 const MAX_BANKCARD_CACHE_ENTRIES: usize = 256;
+const MAX_BUBBLE_STATIC_CACHE_ENTRIES: usize = 4096;
+const MAX_RAW_META_CACHE_ENTRIES: usize = 2048;
+
+#[derive(Clone, Debug, Default)]
+struct ParsedRawMeta {
+    raw_quote: Option<QuoteInfo>,
+    decor_class: Option<&'static str>,
+    voice_duration_ms: Option<u64>,
+    voice_waveform: Option<Arc<[f32]>>,
+}
+
+struct CachedRawMetaEntry {
+    fnv64: u64,
+    len: usize,
+    prefix: [u8; 24],
+    suffix: [u8; 24],
+    lang_is_en: bool,
+    meta: ParsedRawMeta,
+}
+
+#[derive(Default)]
+struct RawMetaCache {
+    entries: HashMap<u64, CachedRawMetaEntry>,
+    order: VecDeque<u64>,
+    #[cfg(test)]
+    parse_count: usize,
+}
+
+fn fnv1a_u64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn raw_meta_key_parts(raw: &str, lang_is_en: bool) -> (u64, u64, usize, [u8; 24], [u8; 24]) {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut h = DefaultHasher::new();
+    lang_is_en.hash(&mut h);
+    len.hash(&mut h);
+    bytes.hash(&mut h);
+    let key = h.finish();
+    let fnv64 = fnv1a_u64(bytes);
+    let mut prefix = [0u8; 24];
+    let mut suffix = [0u8; 24];
+    let p_len = len.min(24);
+    prefix[..p_len].copy_from_slice(&bytes[..p_len]);
+    suffix[..p_len].copy_from_slice(&bytes[len - p_len..]);
+    (key, fnv64, len, prefix, suffix)
+}
+
+fn parse_decor_class_value(v: &Value) -> Option<&'static str> {
+    let ext_str = v.pointer("/propertyExt/ext").and_then(Value::as_str)?;
+    if !ext_str.contains("decorInfo") {
+        return None;
+    }
+    let ext = serde_json::from_str::<Value>(ext_str).ok()?;
+    let decor = ext.get("decorInfo")?;
+    let dtype = decor.get("decorType").and_then(Value::as_i64).unwrap_or(0);
+    let typo_id = decor.get("typoId").and_then(Value::as_i64).unwrap_or(0);
+    if dtype <= 0 && typo_id <= 0 {
+        return None;
+    }
+    let variant = ((typo_id.unsigned_abs() + dtype.unsigned_abs()) % 5) as usize;
+    Some(match variant {
+        0 => "msg-decor deco-0",
+        1 => "msg-decor deco-1",
+        2 => "msg-decor deco-2",
+        3 => "msg-decor deco-3",
+        _ => "msg-decor deco-4",
+    })
+}
+
+fn parse_raw_meta_from_json(raw: &str) -> ParsedRawMeta {
+    let t = raw.trim_start();
+    if !t.starts_with('{') {
+        return ParsedRawMeta::default();
+    }
+    let Ok(v) = serde_json::from_str::<Value>(t) else {
+        return ParsedRawMeta::default();
+    };
+    let raw_quote = parse_quote(&v);
+    let decor_class = if t.contains("decorInfo") {
+        parse_decor_class_value(&v)
+    } else {
+        None
+    };
+
+    let params = match v.get("params") {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
+        Some(p @ Value::Object(_)) => p.clone(),
+        _ => Value::Null,
+    };
+
+    let millis = as_i64(&params, &["duration", "length", "msgTime", "voiceDuration"]);
+    let voice_duration_ms = if millis > 0 {
+        let ms = if millis > 600 {
+            millis
+        } else {
+            millis.saturating_mul(1000)
+        };
+        u64::try_from(ms).ok()
+    } else {
+        let top = as_i64(&v, &["duration", "length", "msgTime", "voiceDuration"]);
+        if top > 0 {
+            let ms = if top > 600 {
+                top
+            } else {
+                top.saturating_mul(1000)
+            };
+            u64::try_from(ms).ok()
+        } else {
+            None
+        }
+    };
+
+    let voice_waveform = params
+        .get("waveformSamples")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            let samples: Vec<f32> = arr
+                .iter()
+                .take(512)
+                .map(|x| {
+                    x.as_f64()
+                        .filter(|n| n.is_finite() && *n <= f32::MAX as f64)
+                        .unwrap_or(0.0)
+                        .max(0.0) as f32
+                })
+                .collect();
+            if samples.is_empty() {
+                return None;
+            }
+            let peak = samples.iter().copied().fold(0.0, f32::max);
+            let bars: [f32; VOICE_WAVE_BARS] = if peak == 0.0 {
+                [6.0; VOICE_WAVE_BARS]
+            } else {
+                std::array::from_fn(|i| {
+                    let start = i * samples.len() / VOICE_WAVE_BARS;
+                    let end = ((i + 1) * samples.len())
+                        .div_ceil(VOICE_WAVE_BARS)
+                        .min(samples.len());
+                    let level = samples[start..end].iter().copied().fold(0.0, f32::max);
+                    6.0 + 16.0 * (level / peak)
+                })
+            };
+            Some(Arc::from(bars.as_slice()))
+        });
+
+    ParsedRawMeta {
+        raw_quote,
+        decor_class,
+        voice_duration_ms,
+        voice_waveform,
+    }
+}
+
+impl RawMetaCache {
+    fn get_or_parse(&mut self, raw: &str, lang_is_en: bool) -> ParsedRawMeta {
+        let (key, fnv64, len, prefix, suffix) = raw_meta_key_parts(raw, lang_is_en);
+        if let Some(entry) = self.entries.get(&key) {
+            if entry.fnv64 == fnv64
+                && entry.len == len
+                && entry.lang_is_en == lang_is_en
+                && entry.prefix == prefix
+                && entry.suffix == suffix
+            {
+                return entry.meta.clone();
+            }
+        }
+        #[cfg(test)]
+        {
+            self.parse_count += 1;
+        }
+        let meta = parse_raw_meta_from_json(raw);
+        if self.entries.len() >= MAX_RAW_META_CACHE_ENTRIES && !self.entries.contains_key(&key) {
+            let evict_target = MAX_RAW_META_CACHE_ENTRIES / 2;
+            let mut evicted = 0usize;
+            while evicted < evict_target {
+                if let Some(old_k) = self.order.pop_front() {
+                    if self.entries.remove(&old_k).is_some() {
+                        evicted += 1;
+                    }
+                } else {
+                    self.entries.clear();
+                    break;
+                }
+            }
+        }
+        let existed = self.entries.contains_key(&key);
+        self.entries.insert(
+            key,
+            CachedRawMetaEntry {
+                fnv64,
+                len,
+                prefix,
+                suffix,
+                lang_is_en,
+                meta: meta.clone(),
+            },
+        );
+        if !existed {
+            self.order.push_back(key);
+        }
+        meta
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+}
+
+fn raw_meta_cache() -> &'static Mutex<RawMetaCache> {
+    static CACHE: OnceLock<Mutex<RawMetaCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(RawMetaCache::default()))
+}
+
+fn raw_meta_for(raw: &str) -> Option<ParsedRawMeta> {
+    let t = raw.trim_start();
+    if !t.starts_with('{') {
+        return None;
+    }
+    let lang_is_en = tr("", "e") == "e";
+    if let Ok(mut cache) = raw_meta_cache().lock() {
+        Some(cache.get_or_parse(t, lang_is_en))
+    } else {
+        Some(parse_raw_meta_from_json(t))
+    }
+}
 
 fn bankcard_cache() -> &'static RwLock<HashMap<String, Option<BankCardInfo>>> {
     static MAP: OnceLock<RwLock<HashMap<String, Option<BankCardInfo>>>> = OnceLock::new();
@@ -96,6 +329,9 @@ pub fn clear_bubble_static_caches() {
         g.clear();
     }
     if let Ok(mut g) = poll_voter_fetched().lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = raw_meta_cache().lock() {
         g.clear();
     }
 }
@@ -395,8 +631,7 @@ pub fn quote_of(m: &api::Message) -> Option<QuoteInfo> {
     if !t.starts_with('{') {
         return None;
     }
-    let v = serde_json::from_str::<Value>(&m.raw).ok()?;
-    parse_quote(&v)
+    raw_meta_for(t)?.raw_quote
 }
 
 fn as_i64(v: &Value, keys: &[&str]) -> i64 {
@@ -421,31 +656,8 @@ pub fn voice_duration(m: &api::Message) -> i64 {
 }
 
 fn voice_duration_ms(m: &api::Message) -> i64 {
-    let t = m.raw.trim_start();
-    if t.starts_with('{') {
-        if let Ok(v) = serde_json::from_str::<Value>(&m.raw) {
-            let params = match v.get("params") {
-                Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
-                Some(p @ Value::Object(_)) => p.clone(),
-                _ => Value::Null,
-            };
-            let millis = as_i64(&params, &["duration", "length", "msgTime", "voiceDuration"]);
-            if millis > 0 {
-                return if millis > 600 {
-                    millis
-                } else {
-                    millis.saturating_mul(1000)
-                };
-            }
-            let top = as_i64(&v, &["duration", "length", "msgTime", "voiceDuration"]);
-            if top > 0 {
-                return if top > 600 {
-                    top
-                } else {
-                    top.saturating_mul(1000)
-                };
-            }
-        }
+    if let Some(ms) = raw_meta_for(&m.raw).and_then(|meta| meta.voice_duration_ms) {
+        return ms.min(i64::MAX as u64) as i64;
     }
     let att_sz = m.attachment.as_ref().map(|a| a.size).unwrap_or(0);
     if att_sz > 600 {
@@ -702,7 +914,12 @@ fn resolve_bankcard_for_store(
     }
     let should_spawn = bankcard_inflight()
         .write()
-        .map(|mut set| set.insert(url.to_string()))
+        .map(|mut set| {
+            if set.len() >= MAX_BUBBLE_STATIC_CACHE_ENTRIES && !set.contains(url) {
+                set.clear();
+            }
+            set.insert(url.to_string())
+        })
         .unwrap_or(false);
     if should_spawn {
         let url_bg = url.to_string();
@@ -817,23 +1034,7 @@ pub fn decor_class_of(raw: &str) -> Option<&'static str> {
     if !t.starts_with('{') || !t.contains("decorInfo") {
         return None;
     }
-    let v = serde_json::from_str::<Value>(t).ok()?;
-    let ext_str = v.pointer("/propertyExt/ext").and_then(Value::as_str)?;
-    let ext = serde_json::from_str::<Value>(ext_str).ok()?;
-    let decor = ext.get("decorInfo")?;
-    let dtype = decor.get("decorType").and_then(Value::as_i64).unwrap_or(0);
-    let typo_id = decor.get("typoId").and_then(Value::as_i64).unwrap_or(0);
-    if dtype <= 0 && typo_id <= 0 {
-        return None;
-    }
-    let variant = ((typo_id.unsigned_abs() + dtype.unsigned_abs()) % 5) as usize;
-    Some(match variant {
-        0 => "msg-decor deco-0",
-        1 => "msg-decor deco-1",
-        2 => "msg-decor deco-2",
-        3 => "msg-decor deco-3",
-        _ => "msg-decor deco-4",
-    })
+    raw_meta_for(t)?.decor_class
 }
 
 fn decor_accent_color(cls: &str) -> Hsla {
@@ -1522,42 +1723,94 @@ pub fn set_chat_composer_top_y(y: f32) {
 }
 
 /// Xoá ngay trạng thái hover tin nhắn (gọi khi người dùng cuộn danh sách hoặc rê chuột vào Composer).
+/// Chỉ mutate & notify trên `ChatHoverState` tách biệt để không kích hoạt re-render toàn app.
 pub fn clear_msg_hover(store: &Entity<AppStore>, cx: &mut App) {
     HOVER_RX_CLIPPED.with(|c| c.set(None));
-    store.update(cx, |s, cx| {
-        s.hovered_msg_gen = s.hovered_msg_gen.wrapping_add(1);
-        if s.hovered_msg_idx.take().is_some() {
-            cx.notify();
-        }
-    });
+    if let Some(hover_state) = store.read(cx).hover_state.clone() {
+        hover_state.update(cx, |h, cx| {
+            h.hovered_msg_gen = h.hovered_msg_gen.wrapping_add(1);
+            if h.hovered_msg_idx.take().is_some() {
+                cx.notify();
+            }
+        });
+    } else {
+        store.update(cx, |s, cx| {
+            s.hovered_msg_gen = s.hovered_msg_gen.wrapping_add(1);
+            if s.hovered_msg_idx.take().is_some() {
+                cx.notify();
+            }
+        });
+    }
 }
 
 /// Cập nhật trạng thái hover của hàng tin nhắn kèm độ trễ thoát 180ms để khi di chuột từ
 /// bong bóng sang thanh hành động nhanh hoặc nút thả tim góc dưới không bao giờ bị tắt đột ngột.
+/// Khi `AppStore.hover_state` đã gắn (runtime thực tế), chỉ mutate và gọi `cx.notify()` trên
+/// `ChatHoverState` — tuyệt đối không notify `AppStore`.
 fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &mut App) {
+    let (hover_state_opt, blocked) = {
+        let s = store.read(cx);
+        // Cửa sổ lightbox riêng vẫn cho hover bong bóng trong panel phản hồi như chat chính.
+        let blocked = (s.lightbox.is_some() && !s.lightbox_in_window)
+            || s.settings_open
+            || s.sticker_open;
+        (s.hover_state.clone(), blocked)
+    };
+    if let Some(hover_state) = hover_state_opt {
+        if hovered {
+            hover_state.update(cx, |h, cx| {
+                if blocked {
+                    if h.hovered_msg_idx.take().is_some() {
+                        cx.notify();
+                    }
+                    return;
+                }
+                h.hovered_msg_gen = h.hovered_msg_gen.wrapping_add(1);
+                if h.hovered_msg_idx != Some(msg_idx) {
+                    HOVER_RX_CLIPPED.with(|c| c.set(None));
+                    h.hovered_msg_idx = Some(msg_idx);
+                    cx.notify();
+                }
+            });
+        } else {
+            let gen = hover_state.update(cx, |h, _| {
+                h.hovered_msg_gen = h.hovered_msg_gen.wrapping_add(1);
+                h.hovered_msg_gen
+            });
+            let hs = hover_state.clone();
+            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                hs.update(cx, |h, cx| {
+                    if h.hovered_msg_gen == gen && h.hovered_msg_idx == Some(msg_idx) {
+                        HOVER_RX_CLIPPED.with(|c| c.set(None));
+                        h.hovered_msg_idx = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        return;
+    }
+
+    // Fallback an toàn cho unit test không khởi tạo `RootShell`.
     if hovered {
-        let need_notify = store.update(cx, |s, cx| {
-            // Cửa sổ lightbox riêng vẫn cho hover bong bóng trong panel phản hồi như chat chính.
-            if (s.lightbox.is_some() && !s.lightbox_in_window)
-                || s.settings_open
-                || s.sticker_open
-            {
+        store.update(cx, |s, cx| {
+            if blocked {
                 if s.hovered_msg_idx.take().is_some() {
                     cx.notify();
                 }
-                return false;
+                return;
             }
             s.hovered_msg_gen = s.hovered_msg_gen.wrapping_add(1);
             if s.hovered_msg_idx != Some(msg_idx) {
                 HOVER_RX_CLIPPED.with(|c| c.set(None));
                 s.hovered_msg_idx = Some(msg_idx);
                 cx.notify();
-                true
-            } else {
-                false
             }
         });
-        let _ = need_notify;
     } else {
         let gen = store.update(cx, |s, _| {
             s.hovered_msg_gen = s.hovered_msg_gen.wrapping_add(1);
@@ -1568,7 +1821,7 @@ fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &m
             cx.background_executor()
                 .timer(Duration::from_millis(180))
                 .await;
-            let _ = st.update(cx, |s, cx| {
+            st.update(cx, |s, cx| {
                 if s.hovered_msg_gen == gen && s.hovered_msg_idx == Some(msg_idx) {
                     HOVER_RX_CLIPPED.with(|c| c.set(None));
                     s.hovered_msg_idx = None;
@@ -1727,7 +1980,7 @@ pub fn render_message_row(
                 (s.lightbox.is_none() || s.lightbox_in_window)
                     && !s.settings_open
                     && !s.sticker_open
-                    && s.hovered_msg_idx == Some(*idx)
+                    && s.hovered_msg_idx(cx) == Some(*idx)
             };
 
             let is_recalled = msg.kind == "recall" || msg.kind == "chat.undo";
@@ -2774,7 +3027,7 @@ pub fn render_message_row(
                             return;
                         }
                     }
-                    if st_row_mm.read(cx).hovered_msg_idx != Some(msg_idx) {
+                    if st_row_mm.read(cx).hovered_msg_idx(cx) != Some(msg_idx) {
                         set_msg_hover(&st_row_mm, msg_idx, true, cx);
                     }
                 });
@@ -3585,6 +3838,9 @@ fn render_recalled_bubble(
                     cx.stop_propagation();
                     if let Ok(mut set) = recalled_expanded().write() {
                         if !set.remove(&k) {
+                            if set.len() >= MAX_BUBBLE_STATIC_CACHE_ENTRIES {
+                                set.clear();
+                            }
                             set.insert(k.clone());
                         }
                     }
@@ -4373,6 +4629,9 @@ fn ensure_local_file_lookup(store: &Entity<AppStore>, title: &str, url: &str, cx
         return;
     }
     if let Ok(mut set) = file_disk_checked().write() {
+        if set.len() >= MAX_BUBBLE_STATIC_CACHE_ENTRIES && !set.contains(&key) {
+            set.clear();
+        }
         if !set.insert(key.clone()) {
             return;
         }
@@ -4803,41 +5062,10 @@ fn voice_bar_fill(elapsed: Duration, total: Duration, index: usize) -> f32 {
 }
 
 fn voice_waveform_heights(msg: &api::Message) -> [f32; VOICE_WAVE_BARS] {
-    let samples = serde_json::from_str::<Value>(&msg.raw)
-        .ok()
-        .and_then(|content| {
-            let params = match content.get("params")? {
-                Value::String(s) => serde_json::from_str::<Value>(s).ok()?,
-                v @ Value::Object(_) => v.clone(),
-                _ => return None,
-            };
-            let samples: Vec<f32> = params
-                .get("waveformSamples")?
-                .as_array()?
-                .iter()
-                .take(512)
-                .map(|v| {
-                    v.as_f64()
-                        .filter(|n| n.is_finite() && *n <= f32::MAX as f64)
-                        .unwrap_or(0.0)
-                        .max(0.0) as f32
-                })
-                .collect();
-            (!samples.is_empty()).then_some(samples)
-        });
-    if let Some(samples) = samples {
-        let peak = samples.iter().copied().fold(0.0, f32::max);
-        if peak == 0.0 {
-            return [6.0; VOICE_WAVE_BARS];
+    if let Some(bars) = raw_meta_for(&msg.raw).and_then(|meta| meta.voice_waveform) {
+        if bars.len() == VOICE_WAVE_BARS {
+            return std::array::from_fn(|i| bars[i]);
         }
-        return std::array::from_fn(|i| {
-            let start = i * samples.len() / VOICE_WAVE_BARS;
-            let end = ((i + 1) * samples.len())
-                .div_ceil(VOICE_WAVE_BARS)
-                .min(samples.len());
-            let level = samples[start..end].iter().copied().fold(0.0, f32::max);
-            6.0 + 16.0 * (level / peak)
-        });
     }
     let seed = hash_u64(&format!("{}-{}", msg.id, msg.ts));
     std::array::from_fn(|i| 6.0 + ((seed.wrapping_mul(31).wrapping_add(i as u64 * 17)) % 16) as f32)
@@ -6046,7 +6274,12 @@ fn render_poll_bubble(
     if pid > 0 {
         let should_fetch = poll_fetched_once()
             .write()
-            .map(|mut s| s.insert(pid))
+            .map(|mut s| {
+                if s.len() >= MAX_BUBBLE_STATIC_CACHE_ENTRIES && !s.contains(&pid) {
+                    s.clear();
+                }
+                s.insert(pid)
+            })
             .unwrap_or(false);
         if should_fetch {
             social_actions::poll_refresh_cache(store.clone(), pid, cx);
@@ -6076,6 +6309,11 @@ fn render_poll_bubble(
                         crate::ui::common::resolve_person_identity(s, vuid, "", &empty_extra);
                     if crate::ui::common::person_needs_profile_fetch(vuid, &vn, &vav) {
                         if let Ok(mut guard) = poll_voter_fetched().lock() {
+                            if guard.len() >= MAX_BUBBLE_STATIC_CACHE_ENTRIES
+                                && !guard.contains(vuid)
+                            {
+                                guard.clear();
+                            }
                             if guard.insert(vuid.clone()) {
                                 missing_voters.push(vuid.clone());
                             }
@@ -8625,5 +8863,47 @@ mod tests {
             &segs[2],
             MentionSegment::Mention { text, is_all: true, .. } if text == "@All"
         ));
+    }
+
+    #[test]
+    fn raw_meta_cache_parses_once_and_bounds_entries() {
+        let mut cache = RawMetaCache::default();
+        let raw = serde_json::json!({
+            "quote": {
+                "owner": "Lan",
+                "msg": "Hello"
+            },
+            "propertyExt": {
+                "ext": serde_json::json!({
+                    "decorInfo": { "decorType": 1, "typoId": 2 }
+                }).to_string()
+            },
+            "params": serde_json::json!({
+                "duration": 3500,
+                "waveformSamples": [0, 50, 100]
+            }).to_string()
+        })
+        .to_string();
+
+        let first = cache.get_or_parse(&raw, false);
+        let second = cache.get_or_parse(&raw, false);
+        assert_eq!(cache.parse_count, 1, "identical raw JSON must parse only once");
+        assert_eq!(first.raw_quote.as_ref().map(|q| q.owner.as_str()), Some("Lan"));
+        assert_eq!(second.decor_class, Some("msg-decor deco-3"));
+        assert_eq!(second.voice_duration_ms, Some(3500));
+        assert!(second.voice_waveform.is_some());
+
+        // Inserting beyond MAX_RAW_META_CACHE_ENTRIES must keep cache bounded.
+        for i in 0..(MAX_RAW_META_CACHE_ENTRIES + 128) {
+            let s = format!(r#"{{"duration":{}}}"#, i + 1000);
+            let m = cache.get_or_parse(&s, false);
+            assert_eq!(m.voice_duration_ms, Some((i + 1000) as u64));
+        }
+        assert!(
+            cache.entries.len() <= MAX_RAW_META_CACHE_ENTRIES,
+            "cache size {} exceeded cap {}",
+            cache.entries.len(),
+            MAX_RAW_META_CACHE_ENTRIES
+        );
     }
 }

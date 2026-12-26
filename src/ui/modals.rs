@@ -262,8 +262,31 @@ impl GlobalModalsView {
                 this.forward_list_state.remeasure();
             }
         }));
-        subs.push(cx.observe(&store, |this, store, cx| {
+        let any_modal_open = |s: &AppStore| -> bool {
+            s.forward_for.is_some()
+                || s.forward_batch.as_ref().is_some_and(|v| !v.is_empty())
+                || s.forward_media.is_some()
+                || s.poll_modal_open
+                || s.reminder_modal_open
+                || s.todo_modal_open
+                || s.poll_detail_modal.is_some()
+                || s.hide_conv_for.is_some()
+                || s.confirm_thread_act.is_some()
+                || s.group_link_preview.is_some()
+                || s.add_to_group_for.is_some()
+                || s.reminder_detail.is_some()
+                || s.sticker_preview_pack.is_some()
+                || s.msg_preview_modal.is_some()
+                || s.logout_confirm
+                || s.label_manager_open
+        };
+        let mut was_active = any_modal_open(store.read(cx));
+        subs.push(cx.observe(&store, move |this, store, cx| {
             let s = store.read(cx);
+            let is_active = any_modal_open(s);
+            if !crate::ui::common::should_notify_gated(is_active, &mut was_active) {
+                return;
+            }
             if s.forward_for.is_none() && s.forward_batch.is_none() && s.forward_media.is_none() {
                 this.forward_picked.clear();
                 this.forward_last_key.clear();

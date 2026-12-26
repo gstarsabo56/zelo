@@ -194,8 +194,16 @@ impl Focusable for LightboxView {
 impl LightboxView {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>, separate_window: bool) -> Self {
         let focus_handle = cx.focus_handle();
-        let sub = cx.observe(&store, |this, store, cx| {
-            let open = store.read(cx).lightbox.is_some();
+        let mut was_active = {
+            let s = store.read(cx);
+            s.lightbox.is_some() && (separate_window == s.lightbox_in_window)
+        };
+        let sub = cx.observe_in(&store, window, move |this, store, window, cx| {
+            let (open, is_this_window_active) = {
+                let s = store.read(cx);
+                let open = s.lightbox.is_some();
+                (open, open && (separate_window == s.lightbox_in_window))
+            };
             if !open {
                 let was = this.was_open;
                 let had_reply = this.reply_open || this.reply_target.is_some();
@@ -251,7 +259,66 @@ impl LightboxView {
                     let _ = media_cache::flush_dropped_images(cx);
                     this.schedule_post_close_reclaim(cx);
                 }
-            } else {
+            } else if is_this_window_active {
+                // Yêu cầu xoay 90° từ menu chuột phải — xử lý trong observer, KHÔNG mutate store trong Render::render.
+                if store.read(cx).lightbox_rotate_request {
+                    store.update(cx, |s, _| {
+                        s.lightbox_rotate_request = false;
+                    });
+                    this.rotate_current(cx);
+                }
+
+                // Đồng bộ `store.reply_to` (chọn trả lời từ dock/rail/menu) trong observer thay vì Render::render.
+                let (cur_item_tid, reply_to_opt) = {
+                    let s = store.read(cx);
+                    let tid = s
+                        .lightbox
+                        .as_ref()
+                        .and_then(|lb| lb.current())
+                        .map(|it| it.thread_id.clone())
+                        .unwrap_or_default();
+                    (tid, s.reply_to.clone())
+                };
+                match reply_to_opt {
+                    Some(m) => {
+                        let key = format!("{}:{}:{}", m.id, m.cli_id, m.ts);
+                        let open_in_lb = {
+                            let s = store.read(cx);
+                            let active_tid = s.active.clone().unwrap_or_default();
+                            let in_active = s.messages.iter().any(|x| {
+                                (!m.id.is_empty() && x.id == m.id)
+                                    || (!m.cli_id.is_empty() && x.cli_id == m.cli_id)
+                            });
+                            cur_item_tid.is_empty()
+                                || active_tid == cur_item_tid
+                                || !in_active
+                        };
+                        if open_in_lb && key != this.reply_seen_key {
+                            this.reply_seen_key = key;
+                            this.reply_target = Some(m);
+                            this.reply_open = true;
+                            if !cur_item_tid.is_empty()
+                                && store.read(cx).active.as_deref() != Some(cur_item_tid.as_str())
+                            {
+                                chat_actions::select_thread(
+                                    this.store.clone(),
+                                    cur_item_tid.clone(),
+                                    cx,
+                                );
+                            }
+                            this.ensure_composer(window, cx);
+                            this.focus_composer(window, cx);
+                        }
+                    }
+                    None => {
+                        this.reply_seen_key.clear();
+                        if this.reply_open && this.reply_target.is_some() {
+                            this.reply_open = false;
+                            this.reply_target = None;
+                        }
+                    }
+                }
+
                 // Realtime: mỗi khi hội thoại của ảnh có tin mới / đổi preview thì nạp lại
                 // danh sách phản hồi liên quan (debounce 220ms) để chip đếm số và panel
                 // cập nhật ngay cả khi đang hover/mở.
@@ -321,7 +388,9 @@ impl LightboxView {
                     }
                 }
             }
-            cx.notify();
+            if crate::ui::common::should_notify_gated(is_this_window_active, &mut was_active) {
+                cx.notify();
+            }
         });
         // Menu chuột phải ảnh (Slice S9) yêu cầu quét chữ: đặt cờ chờ, render()
         // sẽ chạy OCR thật trên bản HD hiện tại của slide đang xem.
@@ -373,10 +442,7 @@ impl LightboxView {
                     .ok()
                     .flatten();
                 if let Some((x, y, w, h, mx)) = to_save {
-                    let _ = crate::app::spawn_bg(async move {
-                        crate::api::save_lightbox_window_bounds(x, y, w, h, mx);
-                    })
-                    .await;
+                    crate::api::save_lightbox_window_bounds(x, y, w, h, mx);
                 }
             })
             .detach();
@@ -384,6 +450,15 @@ impl LightboxView {
         } else {
             cx.observe(&store, |_, _, _| {})
         };
+        let mut subs = vec![sub, ocr_sub, bounds_sub];
+        if let Some(hover_state) = store.read(cx).hover_state.clone() {
+            subs.push(cx.observe(&hover_state, move |this, _, cx| {
+                let s = this.store.read(cx);
+                if s.lightbox.is_some() && (separate_window == s.lightbox_in_window) {
+                    cx.notify();
+                }
+            }));
+        }
         Self {
             store,
             focus_handle,
@@ -432,7 +507,7 @@ impl LightboxView {
             ocr_current_arc: None,
             mouse_edges: 0,
             edge_bottom_h: 0.0,
-            _subs: vec![sub, bounds_sub, ocr_sub],
+            _subs: subs,
         }
     }
 
@@ -1278,66 +1353,6 @@ impl Render for LightboxView {
             {
                 window.set_window_title(&th.name);
             }
-        }
-
-        // Tiêu thụ trạng thái trả lời dùng chung (`store.reply_to`): dock cảm xúc, rail
-        // liên quan và menu chuột phải đều đặt đích vào đây — có đích mới thì mở thanh
-        // trả lời ngay trong lightbox; đích bị xoá (gửi xong/đóng chip ở khung chính) thì đóng.
-        {
-            let rt = self.store.read(cx).reply_to.clone();
-            match rt {
-                Some(m) => {
-                    let key = format!("{}:{}:{}", m.id, m.cli_id, m.ts);
-                    // Không chiếm reply của khung chat chính khi đổi hội thoại khác:
-                    // chỉ mở thanh trả lời trong lightbox nếu reply_to thuộc hội thoại ảnh
-                    // hoặc không nằm trong hội thoại đang mở ở khung chính.
-                    let open_in_lb = {
-                        let s = self.store.read(cx);
-                        let active_tid = s.active.clone().unwrap_or_default();
-                        let in_active = s.messages.iter().any(|x| {
-                            (!m.id.is_empty() && x.id == m.id)
-                                || (!m.cli_id.is_empty() && x.cli_id == m.cli_id)
-                        });
-                        item.thread_id.is_empty()
-                            || active_tid == item.thread_id
-                            || !in_active
-                    };
-                    if open_in_lb && key != self.reply_seen_key {
-                        self.reply_seen_key = key;
-                        self.reply_target = Some(m);
-                        self.reply_open = true;
-                        // Đích trích dẫn thuộc hội thoại của item — chuyển khung chính sang
-                        // đúng hội thoại trước khi soạn để composer gửi đúng chỗ.
-                        if !item.thread_id.is_empty()
-                            && self.store.read(cx).active.as_deref()
-                                != Some(item.thread_id.as_str())
-                        {
-                            chat_actions::select_thread(
-                                self.store.clone(),
-                                item.thread_id.clone(),
-                                cx,
-                            );
-                        }
-                        self.ensure_composer(window, cx);
-                        self.focus_composer(window, cx);
-                    }
-                }
-                None => {
-                    self.reply_seen_key.clear();
-                    if self.reply_open && self.reply_target.is_some() {
-                        self.reply_open = false;
-                        self.reply_target = None;
-                    }
-                }
-            }
-        }
-        // Yêu cầu xoay 90° từ menu chuột phải (nút trên thanh công cụ đã gỡ).
-        if self.store.read(cx).lightbox_rotate_request {
-            self.store.update(cx, |s, cx| {
-                s.lightbox_rotate_request = false;
-                cx.notify();
-            });
-            self.rotate_current(cx);
         }
 
         let multi = total > 1;

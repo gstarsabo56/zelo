@@ -1613,6 +1613,7 @@ fn remove_deleted_from_store(
     s: &mut AppStore,
     gone_ids: &HashSet<String>,
     gone_cli_ids: &HashSet<String>,
+    cx: &mut App,
 ) {
     let before = s.messages.len();
     s.messages
@@ -1622,7 +1623,7 @@ fn remove_deleted_from_store(
         s.selected_msgs.clear();
         clear_select_drag_state(s);
         s.forward_for = None;
-        s.hovered_msg_idx = None;
+        s.clear_hover_state(cx);
         s.msg_menu = None;
         s.react_for = None;
         // Đang xem đúng tin vừa xoá trong lightbox -> đóng thay vì giữ bản sao cũ.
@@ -5587,6 +5588,7 @@ pub fn delete_selected_msgs(store: Entity<AppStore>, cx: &mut App) {
                         .map(|(_, cid)| cid.clone())
                         .filter(|v| !v.is_empty())
                         .collect(),
+                    cx,
                 );
                 s.hidden_msgs_cache = hidden_cache;
                 let msg = if total > 1 {
@@ -5757,6 +5759,7 @@ pub fn delete_msg(store: Entity<AppStore>, idx: usize, cx: &mut App) {
                         .map(|(_, cid)| cid.clone())
                         .filter(|v| !v.is_empty())
                         .collect(),
+                    cx,
                 );
                 s.hidden_msgs_cache = hidden_cache;
                 let msg = if total > 1 {
@@ -6626,9 +6629,8 @@ pub fn trash_msg_now(store: Entity<AppStore>, idx: usize, cx: &mut App) {
                                         *sel -= 1;
                                     }
                                 }
-                                if s.hovered_msg_idx.is_some_and(|h| h >= s.messages.len()) {
-                                    s.hovered_msg_idx = None;
-                                }
+                                let msg_len = s.messages.len();
+                                s.clamp_hover_state(msg_len, cx);
                                 if s.msg_menu.as_ref().is_some_and(|(mi, _, _)| *mi == pos || *mi >= s.messages.len()) {
                                     s.msg_menu = None;
                                 }
@@ -8800,7 +8802,7 @@ pub fn open_media_lightbox(store: Entity<AppStore>, clicked: LightboxItem, cx: &
             }
         }
         s.close_popovers();
-        s.hovered_msg_idx = None;
+        s.clear_hover_state(cx);
         // Lightbox luôn là cửa sổ riêng: bật cờ ngay lập tức để cửa sổ chính không
         // vẽ overlay trong 1-2 khung đầu (gây nháy) trước khi cửa sổ riêng hiện ra.
         s.lightbox_in_window = true;

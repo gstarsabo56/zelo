@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Context, EventEmitter};
+use gpui::{App, Context, Entity, EventEmitter};
 use serde_json::Value;
 
 use crate::api;
@@ -44,6 +44,15 @@ pub fn members_with_alias_names(
         })
     }));
     out
+}
+
+/// Trạng thái hover bong bóng tin nhắn tách riêng khỏi `AppStore` để sự kiện rê chuột
+/// tần suất cao chỉ re-render `ChatPaneView` (và rail liên quan của `LightboxView`),
+/// tuyệt đối không làm Sidebar, Composer, Info Panel, Settings, Picker hay Modals render lại.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatHoverState {
+    pub hovered_msg_idx: Option<usize>,
+    pub hovered_msg_gen: u64,
 }
 
 pub struct AppStore {
@@ -195,6 +204,7 @@ pub struct AppStore {
 
     // --- Tương tác tin nhắn, Modal & Đồng bộ ---
     pub react_for: Option<usize>,
+    pub hover_state: Option<Entity<ChatHoverState>>,
     pub hovered_msg_idx: Option<usize>,
     pub hovered_msg_gen: u64,
     pub forward_for: Option<usize>,
@@ -502,6 +512,7 @@ impl AppStore {
             pick_pack_view: None,
             pick_pack_from_store: false,
             react_for: None,
+            hover_state: None,
             hovered_msg_idx: None,
             hovered_msg_gen: 0,
             forward_for: None,
@@ -899,6 +910,46 @@ impl AppStore {
         if self.is_active_group_send_locked() {
             self.sticker_open = false;
             self.reply_to = None;
+        }
+    }
+
+    /// Đọc chỉ số tin nhắn đang hover từ entity `ChatHoverState` tách biệt
+    /// (fallback về trường cục bộ trên `AppStore` khi chạy unit test không có `RootShell`).
+    pub fn hovered_msg_idx(&self, cx: &App) -> Option<usize> {
+        if let Some(ref hs) = self.hover_state {
+            hs.read(cx).hovered_msg_idx
+        } else {
+            self.hovered_msg_idx
+        }
+    }
+
+    /// Xoá trạng thái hover khi danh sách tin nhắn đổi hoặc mở lightbox, chỉ notify `ChatHoverState`.
+    pub fn clear_hover_state(&mut self, cx: &mut App) {
+        self.hovered_msg_idx = None;
+        self.hovered_msg_gen = self.hovered_msg_gen.wrapping_add(1);
+        if let Some(hs) = self.hover_state.clone() {
+            hs.update(cx, |h, cx| {
+                h.hovered_msg_gen = h.hovered_msg_gen.wrapping_add(1);
+                if h.hovered_msg_idx.take().is_some() {
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// Xoá hover nếu chỉ số vượt quá độ dài `messages` mới sau khi xoá tin.
+    pub fn clamp_hover_state(&mut self, msg_len: usize, cx: &mut App) {
+        if self.hovered_msg_idx.is_some_and(|h| h >= msg_len) {
+            self.hovered_msg_idx = None;
+        }
+        if let Some(hs) = self.hover_state.clone() {
+            hs.update(cx, |h, cx| {
+                if h.hovered_msg_idx.is_some_and(|idx| idx >= msg_len) {
+                    h.hovered_msg_gen = h.hovered_msg_gen.wrapping_add(1);
+                    h.hovered_msg_idx = None;
+                    cx.notify();
+                }
+            });
         }
     }
 

@@ -6529,6 +6529,25 @@ fn merge_call_content(old: &str, new: &str) -> String {
         .flatten()
     }
 
+    /// Kiểm tra nhanh hội thoại có đang tắt thông báo (`muted = 1`) hay không
+    /// qua truy vấn điểm trên kết nối chỉ đọc nền WAL `bg_read_conn`.
+    pub fn is_thread_muted(&self, thread_id: &str) -> Result<bool, String> {
+        let tid = thread_id.trim();
+        if tid.is_empty() {
+            return Ok(false);
+        }
+        self.with_bg_read(|conn| {
+            let mut stmt = conn
+                .prepare_cached("SELECT muted FROM conversations WHERE id = ?1 LIMIT 1")
+                .map_err(|e| e.to_string())?;
+            match stmt.query_row(rusqlite::params![tid], |r| r.get::<_, i64>(0)) {
+                Ok(v) => Ok(v != 0),
+                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+                Err(e) => Err(e.to_string()),
+            }
+        })?
+    }
+
     /// Đặt/xoá mật mã ẩn hội thoại (cục bộ). `pin = Some("1234")` → lưu
     /// salt CSPRNG 16B + Argon2id; `None`/rỗng → xoá (hội thoại ẩn mất khỏi search).
     pub fn set_conversation_pin(&self, id: &str, pin: Option<&str>) {
@@ -11471,6 +11490,24 @@ mod tests {
         assert!(server_muted.contains("g_muted"));
         assert!(server_muted.contains("g_unknown"));
         assert!(!server_muted.contains("1000001"));
+    }
+
+    #[test]
+    fn is_thread_muted_queries_single_row_on_bg_read() {
+        let dir = TempDir::new("is-thread-muted");
+        let db = Db::open(&dir.0).expect("open db");
+
+        db.remember_conversation("t_unmuted", "Alice", "", "user");
+        db.remember_conversation("t_muted", "Bob", "", "user");
+        db.set_conversation_flags("t_muted", None, Some(true), None, None);
+
+        assert_eq!(db.is_thread_muted("t_muted").unwrap(), true);
+        assert_eq!(db.is_thread_muted("t_unmuted").unwrap(), false);
+        assert_eq!(db.is_thread_muted("t_missing").unwrap(), false);
+        assert_eq!(db.is_thread_muted("   ").unwrap(), false);
+
+        db.set_conversation_flags("t_muted", None, Some(false), None, None);
+        assert_eq!(db.is_thread_muted("t_muted").unwrap(), false);
     }
 
     #[test]
