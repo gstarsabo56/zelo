@@ -7746,6 +7746,77 @@ impl SettingsModalView {
 
         let profiles_card = self.render_profiles_card(lang, pal, cx);
 
+        let st_backup = self.store.clone();
+        let backup_jump_card = div()
+            .id("set-sys-open-backup")
+            .w_full()
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(12.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .cursor_pointer()
+            .hover(move |s| s.border_color(pal.border_strong).bg(pal.surface2))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                st_backup.update(cx, |s, cx| {
+                    s.settings_open = false;
+                    s.backup_error = None;
+                    s.backup_result = None;
+                    s.backup_restore_report = None;
+                    s.backup_modal_open = true;
+                    cx.notify();
+                });
+            })
+            .child(
+                div()
+                    .size(px(30.0))
+                    .rounded(px(8.0))
+                    .bg(pal.accent_soft)
+                    .border_1()
+                    .border_color(pal.accent_border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon(IconKind::Lock, 15.0, pal.accent_fg)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .child(t(
+                                lang,
+                                "Sao lưu & Khôi phục mã hoá (.zalux-backup)",
+                                "Encrypted Backup & Restore (.zalux-backup)",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .whitespace_normal()
+                            .child(t(
+                                lang,
+                                "Đóng gói và khôi phục dữ liệu cục bộ bằng AES-256-GCM + Argon2id",
+                                "Archive and merge-restore local data with AES-256-GCM + Argon2id",
+                            )),
+                    ),
+            )
+            .child(icon(IconKind::ChevronRight, 15.0, pal.muted));
+
         if is_wide {
             let st_auto_w = self.store.clone();
             let st_start_minimized_w = self.store.clone();
@@ -8038,6 +8109,7 @@ impl SettingsModalView {
                 .gap(px(14.0))
                 .child(version_card)
                 .child(profiles_card)
+                .child(backup_jump_card)
                 .child(
                     div()
                         .w_full()
@@ -8088,6 +8160,7 @@ impl SettingsModalView {
                 .gap(px(10.0))
                 .child(version_card)
                 .child(profiles_card)
+                .child(backup_jump_card)
                 .child(
                     div()
                         .mt(px(2.0))

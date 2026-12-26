@@ -2870,6 +2870,22 @@ impl Db {
         self.with_read(f)
     }
 
+    /// Nạp lại các bộ đệm trạng thái trong RAM (`deleted_ids`, `trashed_or_hidden_ids`, `fts_ready`)
+    /// sau khi hợp nhất bản sao lưu vào SQLite.
+    pub(crate) fn refresh_runtime_caches_from_conn(&self, conn: &rusqlite::Connection) {
+        let deleted = load_deleted_ids_from_conn(conn);
+        if let Ok(mut g) = self.deleted_ids.lock() {
+            *g = deleted;
+        }
+        let trashed_hidden = load_trashed_or_hidden_from_conn(conn);
+        if let Ok(mut g) = self.trashed_or_hidden_ids.lock() {
+            *g = trashed_hidden;
+        }
+        let fts_ready = load_fts_ready_from_conn(conn);
+        self.fts_ready
+            .store(fts_ready, std::sync::atomic::Ordering::Release);
+    }
+
     /// Thực thi truy vấn tìm kiếm trên kết nối WAL tách biệt hoàn toàn với `read_conn`.
     fn with_search<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Result<T, String> {
         if let Ok(sg) = self.search_conn.lock() {

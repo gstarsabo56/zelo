@@ -2,6 +2,7 @@
 //! điều phối sự kiện realtime và toàn bộ luồng nghiệp vụ bất đồng bộ.
 
 pub mod app_lock;
+pub mod backup_actions;
 pub mod bank_qr;
 pub mod call_actions;
 pub mod chat_actions;

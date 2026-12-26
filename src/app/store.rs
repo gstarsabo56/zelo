@@ -222,6 +222,12 @@ pub struct AppStore {
     pub update_state: crate::system::updater::UpdateState,
     pub sync_open: bool,
     pub storage_modal_open: bool,
+    pub backup_modal_open: bool,
+    pub backup_busy: bool,
+    pub backup_error: Option<String>,
+    pub backup_result: Option<String>,
+    pub backup_selected_file: Option<(std::path::PathBuf, zalo_app::backup::BackupHeaderInfo)>,
+    pub backup_restore_report: Option<zalo_app::backup::RestoreReport>,
     /// Mở modal Quản lý tương tác (`Some(0)` = Bạn bè, `Some(1)` = Nhóm).
     pub contact_manager_open: Option<usize>,
     pub sync_msg: String,
@@ -535,6 +541,12 @@ impl AppStore {
             update_state: crate::system::updater::UpdateState::default(),
             sync_open: false,
             storage_modal_open: false,
+            backup_modal_open: false,
+            backup_busy: false,
+            backup_error: None,
+            backup_result: None,
+            backup_selected_file: None,
+            backup_restore_report: None,
             contact_manager_open: None,
             sync_msg: String::new(),
             sync_progress: SyncProgress::default(),
@@ -1286,6 +1298,12 @@ impl AppStore {
         self.profile_modal_open = false;
         self.contact_manager_open = None;
         self.storage_modal_open = false;
+        self.backup_modal_open = false;
+        self.backup_busy = false;
+        self.backup_error = None;
+        self.backup_result = None;
+        self.backup_selected_file = None;
+        self.backup_restore_report = None;
         self.command_palette_open = false;
         self.select_mode = false;
         self.selected_msgs.clear();
@@ -1680,6 +1698,7 @@ impl AppStore {
             || self.settings_open
             || self.sync_open
             || self.storage_modal_open
+            || self.backup_modal_open
             || self.contact_manager_open.is_some()
             || self.label_manager_open
             || self.profile_modal_open
@@ -1745,6 +1764,7 @@ impl AppStore {
         self.command_palette_open = false;
         self.sync_open = false;
         self.storage_modal_open = false;
+        self.backup_modal_open = false;
         self.contact_manager_open = None;
         self.logout_confirm = false;
         self.profile_modal_open = false;
@@ -1848,6 +1868,13 @@ impl AppStore {
         if self.group_link_preview.is_some() {
             self.group_link_preview = None;
             return true;
+        }
+        if self.backup_modal_open {
+            if !self.backup_busy {
+                self.backup_modal_open = false;
+                return true;
+            }
+            return false;
         }
 
         // 4. Primary action modals

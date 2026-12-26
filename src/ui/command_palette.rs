@@ -37,6 +37,7 @@ pub enum PaletteAction {
     ManageAccounts,
     LaunchProfile { profile_id: String, label: String },
     ExportChat(zalo_app::export::ExportFormat),
+    OpenBackupModal,
     CreatePoll,
     CreateReminder,
     GlobalSearch,
@@ -268,6 +269,30 @@ fn build_command_entries(ctx: &PaletteContextSnapshot) -> Vec<PaletteEntry> {
         }
     }
 
+    // 7b. Zero-Knowledge Encrypted Backup & Restore (.zalux-backup)
+    cmds.push(PaletteEntry {
+        id: "cmd-open-backup-modal".into(),
+        category: PaletteCategory::Command,
+        title: t(
+            lang,
+            "Sao lưu & Khôi phục dữ liệu (.zalux-backup)",
+            "Encrypted Backup & Restore (.zalux-backup)",
+        )
+        .into(),
+        subtitle: t(
+            lang,
+            "Sao lưu mã hoá AES-256-GCM + Argon2id hoặc khôi phục bản sao lưu",
+            "Create or restore an AES-256-GCM + Argon2id encrypted backup",
+        )
+        .into(),
+        keywords: "backup restore encrypted sao luu khoi phuc ma hoa zalux-backup archive".into(),
+        avatar: String::new(),
+        unread: 0,
+        is_group: false,
+        is_cloud: false,
+        action: PaletteAction::OpenBackupModal,
+    });
+
     // 8. Create Poll (when active thread is a group)
     if ctx.active_thread_id.is_some() && ctx.active_is_group {
         cmds.push(PaletteEntry {
@@ -472,6 +497,7 @@ fn entry_icon(action: &PaletteAction, is_group: bool, is_cloud: bool) -> IconKin
         PaletteAction::ManageAccounts => IconKind::Users,
         PaletteAction::LaunchProfile { .. } => IconKind::ExternalLink,
         PaletteAction::ExportChat(_) => IconKind::Download,
+        PaletteAction::OpenBackupModal => IconKind::Shield,
         PaletteAction::CreatePoll => IconKind::Poll,
         PaletteAction::CreateReminder => IconKind::Clock,
         PaletteAction::GlobalSearch => IconKind::Search,
@@ -695,6 +721,16 @@ impl CommandPaletteModalView {
             }
             PaletteAction::ExportChat(fmt) => {
                 chat_actions::export_active_thread_now(self.store.clone(), fmt, cx);
+            }
+            PaletteAction::OpenBackupModal => {
+                self.store.update(cx, |s, cx| {
+                    s.close_popovers();
+                    s.backup_error = None;
+                    s.backup_result = None;
+                    s.backup_restore_report = None;
+                    s.backup_modal_open = true;
+                    cx.notify();
+                });
             }
             PaletteAction::CreatePoll => {
                 self.store.update(cx, |s, cx| {
@@ -1270,6 +1306,7 @@ mod tests {
         assert!(cmds.iter().any(|e| e.action == PaletteAction::OpenSettings));
         assert!(cmds.iter().any(|e| e.action == PaletteAction::OpenCloud));
         assert!(cmds.iter().any(|e| e.action == PaletteAction::ManageAccounts));
+        assert!(cmds.iter().any(|e| e.action == PaletteAction::OpenBackupModal));
         assert!(cmds.iter().any(|e| e.action == PaletteAction::GlobalSearch));
     }
 }

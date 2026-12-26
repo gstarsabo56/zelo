@@ -4,6 +4,7 @@
 
 pub mod active_call_window;
 pub mod app_lock;
+pub mod backup_modal;
 pub mod bubbles;
 pub mod call;
 pub mod call_window;
@@ -150,6 +151,7 @@ pub struct RootShell {
     settings_modal: Entity<settings::SettingsModalView>,
     command_palette_modal: Entity<command_palette::CommandPaletteModalView>,
     storage_modal: Entity<storage_modal::StorageModalView>,
+    backup_modal: Entity<backup_modal::BackupModalView>,
     contact_manager: Entity<contact_manager::ContactManagerModalView>,
     lightbox: Entity<lightbox::LightboxView>,
     modals: Entity<modals::GlobalModalsView>,
@@ -241,6 +243,8 @@ impl RootShell {
             cx.new(|cx| command_palette::CommandPaletteModalView::new(store.clone(), window, cx));
         let storage_modal =
             cx.new(|cx| storage_modal::StorageModalView::new(store.clone(), window, cx));
+        let backup_modal =
+            cx.new(|cx| backup_modal::BackupModalView::new(store.clone(), window, cx));
         let contact_manager =
             cx.new(|cx| contact_manager::ContactManagerModalView::new(store.clone(), window, cx));
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx, false));
@@ -419,6 +423,7 @@ impl RootShell {
             settings_modal,
             command_palette_modal,
             storage_modal,
+            backup_modal,
             contact_manager,
             lightbox,
             modals,
@@ -951,6 +956,12 @@ impl RootShell {
             }
             if self.store.read(cx).contact_manager_open.is_some()
                 && self.contact_manager.update(cx, |m, cx| m.handle_escape(cx))
+            {
+                cx.stop_propagation();
+                return;
+            }
+            if self.store.read(cx).backup_modal_open
+                && self.backup_modal.update(cx, |m, cx| m.handle_escape(cx))
             {
                 cx.stop_propagation();
                 return;
@@ -1655,7 +1666,7 @@ impl Render for RootShell {
             drop_color_mode, cfg_drop_y_ratio, bubble_ttl_ms, bubble_timer_bar, sticker_open, toast, toast_error,
             person_card, group_popup_open, create_group_open, invite_group_open,
             group_call_pick_open, group_call_invite_open, profile_modal_open,
-            settings_open, command_palette_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open,
+            settings_open, command_palette_open, sync_open, storage_modal_open, backup_modal_open, contact_manager_open, lightbox_open,
             send_card_open, lang) = {
             let s = self.store.read(cx);
             (
@@ -1700,6 +1711,7 @@ impl Render for RootShell {
                 s.command_palette_open,
                 s.sync_open,
                 s.storage_modal_open,
+                s.backup_modal_open,
                 s.contact_manager_open.is_some(),
                 s.lightbox.is_some() && !s.lightbox_in_window,
                 s.send_card_open,
@@ -2800,6 +2812,14 @@ impl Render for RootShell {
         // đồng thời vẫn cho phép popup cảm xúc & chi tiết cảm xúc chung ở tầng 65 nổi phía trên) ---
         if lightbox_open {
             root = root.child(gpui::deferred(lightbox::render_lightbox(&self.lightbox)).with_priority(55));
+        }
+
+        // --- Sao lưu & Khôi phục mã hoá (.zalux-backup) ---
+        if backup_modal_open {
+            root = root.child(
+                gpui::deferred(backup_modal::render_backup_modal(&self.backup_modal))
+                    .with_priority(65),
+            );
         }
 
         // --- Command Palette (Cmd/Ctrl+K) luôn nổi tầng trên cùng ---

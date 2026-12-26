@@ -9456,6 +9456,55 @@ pub async fn export_thread_history(
     .map_err(|e| e.to_string())?
 }
 
+/// Inspect the 84-byte binary header of a `.zalux-backup` file off the UI thread (zero Argon2id work).
+pub async fn inspect_backup_header_async(
+    path: std::path::PathBuf,
+    owner_uid: String,
+) -> Result<zalo_app::backup::BackupHeaderInfo, String> {
+    tokio::task::spawn_blocking(move || zalo_app::backup::inspect_backup_header(&path, &owner_uid))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Create a zero-knowledge encrypted `.zalux-backup` archive off the UI thread.
+/// Resolves only `<data_dir>/accounts/<owner_uid>/files` (never scans root `data_dir` or `session.json`).
+pub async fn create_backup_async(
+    owner_uid: String,
+    password: String,
+    opts: zalo_app::backup::BackupOptions,
+    dest: std::path::PathBuf,
+) -> Result<zalo_app::backup::BackupSummary, String> {
+    tokio::task::spawn_blocking(move || {
+        let c = core();
+        let media_root = zalo_app::db::account_dir(&c.data_dir, &owner_uid).map(|d| d.join("files"));
+        let media_opt = media_root.as_deref().filter(|p| p.is_dir());
+        zalo_app::backup::create_backup(&c.db, media_opt, &owner_uid, &password, &opts, &dest)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Decrypt, verify, and merge a `.zalux-backup` archive into the active account DB and media directory.
+pub async fn restore_backup_async(
+    owner_uid: String,
+    password: String,
+    src: std::path::PathBuf,
+) -> Result<zalo_app::backup::RestoreReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let c = core();
+        let media_root = zalo_app::db::account_dir(&c.data_dir, &owner_uid).map(|d| d.join("files"));
+        zalo_app::backup::restore_backup(
+            &c.db,
+            media_root.as_deref(),
+            &owner_uid,
+            &password,
+            &src,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
