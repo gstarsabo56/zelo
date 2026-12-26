@@ -1,8 +1,18 @@
 //! Kiểu dữ liệu trạng thái UI dùng chung giữa `src/app/` và `src/ui/` (GPUI).
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api;
+
+/// Trạng thái kết nối WebSocket realtime hiển thị trên dải trạng thái khung chat.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum ConnectionState {
+    #[default]
+    Connected,
+    Connecting,
+    Disconnected { retry_in_secs: u64 },
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayInfo {
@@ -23,7 +33,7 @@ impl Default for DisplayInfo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingAttachment {
     pub path: String,
     pub name: String,
@@ -98,7 +108,7 @@ impl ThreadDraft {
 }
 
 /// Tập thuộc tính định dạng ký tự dùng cho từng vùng chọn (`RichSpan`) hoặc kiểu đang gõ.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RichTextStyle {
     pub bold: bool,
     pub italic: bool,
@@ -145,7 +155,7 @@ impl RichTextStyle {
 }
 
 /// Một vùng định dạng liên tục trên `draft` theo byte offset UTF-8 (`start < end`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RichSpan {
     pub start: usize,
     pub end: usize,
@@ -848,7 +858,7 @@ pub fn parse_markdown_to_rich_paste(raw: &str) -> Option<ParsedRichPaste> {
     })
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComposerFmt {
     /// Kiểu đang bật cho ký tự MỚI gõ tiếp tại con trỏ (khi không bôi đen vùng chọn).
     pub bold: bool,

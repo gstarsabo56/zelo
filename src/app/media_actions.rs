@@ -601,26 +601,135 @@ pub fn send_sticker_now(store: Entity<AppStore>, sid: i64, cat: i64, kind: i64, 
         tid
     };
     note_sticker_recent(store.clone(), sid, cat, kind, cx);
-    store.update(cx, |s, cx| {
+    let (sess_gen, owner_uid, outbox_item) = store.update(cx, |s, cx| {
         if !s.sticker_keep_open {
             s.sticker_open = false;
         }
+        let url = api::sticker_url(sid, 130);
+        let now = crate::app::chat_actions::now_ms();
+        let max_existing_ts = s.messages.iter().map(|m| m.ts).max().unwrap_or(0);
+        let ts = now.max(max_existing_ts.saturating_add(1));
+        let local_id = crate::app::outbox_actions::next_outbox_id("stk", ts);
+        let ob = crate::app::OutboxItem {
+            local_id: local_id.clone(),
+            client_id: ts,
+            thread_id: tid.clone(),
+            kind: "sticker".to_string(),
+            payload: crate::app::OutboxPayload::Sticker {
+                sticker_id: sid,
+                cate_id: cat,
+                sticker_type: kind,
+                url,
+            },
+            status: "pending".to_string(),
+            last_error: None,
+            created_at_ms: ts,
+            auto_retry_until_ms: now.saturating_add(crate::app::outbox_actions::AUTO_RETRY_WINDOW_MS),
+        };
+        crate::app::outbox_actions::record_outbox_pending_in_store(s, ob.clone());
+        if s.active.as_deref() == Some(tid.as_str()) {
+            s.messages
+                .push(crate::app::outbox_actions::outbox_item_to_message(&ob));
+            s.messages.sort_by_key(|m| m.ts);
+            s.bump_messages_rev();
+            s.scroll_seq = s.scroll_seq.saturating_add(1);
+            s.at_bottom = true;
+            cx.emit(AppEvent::ScrollChatBottom);
+        }
         cx.emit(AppEvent::FocusComposer);
         cx.notify();
+        (s.session_gen, s.my_uid.clone(), ob)
     });
+    crate::app::outbox_actions::persist_outbox_upsert(owner_uid.clone(), &outbox_item);
+    let local_id = outbox_item.local_id;
+
     cx.spawn(async move |cx: &mut AsyncApp| {
         let tid_bg = tid.clone();
         let res = spawn_bg(async move { api::send_sticker(&tid_bg, sid, cat, kind).await }).await;
         match res {
             Ok(Ok(())) => {
-                let st = store.clone();
-                cx.update(|cx| crate::app::chat_actions::load_chat_now(st, tid, cx));
+                crate::app::outbox_actions::persist_outbox_delete(
+                    owner_uid.clone(),
+                    local_id.clone(),
+                );
+                let still_valid = store.update(cx, |s, cx| {
+                    if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
+                        return false;
+                    }
+                    crate::app::outbox_actions::remove_outbox_in_store(s, &tid, &local_id);
+                    if s.active.as_deref() == Some(tid.as_str()) {
+                        let before = s.messages.len();
+                        s.messages.retain(|m| {
+                            m.outbox_id.as_deref() != Some(local_id.as_str()) && m.id != local_id
+                        });
+                        if s.messages.len() != before {
+                            s.bump_messages_rev();
+                        }
+                    } else {
+                        api::invalidate_thread_msg_cache(&tid);
+                    }
+                    cx.notify();
+                    true
+                });
+                if still_valid {
+                    let st = store.clone();
+                    cx.update(|cx| crate::app::chat_actions::load_chat_now(st, tid, cx));
+                }
             }
             Ok(Err(e)) => {
-                store.update(cx, |s, cx| s.show_toast(e, true, cx));
+                crate::app::outbox_actions::persist_outbox_failed(
+                    owner_uid.clone(),
+                    local_id.clone(),
+                    e.clone(),
+                );
+                store.update(cx, |s, cx| {
+                    if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
+                        return;
+                    }
+                    crate::app::outbox_actions::mark_outbox_failed_in_store(
+                        s, &tid, &local_id, &e,
+                    );
+                    if s.active.as_deref() == Some(tid.as_str()) {
+                        if let Some(m) = s.messages.iter_mut().find(|m| {
+                            m.outbox_id.as_deref() == Some(local_id.as_str()) || m.id == local_id
+                        }) {
+                            m.pending = false;
+                            m.failed = true;
+                            m.failed_error = Some(e.clone());
+                            s.bump_messages_rev();
+                        }
+                    }
+                    s.show_toast(e, true, cx);
+                    cx.notify();
+                });
             }
             Err(e) => {
-                store.update(cx, |s, cx| s.show_toast(e.to_string(), true, cx));
+                let msg = e.to_string();
+                crate::app::outbox_actions::persist_outbox_failed(
+                    owner_uid.clone(),
+                    local_id.clone(),
+                    msg.clone(),
+                );
+                store.update(cx, |s, cx| {
+                    if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
+                        return;
+                    }
+                    crate::app::outbox_actions::mark_outbox_failed_in_store(
+                        s, &tid, &local_id, &msg,
+                    );
+                    if s.active.as_deref() == Some(tid.as_str()) {
+                        if let Some(m) = s.messages.iter_mut().find(|m| {
+                            m.outbox_id.as_deref() == Some(local_id.as_str()) || m.id == local_id
+                        }) {
+                            m.pending = false;
+                            m.failed = true;
+                            m.failed_error = Some(msg.clone());
+                            s.bump_messages_rev();
+                        }
+                    }
+                    s.show_toast(msg, true, cx);
+                    cx.notify();
+                });
             }
         }
     })

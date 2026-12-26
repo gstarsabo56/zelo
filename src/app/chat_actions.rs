@@ -45,7 +45,7 @@ pub fn now_ms() -> i64 {
 
 pub fn msg_richness(m: &api::Message) -> usize {
     let mut score = 0usize;
-    if !m.id.is_empty() && !m.id.starts_with("pending-") {
+    if !m.id.is_empty() && !crate::app::outbox_actions::is_local_outbox_msg_id(&m.id) {
         score += 100;
     }
     if !m.cli_id.is_empty() {
@@ -92,9 +92,9 @@ pub fn merge_duplicate_message(existing: &mut api::Message, incoming: api::Messa
         let cur = std::mem::take(existing);
         (cur, incoming)
     };
-    if (winner.id.is_empty() || winner.id.starts_with("pending-"))
+    if (winner.id.is_empty() || crate::app::outbox_actions::is_local_outbox_msg_id(&winner.id))
         && !other.id.is_empty()
-        && !other.id.starts_with("pending-")
+        && !crate::app::outbox_actions::is_local_outbox_msg_id(&other.id)
     {
         winner.id = other.id;
     }
@@ -141,6 +141,15 @@ pub fn merge_duplicate_message(existing: &mut api::Message, incoming: api::Messa
     winner.failed = winner.failed && other.failed;
     if !winner.pending && !winner.failed {
         winner.retry_text = None;
+        winner.outbox_id = None;
+        winner.failed_error = None;
+    } else {
+        if winner.outbox_id.is_none() {
+            winner.outbox_id = other.outbox_id;
+        }
+        if winner.failed_error.is_none() {
+            winner.failed_error = other.failed_error;
+        }
     }
     *existing = winner;
 }
@@ -1419,11 +1428,21 @@ fn select_thread_inner(store: Entity<AppStore>, tid: String, scroll_bottom: bool
             s.has_newer = false;
             s.loading_chat = local.is_empty();
             s.messages = local;
+            crate::app::outbox_actions::merge_outbox_into_messages(
+                &tid,
+                &s.outbox_by_thread,
+                &mut s.messages,
+            );
         } else {
             s.messages.clear();
+            crate::app::outbox_actions::merge_outbox_into_messages(
+                &tid,
+                &s.outbox_by_thread,
+                &mut s.messages,
+            );
             s.has_older = false;
             s.has_newer = false;
-            s.loading_chat = true;
+            s.loading_chat = s.messages.is_empty();
         }
 
         s.at_bottom = scroll_bottom;
@@ -1642,7 +1661,7 @@ fn merge_loaded_messages(existing: &[api::Message], list: Vec<api::Message>) -> 
     let mut merged: Vec<api::Message> = existing
         .iter()
         .filter(|m| {
-            if m.pending || m.failed || m.retry_text.is_some() {
+            if m.pending || m.failed || m.retry_text.is_some() || m.outbox_id.is_some() {
                 return true;
             }
             !(m.ts >= window_start
@@ -1715,6 +1734,11 @@ pub fn apply_loaded_messages(
     if !preserve_older {
         retain_unsent_text(&existing, &mut final_list);
     }
+    crate::app::outbox_actions::merge_outbox_into_messages(
+        tid,
+        &store.outbox_by_thread,
+        &mut final_list,
+    );
 
     // Giữ cờ delivered/seen live qua vòng reload.
     let prev: HashMap<String, (bool, bool)> = existing
@@ -1743,7 +1767,10 @@ pub fn apply_loaded_messages(
 }
 
 pub fn distinct_local_sends(a: &api::Message, b: &api::Message) -> bool {
-    (a.retry_text.is_some() || b.retry_text.is_some())
+    (a.retry_text.is_some()
+        || b.retry_text.is_some()
+        || a.outbox_id.is_some()
+        || b.outbox_id.is_some())
         && !a.cli_id.is_empty()
         && !b.cli_id.is_empty()
         && (a.mine != b.mine || a.cli_id != b.cli_id)
@@ -1752,9 +1779,8 @@ pub fn distinct_local_sends(a: &api::Message, b: &api::Message) -> bool {
 fn retain_unsent_text(previous: &[api::Message], loaded: &mut Vec<api::Message>) {
     for m in previous {
         if m.mine
-            && m.kind == "webchat"
             && (m.pending || m.failed)
-            && m.id.starts_with("pending-")
+            && crate::app::outbox_actions::is_local_outbox_msg_id(&m.id)
             && !loaded
                 .iter()
                 .any(|x| x.id == m.id || (x.mine && !m.cli_id.is_empty() && x.cli_id == m.cli_id))
@@ -2612,6 +2638,9 @@ pub fn typing_ping(store: Entity<AppStore>, cx: &mut App) {
 pub fn cancel_reply_only(store: Entity<AppStore>, cx: &mut App) {
     store.update(cx, |s, cx| {
         s.reply_to = None;
+        if s.has_active_composer_draft() {
+            s.sync_active_draft(now_ms());
+        }
         cx.notify();
     });
 }
@@ -2794,7 +2823,7 @@ pub fn send_pending_with_caption(
         String::new()
     };
     let total = items.len();
-    store.update(cx, |s, cx| {
+    let (sess_gen, owner_uid, prepared_items) = store.update(cx, |s, cx| {
         let lang = s.lang();
         let msg = if total == 1 {
             i18n::t(lang, "Đang gửi ảnh…", "Sending photo…").to_string()
@@ -2804,7 +2833,61 @@ pub fn send_pending_with_caption(
             format!("Đang gửi {total} ảnh/tệp…")
         };
         s.show_toast(msg, false, cx);
+
+        let max_existing_ts = s.messages.iter().map(|m| m.ts).max().unwrap_or(0);
+        let base_ts = now_ms().max(max_existing_ts.saturating_add(1));
+        let retry_until = now_ms().saturating_add(crate::app::outbox_actions::AUTO_RETRY_WINDOW_MS);
+        let mut prepared: Vec<(PendingAttachment, String, String, bool)> =
+            Vec::with_capacity(items.len());
+        let mut outbox_to_persist = Vec::with_capacity(items.len());
+
+        for (i, item) in items.into_iter().enumerate() {
+            let cap_attached = can_be_desc && !caption.is_empty() && last_img_idx == Some(i);
+            let cap = if cap_attached {
+                caption.clone()
+            } else {
+                String::new()
+            };
+            let ts = base_ts.saturating_add(i as i64);
+            let local_id = crate::app::outbox_actions::next_outbox_id("att", ts);
+            let ob = crate::app::OutboxItem {
+                local_id: local_id.clone(),
+                client_id: ts,
+                thread_id: tid.clone(),
+                kind: "attachment".to_string(),
+                payload: crate::app::OutboxPayload::Attachment {
+                    path: item.path.clone(),
+                    is_image: item.is_image,
+                    caption: cap.clone(),
+                },
+                status: "pending".to_string(),
+                last_error: None,
+                created_at_ms: ts,
+                auto_retry_until_ms: retry_until,
+            };
+            crate::app::outbox_actions::record_outbox_pending_in_store(s, ob.clone());
+            if s.active.as_deref() == Some(tid.as_str()) {
+                s.messages
+                    .push(crate::app::outbox_actions::outbox_item_to_message(&ob));
+            }
+            outbox_to_persist.push(ob);
+            prepared.push((item, local_id, cap, cap_attached));
+        }
+        if s.active.as_deref() == Some(tid.as_str()) {
+            s.messages.sort_by_key(|m| m.ts);
+            s.bump_messages_rev();
+            s.scroll_seq = s.scroll_seq.saturating_add(1);
+            s.at_bottom = true;
+            cx.emit(AppEvent::ScrollChatBottom);
+        }
+        cx.notify();
+        (s.session_gen, s.my_uid.clone(), (prepared, outbox_to_persist))
     });
+    let (prepared_jobs, outbox_to_persist) = prepared_items;
+    for ob in &outbox_to_persist {
+        crate::app::outbox_actions::persist_outbox_upsert(owner_uid.clone(), ob);
+    }
+
     // #169: mention trong caption (khớp cả alias lẫn tên gốc như tin nhắn chữ).
     let cap_members = {
         let s = store.read(cx);
@@ -2816,26 +2899,17 @@ pub fn send_pending_with_caption(
         .as_ref()
         .and_then(|m| build_group_mentions_json(caption.trim(), m));
 
-    let sess_gen = store.read(cx).session_gen;
-    // Kênh kết quả mang theo chính `PendingAttachment` của job để tệp gửi
-    // thất bại có thể khôi phục vào hàng chờ thay vì biến mất.
+    // Kênh kết quả mang theo `local_id` trong `outbox` để xoá khi thành công hoặc đánh dấu lỗi bền vững.
     let (done_tx, mut done_rx) =
-        tokio::sync::mpsc::unbounded_channel::<(PendingAttachment, Result<(), String>, bool)>();
+        tokio::sync::mpsc::unbounded_channel::<(String, PendingAttachment, Result<(), String>, bool)>();
     let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_bg = cancel_flag.clone();
     let tid_bg = tid.clone();
-    let caption_bg = caption.clone();
     let _worker = spawn_bg(async move {
-        let mut jobs: Vec<(PendingAttachment, String, Option<api::PhotoGroupMeta>, bool)> =
-            Vec::with_capacity(items.len());
+        let mut jobs: Vec<(String, PendingAttachment, String, Option<api::PhotoGroupMeta>, bool)> =
+            Vec::with_capacity(prepared_jobs.len());
         let mut img_pos = 0usize;
-        for (i, item) in items.into_iter().enumerate() {
-            let cap_attached = can_be_desc && !caption_bg.is_empty() && last_img_idx == Some(i);
-            let cap = if cap_attached {
-                caption_bg.clone()
-            } else {
-                String::new()
-            };
+        for (item, local_id, cap, cap_attached) in prepared_jobs {
             let pg = if groupable_total > 1
                 && item.is_image
                 && zalo_app::media::is_groupable_image_path(&item.path)
@@ -2850,13 +2924,13 @@ pub fn send_pending_with_caption(
             } else {
                 None
             };
-            jobs.push((item, cap, pg, cap_attached));
+            jobs.push((local_id, item, cap, pg, cap_attached));
         }
         // Album ảnh phải gửi tuần tự để giữ đúng thứ tự `idInGroup`; tệp thường
         // gửi song song tối đa 2 luồng (giãn ~80ms mỗi lần mở slot) để tránh
         // va chạm/rate-limit khi gửi nhiều tệp cùng lúc (#194).
         if groupable_total > 1 || jobs.len() <= 1 {
-            for (item, cap, pg, cap_attached) in jobs {
+            for (local_id, item, cap, pg, cap_attached) in jobs {
                 if cancel_bg.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
@@ -2869,20 +2943,22 @@ pub fn send_pending_with_caption(
                     cap_mentions.as_ref(),
                 )
                 .await;
-                let _ = done_tx.send((item, res, cap_attached));
+                let _ = done_tx.send((local_id, item, res, cap_attached));
             }
         } else {
             let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-            let mut handles: Vec<(PendingAttachment, tokio::task::JoinHandle<()>)> =
+            let mut handles: Vec<(String, PendingAttachment, tokio::task::JoinHandle<()>)> =
                 Vec::with_capacity(jobs.len());
-            for (item, cap, pg, cap_attached) in jobs {
+            for (local_id, item, cap, pg, cap_attached) in jobs {
                 let sem = sem.clone();
                 let tid_i = tid_bg.clone();
                 let tx_i = done_tx.clone();
                 let cancel_i = cancel_bg.clone();
                 let mi = cap_mentions.clone();
                 let fallback = item.clone();
+                let lid_fallback = local_id.clone();
                 handles.push((
+                    lid_fallback,
                     fallback,
                     tokio::spawn(async move {
                         let _permit = sem.acquire_owned().await;
@@ -2899,13 +2975,14 @@ pub fn send_pending_with_caption(
                             mi.as_ref(),
                         )
                         .await;
-                        let _ = tx_i.send((item, res, cap_attached));
+                        let _ = tx_i.send((local_id, item, res, cap_attached));
                     }),
                 ));
             }
-            for (fallback, h) in handles {
+            for (lid_fallback, fallback, h) in handles {
                 if let Err(e) = h.await {
                     let _ = done_tx.send((
+                        lid_fallback,
                         fallback,
                         Err(format!("lỗi tác vụ gửi tệp: {e}")),
                         false,
@@ -2917,24 +2994,26 @@ pub fn send_pending_with_caption(
 
     cx.spawn(async move |cx: &mut AsyncApp| {
         let mut sent = 0usize;
+        let mut failed_count = 0usize;
         let mut caption_sent_total = 0usize;
         let mut caption_attached = false;
-        // Tệp gửi thất bại được gom lại để khôi phục vào hàng chờ ở cuối
-        // (thay vì toast từng lỗi và làm biến mất tệp như trước #194).
-        let mut failed_items: Vec<PendingAttachment> = Vec::new();
         let mut last_err = String::new();
         while let Some(first) = done_rx.recv().await {
             let mut batch = vec![first];
             while let Ok(more) = done_rx.try_recv() {
                 batch.push(more);
             }
-            let still_valid = store.read_with(cx, |s, _| s.logged_in && s.session_gen == sess_gen);
+            let still_valid = store.read_with(cx, |s, _| {
+                s.logged_in && s.session_gen == sess_gen && s.my_uid == owner_uid
+            });
             if !still_valid {
                 cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 return;
             }
             let mut batch_ok = false;
-            for (item, res, cap_attached) in batch {
+            let mut ok_ids: Vec<String> = Vec::new();
+            let mut err_updates: Vec<(String, String)> = Vec::new();
+            for (local_id, _item, res, cap_attached) in batch {
                 match res {
                     Ok(()) => {
                         if cap_attached {
@@ -2942,18 +3021,72 @@ pub fn send_pending_with_caption(
                         }
                         sent += 1;
                         batch_ok = true;
+                        ok_ids.push(local_id);
                     }
                     Err(err) => {
-                        last_err = err;
-                        failed_items.push(item);
+                        failed_count += 1;
+                        last_err = err.clone();
+                        err_updates.push((local_id, err));
                     }
                 }
             }
+            for lid in &ok_ids {
+                crate::app::outbox_actions::persist_outbox_delete(owner_uid.clone(), lid.clone());
+            }
+            for (lid, err) in &err_updates {
+                crate::app::outbox_actions::persist_outbox_failed(
+                    owner_uid.clone(),
+                    lid.clone(),
+                    err.clone(),
+                );
+            }
+            let tid_upd = tid.clone();
+            store.update(cx, |s, cx| {
+                if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
+                    return;
+                }
+                let is_active = s.active.as_deref() == Some(tid_upd.as_str());
+                let mut touched_msgs = false;
+                for lid in &ok_ids {
+                    crate::app::outbox_actions::remove_outbox_in_store(s, &tid_upd, lid);
+                    if is_active {
+                        let before = s.messages.len();
+                        s.messages.retain(|m| {
+                            m.outbox_id.as_deref() != Some(lid.as_str()) && m.id != *lid
+                        });
+                        if s.messages.len() != before {
+                            touched_msgs = true;
+                        }
+                    }
+                }
+                for (lid, err) in &err_updates {
+                    crate::app::outbox_actions::mark_outbox_failed_in_store(s, &tid_upd, lid, err);
+                    if is_active {
+                        if let Some(m) = s.messages.iter_mut().find(|m| {
+                            m.outbox_id.as_deref() == Some(lid.as_str()) || m.id == *lid
+                        }) {
+                            m.pending = false;
+                            m.failed = true;
+                            m.failed_error = Some(err.clone());
+                            touched_msgs = true;
+                        }
+                    }
+                }
+                if touched_msgs {
+                    s.bump_messages_rev();
+                }
+                if !is_active && !ok_ids.is_empty() {
+                    api::invalidate_thread_msg_cache(&tid_upd);
+                }
+                cx.notify();
+            });
             if batch_ok {
                 reload_chat_async(store.clone(), tid.clone(), cx).await;
             }
         }
-        let still_valid = store.read_with(cx, |s, _| s.logged_in && s.session_gen == sess_gen);
+        let still_valid = store.read_with(cx, |s, _| {
+            s.logged_in && s.session_gen == sess_gen && s.my_uid == owner_uid
+        });
         if !still_valid {
             cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
             return;
@@ -2994,39 +3127,19 @@ pub fn send_pending_with_caption(
                 reload_chat_async(store.clone(), tid.clone(), cx).await;
             }
         }
-        if !failed_items.is_empty() {
-            // Còn đồng phiên đăng nhập hay không đã kiểm tra ở trên; kiểm tra
-            // lại ngay trong `update` trước khi khôi phục/trình toast.
-            let failed_count = failed_items.len();
-            let tid_summary = tid.clone();
+        if failed_count > 0 {
             let last_err_summary = last_err.clone();
             store.update(cx, move |s, cx| {
-                if !s.logged_in || s.session_gen != sess_gen {
+                if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
                     return;
                 }
-                let same_thread = s.active.as_deref() == Some(tid_summary.as_str());
-                let msg = if same_thread {
-                    merge_failed_attachments(&mut s.pending_attachments, failed_items);
-                    s.sync_active_draft(now_ms());
-                    cx.notify();
-                    if s.lang().is_en() {
-                        format!(
-                            "Sent {sent}/{total} files — kept {failed_count} failed file(s) to retry: {last_err_summary}"
-                        )
-                    } else {
-                        format!(
-                            "Đã gửi {sent}/{total} tệp — giữ lại {failed_count} tệp lỗi để gửi lại: {last_err_summary}"
-                        )
-                    }
-                } else if s.lang().is_en() {
-                    // Đã chuyển hội thoại: không khôi phục vào draft của
-                    // hội thoại khác, chỉ báo rõ kết quả gửi.
+                let msg = if s.lang().is_en() {
                     format!(
-                        "Sent {sent}/{total} files — {failed_count} failed file(s): {last_err_summary}"
+                        "Sent {sent}/{total} files ({failed_count} failed — use Retry or Discard on failed bubbles): {last_err_summary}"
                     )
                 } else {
                     format!(
-                        "Đã gửi {sent}/{total} tệp — {failed_count} tệp lỗi: {last_err_summary}"
+                        "Đã gửi {sent}/{total} tệp ({failed_count} lỗi — dùng Gửi lại hoặc Xoá trên bong bóng lỗi): {last_err_summary}"
                     )
                 };
                 s.show_toast(msg, true, cx);
@@ -3089,6 +3202,16 @@ fn merge_failed_attachments(
 }
 
 /// Gửi 1 tệp với 1 lần retry nhẹ (sau 350ms) nếu lỗi tạm thời.
+pub(crate) async fn send_file_with_retry_pub(
+    tid: &str,
+    path: &str,
+    caption: &str,
+    photo_group: Option<&api::PhotoGroupMeta>,
+    mentions: Option<&Value>,
+) -> Result<(), String> {
+    send_file_with_retry(tid, path, caption, photo_group, mentions).await
+}
+
 async fn send_file_with_retry(
     tid: &str,
     path: &str,
@@ -3422,8 +3545,12 @@ pub fn send_text_payload(
         let wire_chunks = plan_wire_chunks(&text, mentions.as_ref(), WIRE_TEXT_LIMIT_UTF16);
         let chunk_styles = split_spans_start_len(rich_styles.as_ref(), &wire_chunks);
         let chunk_mentions = split_spans_pos_len(mentions.as_ref(), &wire_chunks);
-        let mut pending_chain: Vec<(String, Arc<api::PendingText>)> =
+        let mut pending_chain: Vec<(String, Arc<api::PendingText>, String)> =
             Vec::with_capacity(wire_chunks.len());
+        let mut outbox_to_persist: Vec<crate::app::OutboxItem> =
+            Vec::with_capacity(wire_chunks.len());
+        let retry_until =
+            now_ms().saturating_add(crate::app::outbox_actions::AUTO_RETRY_WINDOW_MS);
         for (ci, &(cs, ce)) in wire_chunks.iter().enumerate() {
             let ts = base_ts.saturating_add(ci as i64);
             let chunk_text = {
@@ -3469,6 +3596,25 @@ pub fn send_text_payload(
                 zalo_app::rtf::parse_rtf(&opt_raw)
             };
 
+            let ob_item = crate::app::OutboxItem {
+                local_id: pending_id.clone(),
+                client_id: ts,
+                thread_id: tid.clone(),
+                kind: "text".to_string(),
+                payload: crate::app::OutboxPayload::Text {
+                    text: chunk_text.clone(),
+                    quote: chunk_quote.clone(),
+                    mentions: chunk_mentions_val.clone(),
+                    styles: chunk_styles_val.clone(),
+                },
+                status: "pending".to_string(),
+                last_error: None,
+                created_at_ms: ts,
+                auto_retry_until_ms: retry_until,
+            };
+            crate::app::outbox_actions::record_outbox_pending_in_store(s, ob_item.clone());
+            outbox_to_persist.push(ob_item);
+
             let pending = Arc::new(api::PendingText {
                 client_id: ts,
                 thread_id: tid.clone(),
@@ -3478,9 +3624,10 @@ pub fn send_text_payload(
                 styles: chunk_styles_val,
             });
             s.messages.push(api::Message {
-                id: pending_id,
+                id: pending_id.clone(),
                 cli_id: ts.to_string(),
                 retry_text: Some(pending.clone()),
+                outbox_id: Some(pending_id.clone()),
                 text: chunk_text.clone(),
                 ts,
                 mine: true,
@@ -3491,7 +3638,7 @@ pub fn send_text_payload(
                 pending: true,
                 ..Default::default()
             });
-            pending_chain.push((chunk_text, pending));
+            pending_chain.push((chunk_text, pending, pending_id));
         }
         // Luôn sort: kể cả 1 chunk, cache mới nạp ở trên (`has_newer`) có thể chứa
         // tin ts lớn hơn `base_ts` cũ → không sort sẽ chèn tin lạc quan vào giữa.
@@ -3500,21 +3647,25 @@ pub fn send_text_payload(
         s.scroll_seq = s.scroll_seq.saturating_add(1);
         s.at_bottom = true;
         cx.emit(AppEvent::ScrollChatBottom);
-        if let Some((last_text, _)) = pending_chain.last() {
+        if let Some((last_text, _, _)) = pending_chain.last() {
             sync_thread_preview_in_store(s, &tid, last_text, base_ts);
         }
         cx.notify();
 
-        Some((s.session_gen, pending_chain))
+        Some((s.session_gen, s.my_uid.clone(), pending_chain, outbox_to_persist))
     });
 
-    let Some((sess_gen, pending_chain)) = prepared else {
+    let Some((sess_gen, owner_uid, pending_chain, outbox_to_persist)) = prepared else {
         return;
     };
 
+    for ob in &outbox_to_persist {
+        crate::app::outbox_actions::persist_outbox_upsert(owner_uid.clone(), ob);
+    }
+
     let stop_tid = pending_chain
         .first()
-        .map(|(_, p)| p.thread_id.clone())
+        .map(|(_, p, _)| p.thread_id.clone())
         .unwrap_or_default();
     if !stop_tid.is_empty() {
         spawn_bg(async move {
@@ -3540,6 +3691,17 @@ fn begin_retry(m: &mut api::Message, tid: &str, session_gen: u64) -> Option<Arc<
 }
 
 pub fn retry_text(store: Entity<AppStore>, id: &str, cx: &mut App) {
+    let outbox_id = {
+        let s = store.read(cx);
+        s.messages
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.outbox_id.clone())
+    };
+    if let Some(lid) = outbox_id {
+        crate::app::outbox_actions::retry_outbox_item(store, lid, cx);
+        return;
+    }
     let job = store.update(cx, |s, cx| {
         if !s.logged_in || s.is_active_group_send_locked() {
             return None;
@@ -3547,24 +3709,27 @@ pub fn retry_text(store: Entity<AppStore>, id: &str, cx: &mut App) {
         let tid = s.active.as_deref()?;
         let m = s.messages.iter_mut().find(|m| m.id == id)?;
         let pending = begin_retry(m, tid, api::current_session_gen())?;
+        m.failed_error = None;
         let text = m.text.clone();
+        let lid = m.id.clone();
         s.bump_messages_rev();
         cx.notify();
-        Some((s.session_gen, text, pending))
+        Some((s.session_gen, text, pending, lid))
     });
-    if let Some((sess_gen, text, pending)) = job {
-        dispatch_text(store, sess_gen, text, pending, cx);
+    if let Some((sess_gen, text, pending, lid)) = job {
+        dispatch_outbox_text(store, sess_gen, text, pending, lid, cx);
     }
 }
 
-fn dispatch_text(
+pub(crate) fn dispatch_outbox_text(
     store: Entity<AppStore>,
     sess_gen: u64,
     text: String,
     pending: Arc<api::PendingText>,
+    outbox_id: String,
     cx: &mut App,
 ) {
-    dispatch_text_chain(store, sess_gen, vec![(text, pending)], cx);
+    dispatch_text_chain(store, sess_gen, vec![(text, pending, outbox_id)], cx);
 }
 
 /// Gửi tuần tự (đúng thứ tự) một chuỗi tin — dùng cho tin thường và tin dài
@@ -3573,12 +3738,12 @@ fn dispatch_text(
 fn dispatch_text_chain(
     store: Entity<AppStore>,
     sess_gen: u64,
-    chain: Vec<(String, Arc<api::PendingText>)>,
+    chain: Vec<(String, Arc<api::PendingText>, String)>,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx: &mut AsyncApp| {
-        for (text, pending) in chain {
-            settle_text_send(&store, sess_gen, text, pending, cx).await;
+        for (text, pending, outbox_id) in chain {
+            settle_text_send(&store, sess_gen, text, pending, outbox_id, cx).await;
         }
     })
     .detach();
@@ -3589,6 +3754,7 @@ async fn settle_text_send(
     sess_gen: u64,
     text: String,
     pending: Arc<api::PendingText>,
+    outbox_id: String,
     cx: &mut AsyncApp,
 ) {
     let tid = pending.thread_id.clone();
@@ -3597,10 +3763,11 @@ async fn settle_text_send(
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
 
-    store.update(cx, |s, cx| {
+    let db_action = store.update(cx, |s, cx| {
         if !s.logged_in || s.session_gen != sess_gen {
-            return;
+            return None;
         }
+        let owner_uid = s.my_uid.clone();
         if matches!(sent_res, Ok((_, true))) {
             let msg = i18n::t(
                 s.lang(),
@@ -3609,16 +3776,23 @@ async fn settle_text_send(
             );
             s.show_toast(msg, true, cx);
         }
-        match sent_res {
+        let db_op = match sent_res {
             Ok((mid, without_quote)) => {
+                crate::app::outbox_actions::remove_outbox_in_store(s, &tid, &outbox_id);
                 if s.active.as_deref() == Some(tid.as_str()) {
-                    if let Some(m) = s.messages.iter_mut().find(|m| m.id == pending_id) {
+                    if let Some(m) = s.messages.iter_mut().find(|m| {
+                        m.outbox_id.as_deref() == Some(outbox_id.as_str())
+                            || m.id == outbox_id
+                            || m.id == pending_id
+                    }) {
                         m.id = if mid.is_empty() {
                             m.cli_id.clone()
                         } else {
                             mid
                         };
                         m.retry_text = None;
+                        m.outbox_id = None;
+                        m.failed_error = None;
                         if without_quote {
                             m.quote = None;
                             if let Ok(Value::Object(mut raw)) = serde_json::from_str(&m.raw) {
@@ -3639,26 +3813,47 @@ async fn settle_text_send(
                 } else {
                     api::invalidate_thread_msg_cache(&tid);
                 }
+                Some((owner_uid, None))
             }
             Err(e) => {
+                // Luôn đánh dấu thất bại trong `outbox_by_thread` + DB kể cả khi người dùng
+                // đã chuyển sang hội thoại khác trước khi lỗi HTTP trả về.
+                let marked_outbox = crate::app::outbox_actions::mark_outbox_failed_in_store(
+                    s, &tid, &outbox_id, &e,
+                );
+                let mut active_bubble_marked = false;
                 if s.active.as_deref() == Some(tid.as_str()) {
-                    // Lịch sử hoặc WS đã xác nhận thì bỏ qua lỗi HTTP đến muộn.
-                    let Some(m) = s
-                        .messages
-                        .iter_mut()
-                        .find(|m| m.id == pending_id && m.pending)
-                    else {
-                        return;
-                    };
-                    m.pending = false;
-                    m.failed = true;
-                    s.bump_messages_rev();
+                    if let Some(m) = s.messages.iter_mut().find(|m| {
+                        (m.outbox_id.as_deref() == Some(outbox_id.as_str())
+                            || m.id == outbox_id
+                            || m.id == pending_id)
+                            && m.pending
+                    }) {
+                        m.pending = false;
+                        m.failed = true;
+                        m.failed_error = Some(e.clone());
+                        s.bump_messages_rev();
+                        active_bubble_marked = true;
+                    }
                 }
-                s.show_toast(e, true, cx);
+                // Nếu WS echo đã xác nhận và gỡ khỏi outbox + không còn bubble pending thì bỏ qua lỗi đến muộn.
+                if !marked_outbox && !active_bubble_marked && s.active.as_deref() == Some(tid.as_str()) {
+                    return None;
+                }
+                s.show_toast(e.clone(), true, cx);
+                Some((owner_uid, Some(e)))
             }
-        }
+        };
         cx.notify();
+        db_op
     });
+
+    if let Some((owner_uid, err_opt)) = db_action {
+        match err_opt {
+            None => crate::app::outbox_actions::persist_outbox_delete(owner_uid, outbox_id),
+            Some(e) => crate::app::outbox_actions::persist_outbox_failed(owner_uid, outbox_id, e),
+        }
+    }
 }
 
 pub fn pick_file(store: Entity<AppStore>, cx: &mut App) {
@@ -4072,7 +4267,7 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
         return;
     }
     let total = paths.len();
-    store.update(cx, |s, cx| {
+    let (owner_uid, prepared_paths, outbox_to_persist) = store.update(cx, |s, cx| {
         let lang = s.lang();
         let msg = if total == 1 {
             i18n::t(lang, "Đang gửi tệp…", "Sending file…").to_string()
@@ -4082,10 +4277,55 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
             format!("Đang gửi {total} tệp…")
         };
         s.show_toast(msg, false, cx);
+
+        let max_existing_ts = s.messages.iter().map(|m| m.ts).max().unwrap_or(0);
+        let base_ts = now_ms().max(max_existing_ts.saturating_add(1));
+        let retry_until = now_ms().saturating_add(crate::app::outbox_actions::AUTO_RETRY_WINDOW_MS);
+        let mut prepared: Vec<(String, String)> = Vec::with_capacity(paths.len());
+        let mut outbox_items: Vec<crate::app::OutboxItem> = Vec::with_capacity(paths.len());
+        for (i, path) in paths.into_iter().enumerate() {
+            let ts = base_ts.saturating_add(i as i64);
+            let local_id = crate::app::outbox_actions::next_outbox_id("file", ts);
+            let is_img = is_image_path(&path);
+            let ob = crate::app::OutboxItem {
+                local_id: local_id.clone(),
+                client_id: ts,
+                thread_id: tid.clone(),
+                kind: "attachment".to_string(),
+                payload: crate::app::OutboxPayload::Attachment {
+                    path: path.clone(),
+                    is_image: is_img,
+                    caption: String::new(),
+                },
+                status: "pending".to_string(),
+                last_error: None,
+                created_at_ms: ts,
+                auto_retry_until_ms: retry_until,
+            };
+            crate::app::outbox_actions::record_outbox_pending_in_store(s, ob.clone());
+            if s.active.as_deref() == Some(tid.as_str()) {
+                s.messages
+                    .push(crate::app::outbox_actions::outbox_item_to_message(&ob));
+            }
+            outbox_items.push(ob);
+            prepared.push((local_id, path));
+        }
+        if s.active.as_deref() == Some(tid.as_str()) {
+            s.messages.sort_by_key(|m| m.ts);
+            s.bump_messages_rev();
+            s.scroll_seq = s.scroll_seq.saturating_add(1);
+            s.at_bottom = true;
+            cx.emit(AppEvent::ScrollChatBottom);
+        }
+        cx.notify();
+        (s.my_uid.clone(), prepared, outbox_items)
     });
-    let groupable_total = paths
+    for ob in &outbox_to_persist {
+        crate::app::outbox_actions::persist_outbox_upsert(owner_uid.clone(), ob);
+    }
+    let groupable_total = prepared_paths
         .iter()
-        .filter(|p| zalo_app::media::is_groupable_image_path(p))
+        .filter(|(_, p)| zalo_app::media::is_groupable_image_path(p))
         .count();
     let group_layout_id = if groupable_total > 1 {
         now_ms().to_string()
@@ -4093,14 +4333,16 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
         String::new()
     };
 
-    let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+    let (done_tx, mut done_rx) =
+        tokio::sync::mpsc::unbounded_channel::<(String, Result<(), String>)>();
     let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_bg = cancel_flag.clone();
     let tid_bg = tid.clone();
     let _worker = spawn_bg(async move {
-        let mut jobs: Vec<(String, Option<api::PhotoGroupMeta>)> = Vec::with_capacity(paths.len());
+        let mut jobs: Vec<(String, String, Option<api::PhotoGroupMeta>)> =
+            Vec::with_capacity(prepared_paths.len());
         let mut img_pos = 0usize;
-        for path in paths {
+        for (local_id, path) in prepared_paths {
             let pg = if groupable_total > 1 && zalo_app::media::is_groupable_image_path(&path) {
                 let meta = api::PhotoGroupMeta {
                     group_layout_id: group_layout_id.clone(),
@@ -4112,39 +4354,43 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
             } else {
                 None
             };
-            jobs.push((path, pg));
+            jobs.push((local_id, path, pg));
         }
         // Tệp thường không thuộc album ảnh chạy song song tối đa 2 luồng (giãn
         // ~80ms mỗi lần mở slot) để gửi nhiều tệp ổn định, tránh va chạm (#194).
         if groupable_total > 1 || jobs.len() <= 1 {
-            for (path, pg) in jobs {
+            for (local_id, path, pg) in jobs {
                 if cancel_bg.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
                 let res = send_file_with_retry(&tid_bg, &path, "", pg.as_ref(), None).await;
-                let _ = done_tx.send(res);
+                let _ = done_tx.send((local_id, res));
             }
         } else {
             let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
             let mut handles = Vec::with_capacity(jobs.len());
-            for (path, pg) in jobs {
+            for (local_id, path, pg) in jobs {
                 let sem = sem.clone();
                 let tid_i = tid_bg.clone();
                 let tx_i = done_tx.clone();
                 let cancel_i = cancel_bg.clone();
-                handles.push(tokio::spawn(async move {
-                    let _permit = sem.acquire_owned().await;
-                    if cancel_i.load(std::sync::atomic::Ordering::Relaxed) {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(80)).await;
-                    let res = send_file_with_retry(&tid_i, &path, "", pg.as_ref(), None).await;
-                    let _ = tx_i.send(res);
-                }));
+                let lid_fallback = local_id.clone();
+                handles.push((
+                    lid_fallback,
+                    tokio::spawn(async move {
+                        let _permit = sem.acquire_owned().await;
+                        if cancel_i.load(std::sync::atomic::Ordering::Relaxed) {
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        let res = send_file_with_retry(&tid_i, &path, "", pg.as_ref(), None).await;
+                        let _ = tx_i.send((local_id, res));
+                    }),
+                ));
             }
-            for h in handles {
+            for (lid_fallback, h) in handles {
                 if let Err(e) = h.await {
-                    let _ = done_tx.send(Err(format!("lỗi tác vụ gửi tệp: {e}")));
+                    let _ = done_tx.send((lid_fallback, Err(format!("lỗi tác vụ gửi tệp: {e}"))));
                 }
             }
         }
@@ -4159,24 +4405,80 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
             while let Ok(more) = done_rx.try_recv() {
                 batch.push(more);
             }
-            let still_valid = store.read_with(cx, |s, _| s.logged_in && s.session_gen == sess_gen);
+            let still_valid = store.read_with(cx, |s, _| {
+                s.logged_in && s.session_gen == sess_gen && s.my_uid == owner_uid
+            });
             if !still_valid {
                 cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 return;
             }
             let mut batch_ok = false;
-            for res in batch {
+            let mut ok_ids: Vec<String> = Vec::new();
+            let mut err_updates: Vec<(String, String)> = Vec::new();
+            for (local_id, res) in batch {
                 match res {
                     Ok(()) => {
                         sent += 1;
                         batch_ok = true;
+                        ok_ids.push(local_id);
                     }
                     Err(err) => {
                         failed += 1;
-                        last_err = err;
+                        last_err = err.clone();
+                        err_updates.push((local_id, err));
                     }
                 }
             }
+            for lid in &ok_ids {
+                crate::app::outbox_actions::persist_outbox_delete(owner_uid.clone(), lid.clone());
+            }
+            for (lid, err) in &err_updates {
+                crate::app::outbox_actions::persist_outbox_failed(
+                    owner_uid.clone(),
+                    lid.clone(),
+                    err.clone(),
+                );
+            }
+            let tid_upd = tid.clone();
+            store.update(cx, |s, cx| {
+                if !s.logged_in || s.session_gen != sess_gen || s.my_uid != owner_uid {
+                    return;
+                }
+                let is_active = s.active.as_deref() == Some(tid_upd.as_str());
+                let mut touched_msgs = false;
+                for lid in &ok_ids {
+                    crate::app::outbox_actions::remove_outbox_in_store(s, &tid_upd, lid);
+                    if is_active {
+                        let before = s.messages.len();
+                        s.messages.retain(|m| {
+                            m.outbox_id.as_deref() != Some(lid.as_str()) && m.id != *lid
+                        });
+                        if s.messages.len() != before {
+                            touched_msgs = true;
+                        }
+                    }
+                }
+                for (lid, err) in &err_updates {
+                    crate::app::outbox_actions::mark_outbox_failed_in_store(s, &tid_upd, lid, err);
+                    if is_active {
+                        if let Some(m) = s.messages.iter_mut().find(|m| {
+                            m.outbox_id.as_deref() == Some(lid.as_str()) || m.id == *lid
+                        }) {
+                            m.pending = false;
+                            m.failed = true;
+                            m.failed_error = Some(err.clone());
+                            touched_msgs = true;
+                        }
+                    }
+                }
+                if touched_msgs {
+                    s.bump_messages_rev();
+                }
+                if !is_active && !ok_ids.is_empty() {
+                    api::invalidate_thread_msg_cache(&tid_upd);
+                }
+                cx.notify();
+            });
             if batch_ok {
                 reload_chat_async(store.clone(), tid.clone(), cx).await;
                 if total > 1 && sent + failed < total {
@@ -7407,6 +7709,9 @@ pub fn reply_to_msg(store: Entity<AppStore>, idx: usize, cx: &mut App) {
         }
         s.sticker_open = false;
         s.reply_to = Some(m);
+        if s.has_active_composer_draft() {
+            s.sync_active_draft(now_ms());
+        }
         cx.emit(AppEvent::FocusComposer);
         cx.notify();
     });

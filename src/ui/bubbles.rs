@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::api;
 use crate::app::{
     AppStore, LightboxItem, MsgPreviewModalState, ReminderDetailState, call_actions, chat_actions,
-    media_actions, social_actions, spawn_bg,
+    media_actions, outbox_actions, social_actions, spawn_bg,
 };
 use crate::i18n::{Lang, t, tr};
 use crate::system;
@@ -2011,27 +2011,78 @@ pub fn render_message_row(
                         .child(time_str),
                 );
             }
-            if *mine && msg.failed && msg.retry_text.is_some() && !select_mode && !is_masked_hidden
+            if *mine
+                && msg.failed
+                && (msg.retry_text.is_some() || msg.outbox_id.is_some())
+                && !select_mode
+                && !is_masked_hidden
             {
                 let retry_store = store.clone();
                 let id = msg.id.clone();
-                footer = footer.child(
-                    div()
-                        .id(("retry-text", *idx))
-                        .cursor_pointer()
-                        .px(px(7.0))
-                        .py(px(3.0))
-                        .rounded_full()
-                        .bg(hexa(0xf05d67, 0.16))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.danger)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
+                let retry_oid = msg.outbox_id.clone();
+                let err_tip = msg.failed_error.clone();
+                let danger_soft = gpui::Hsla {
+                    a: if pal.is_dark { 0.18 } else { 0.12 },
+                    ..pal.danger
+                };
+                let danger_hover = gpui::Hsla {
+                    a: if pal.is_dark { 0.28 } else { 0.20 },
+                    ..pal.danger
+                };
+                let mut retry_btn = div()
+                    .id(("retry-outbox", *idx))
+                    .cursor_pointer()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded_full()
+                    .bg(danger_soft)
+                    .hover(move |st| st.bg(danger_hover))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.danger)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(lid) = retry_oid.clone() {
+                            outbox_actions::retry_outbox_item(retry_store.clone(), lid, cx);
+                        } else {
                             chat_actions::retry_text(retry_store.clone(), &id, cx);
-                        })
-                        .child(t(lang, "Thử lại", "Retry")),
-                );
+                        }
+                    })
+                    .child(t(lang, "Gửi lại", "Retry"));
+                if let Some(tip_text) = err_tip.filter(|s| !s.trim().is_empty()) {
+                    retry_btn = retry_btn.tooltip(move |window, cx| {
+                        Tooltip::new(tip_text.clone()).build(window, cx)
+                    });
+                }
+                footer = footer.child(retry_btn);
+
+                if let Some(discard_oid) = msg.outbox_id.clone() {
+                    let discard_store = store.clone();
+                    footer = footer.child(
+                        div()
+                            .id(("discard-outbox", *idx))
+                            .cursor_pointer()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded_full()
+                            .bg(pal.surface3)
+                            .border_1()
+                            .border_color(pal.border)
+                            .hover(move |st| st.bg(pal.hover_subtle).text_color(pal.danger))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.muted)
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                outbox_actions::discard_outbox_item(
+                                    discard_store.clone(),
+                                    discard_oid.clone(),
+                                    cx,
+                                );
+                            })
+                            .child(t(lang, "Xoá", "Discard")),
+                    );
+                }
             } else if *mine {
                 footer = footer.child(render_tick(&msg, *idx, pal, lang));
             }
@@ -2184,7 +2235,7 @@ pub fn render_message_row(
                 || msg.pending
                 || is_media_only
                 || is_sticker_row;
-            if is_media_only {
+            if is_media_only && !msg.failed {
                 bubble_box = bubble_box.child(
                     div()
                         .absolute()
@@ -2198,8 +2249,51 @@ pub fn render_message_row(
                         .border_color(hexa(0xffffff, 0.14))
                         .child(footer),
                 );
+            } else if is_media_only && msg.failed {
+                bubble_box = bubble_box.child(
+                    div()
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .bg(if *mine { pal.mine } else { pal.surface })
+                        .border_t_1()
+                        .border_color(pal.border)
+                        .child(footer),
+                );
             } else if !is_poll && show_footer {
                 bubble_box = bubble_box.child(footer);
+            }
+            if *mine && msg.failed && !is_masked_hidden {
+                if let Some(err_text) = msg
+                    .failed_error
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let err_full = err_text.to_string();
+                    let err_display = if err_text.chars().count() > 72 {
+                        let clipped: String = err_text.chars().take(71).collect();
+                        format!("{clipped}...")
+                    } else {
+                        err_text.to_string()
+                    };
+                    bubble_box = bubble_box.child(
+                        div()
+                            .id(("failed-err-lbl", *idx))
+                            .w_full()
+                            .px(if is_media_only { px(10.0) } else { px(0.0) })
+                            .pb(if is_media_only { px(6.0) } else { px(0.0) })
+                            .pt(px(2.0))
+                            .when(is_media_only, |el| el.bg(if *mine { pal.mine } else { pal.surface }))
+                            .text_size(px(11.0))
+                            .text_color(pal.danger)
+                            .truncate()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(err_full.clone()).build(window, cx)
+                            })
+                            .child(err_display),
+                    );
+                }
             }
             if let Some(bursts) = render_heart_bursts(store, &msg, pal, cx) {
                 bubble_box = bubble_box.child(bursts);
@@ -2907,24 +3001,36 @@ fn render_hover_toolbar(
 // ---------------------------------------------------------------------------
 
 fn render_tick(m: &api::Message, idx: usize, pal: Palette, lang: Lang) -> AnyElement {
-    let tip = if m.failed {
-        t(lang, "Gửi thất bại", "Failed to send")
+    let tip: SharedString = if m.failed {
+        if let Some(err) = m
+            .failed_error
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            SharedString::from(format!(
+                "{}: {err}",
+                t(lang, "Gửi thất bại", "Failed to send")
+            ))
+        } else {
+            SharedString::from(t(lang, "Gửi thất bại", "Failed to send"))
+        }
     } else if m.pending {
-        t(lang, "Đang gửi…", "Sending…")
+        SharedString::from(t(lang, "Đang gửi…", "Sending…"))
     } else if m.seen {
-        t(
+        SharedString::from(t(
             lang,
             "Đã xem · Chuột phải tin nhắn để xem chi tiết",
             "Seen · Right-click message for details",
-        )
+        ))
     } else if m.delivered {
-        t(
+        SharedString::from(t(
             lang,
             "Đã nhận · Chuột phải tin nhắn để xem chi tiết",
             "Delivered · Right-click message for details",
-        )
+        ))
     } else {
-        t(lang, "Đã gửi", "Sent")
+        SharedString::from(t(lang, "Đã gửi", "Sent"))
     };
     let inner: AnyElement = if m.failed {
         div()
@@ -2983,7 +3089,7 @@ fn render_tick(m: &api::Message, idx: usize, pal: Palette, lang: Lang) -> AnyEle
         .id(ElementId::Name(SharedString::from(format!("tick-{idx}"))))
         .flex()
         .items_center()
-        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(inner)
         .into_any_element()
 }

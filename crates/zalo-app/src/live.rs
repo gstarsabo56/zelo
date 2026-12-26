@@ -120,6 +120,7 @@ async fn run(core: Arc<AppCore>, generation: u64) {
         }
 
         let mut connected_in_round = false;
+        core.emit("chat-event", json!({ "type": "ws_connecting" }));
         for url in urls {
             if core.current_live_generation() != generation {
                 return;
@@ -182,6 +183,13 @@ async fn run(core: Arc<AppCore>, generation: u64) {
             consecutive_failures = 0;
         }
 
+        if core.current_live_generation() != generation {
+            return;
+        }
+        core.emit(
+            "chat-event",
+            json!({ "type": "ws_disconnected", "retry_in_secs": backoff }),
+        );
         if !sleep_backoff(&core, generation, backoff).await {
             return;
         }
@@ -324,6 +332,8 @@ async fn session_loop(
                             open_queues(core, conn, &v, &mut nreq, &mut pending_queues).await;
                             if is_reconnect {
                                 core.emit("chat-event", json!({ "type": "ws_reconnected" }));
+                            } else {
+                                core.emit("chat-event", json!({ "type": "ws_connected" }));
                             }
                         }
                         if let Some((qcmd, qsub, qbody)) =

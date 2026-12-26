@@ -30,8 +30,8 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::api;
 use crate::app::{
-    AppEvent, AppStore, MsgPreviewModalState, SideCtxMenu, SideCtxTarget, call_actions,
-    chat_actions, media_actions, media_cache, social_actions,
+    AppEvent, AppStore, ConnectionState, MsgPreviewModalState, SideCtxMenu, SideCtxTarget,
+    call_actions, chat_actions, media_actions, media_cache, social_actions,
 };
 use crate::i18n::{Lang, t};
 use crate::ui::bubbles::active_upload;
@@ -457,12 +457,31 @@ impl ChatPaneView {
         };
 
         // 1. Trạng thái trống (chưa chọn hội thoại)
+        let connection_state = self.store.read(cx).connection_state.clone();
+        let conn_banner = if connection_state != ConnectionState::Connected {
+            Some(render_connection_banner(&connection_state, lang, pal))
+        } else {
+            None
+        };
         let Some(tid) = active_tid else {
             let show_open_btn = {
                 let s = self.store.read(cx);
                 s.compact_layout || s.desktop_sidebar_collapsed
             };
-            return render_empty_pane(&self.store, show_open_btn, lang, pal);
+            let empty = render_empty_pane(&self.store, show_open_btn, lang, pal);
+            if let Some(bar) = conn_banner {
+                return div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .bg(pal.chat_bg)
+                    .flex()
+                    .flex_col()
+                    .child(bar)
+                    .child(empty)
+                    .into_any_element();
+            }
+            return empty;
         };
 
         let is_group = active_thread.as_ref().map(|x| x.group).unwrap_or(false);
@@ -1326,6 +1345,7 @@ impl ChatPaneView {
                 }
             })
             .child(header)
+            .when_some(conn_banner, |el, bar| el.child(bar))
             .when_some(e2ee_banner, |el, bar| el.child(bar))
             .child(chat_canvas);
 
@@ -3320,5 +3340,59 @@ pub(crate) fn render_group_greeting_card(
         .items_center()
         .justify_center()
         .child(card)
+        .into_any_element()
+}
+
+/// Dải trạng thái kết nối WebSocket gọn nhẹ ở đầu khung chat (chỉ hiện khi không `Connected`).
+fn render_connection_banner(state: &ConnectionState, lang: Lang, pal: Palette) -> AnyElement {
+    let (icon_kind, accent_color, label) = match state {
+        ConnectionState::Connecting => (
+            IconKind::Refresh,
+            pal.amber,
+            t(lang, "Đang kết nối lại...", "Reconnecting...").to_string(),
+        ),
+        ConnectionState::Disconnected { retry_in_secs } => (
+            IconKind::Clock,
+            pal.danger,
+            if lang.is_en() {
+                format!("Offline — retrying in {retry_in_secs}s")
+            } else {
+                format!("Mất kết nối mạng — tự thử lại sau {retry_in_secs}s")
+            },
+        ),
+        ConnectionState::Connected => return div().into_any_element(),
+    };
+    let strip_bg = gpui::Hsla {
+        a: if pal.is_dark { 0.14 } else { 0.10 },
+        ..accent_color
+    };
+    div()
+        .id("ws-connection-banner")
+        .w_full()
+        .px(px(12.0))
+        .py(px(6.0))
+        .bg(pal.surface2)
+        .border_b_1()
+        .border_color(pal.border)
+        .child(
+            div()
+                .w_full()
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .bg(strip_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .child(icon(icon_kind, 13.0, accent_color))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text2)
+                        .child(label),
+                ),
+        )
         .into_any_element()
 }

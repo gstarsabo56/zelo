@@ -10,6 +10,7 @@ pub mod folder_zip;
 pub mod media_actions;
 pub mod media_cache;
 pub mod ocr_actions;
+pub mod outbox_actions;
 pub mod screenshot_actions;
 pub mod screenshot_raster;
 pub mod social_actions;
@@ -24,6 +25,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+pub use outbox_actions::{OutboxItem, OutboxPayload};
 pub use store::AppStore;
 pub use types::*;
 

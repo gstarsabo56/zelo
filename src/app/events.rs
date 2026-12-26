@@ -17,7 +17,7 @@ use crate::app::chat_actions::{
 use crate::app::media_actions::load_emoji;
 use crate::app::store::AppStore;
 use crate::app::types::{
-    ActiveCallSnapshot, AppEvent, CallUi, GroupMemberUi, GroupUi, SyncProgress,
+    ActiveCallSnapshot, AppEvent, CallUi, ConnectionState, GroupMemberUi, GroupUi, SyncProgress,
 };
 use crate::app::{clear_all_app_caches, spawn_bg};
 use crate::{i18n, reaction, system};
@@ -196,6 +196,10 @@ pub fn boot_session(store: Entity<AppStore>, cx: &mut App) {
             chat_actions::hydrate_saved_files_async(store.clone(), cx).await;
             cx.update(|cx| {
                 if store.read(cx).logged_in {
+                    crate::app::outbox_actions::hydrate_drafts_and_outbox_on_login(
+                        store.clone(),
+                        cx,
+                    );
                     load_emoji(store.clone(), cx);
                     load_me(store.clone(), cx);
                     chat_actions::load_threads(store.clone(), cx);
@@ -506,7 +510,18 @@ pub fn handle_event(store: &Entity<AppStore>, ev: &str, payload: Value, cx: &mut
         }
         "sync-progress" => handle_sync_progress(store, payload, cx),
         "sync-postprocess-done" => handle_post_sync_or_reconnect(store, false, cx),
-        "ws-reconnected" | "ws_reconnected" => handle_post_sync_or_reconnect(store, true, cx),
+        "ws-connecting" | "ws_connecting" => {
+            handle_ws_connection_event(store, "ws_connecting", &payload, cx);
+        }
+        "ws-connected" | "ws_connected" => {
+            handle_ws_connection_event(store, "ws_connected", &payload, cx);
+        }
+        "ws-disconnected" | "ws_disconnected" => {
+            handle_ws_connection_event(store, "ws_disconnected", &payload, cx);
+        }
+        "ws-reconnected" | "ws_reconnected" => {
+            handle_ws_connection_event(store, "ws_reconnected", &payload, cx);
+        }
         "session-expired" => {
             reset_session(store.clone(), cx);
             store.update(cx, |s, cx| {
@@ -1044,6 +1059,7 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
         cx.notify();
     });
 
+    crate::app::outbox_actions::hydrate_drafts_and_outbox_on_login(store.clone(), cx);
     load_emoji(store.clone(), cx);
     load_me(store.clone(), cx);
     chat_actions::load_threads(store.clone(), cx);
@@ -1800,13 +1816,76 @@ pub(crate) fn should_treat_active_thread_as_read(
     is_active_thread && window_focused
 }
 
+fn handle_ws_connection_event(
+    store: &Entity<AppStore>,
+    kind: &str,
+    payload: &Value,
+    cx: &mut App,
+) {
+    if !store.read(cx).logged_in {
+        return;
+    }
+    match kind {
+        "ws_connecting" | "ws-connecting" => {
+            store.update(cx, |s, cx| {
+                if s.connection_state != ConnectionState::Connecting {
+                    s.connection_state = ConnectionState::Connecting;
+                    cx.notify();
+                }
+            });
+        }
+        "ws_connected" | "ws-connected" => {
+            store.update(cx, |s, cx| {
+                if s.connection_state != ConnectionState::Connected {
+                    s.connection_state = ConnectionState::Connected;
+                    cx.notify();
+                }
+            });
+        }
+        "ws_disconnected" | "ws-disconnected" => {
+            let retry_in_secs = payload
+                .get("retry_in_secs")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(5);
+            let next = ConnectionState::Disconnected { retry_in_secs };
+            store.update(cx, |s, cx| {
+                if s.connection_state != next {
+                    s.connection_state = next;
+                    cx.notify();
+                }
+            });
+        }
+        "ws_reconnected" | "ws-reconnected" => {
+            store.update(cx, |s, cx| {
+                if s.connection_state != ConnectionState::Connected {
+                    s.connection_state = ConnectionState::Connected;
+                    cx.notify();
+                }
+            });
+            handle_post_sync_or_reconnect(store, true, cx);
+            crate::app::outbox_actions::auto_retry_eligible_on_reconnect(store.clone(), cx);
+        }
+        _ => {}
+    }
+}
+
 pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     if !store.read(cx).logged_in {
         return;
     }
     let kind = payload.get("type").and_then(|x| x.as_str()).unwrap_or("");
-    if matches!(kind, "ws_reconnected" | "ws-reconnected") {
-        handle_post_sync_or_reconnect(store, true, cx);
+    if matches!(
+        kind,
+        "ws_connecting"
+            | "ws-connecting"
+            | "ws_connected"
+            | "ws-connected"
+            | "ws_disconnected"
+            | "ws-disconnected"
+            | "ws_reconnected"
+            | "ws-reconnected"
+    ) {
+        handle_ws_connection_event(store, kind, &payload, cx);
         return;
     }
     if matches!(kind, "sync-postprocess-done" | "sync_postprocess_done") {
@@ -1976,10 +2055,10 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                             || (!is_call_msg
                                 && (m.id.is_empty()
                                     || m.pending
-                                    || m.id.starts_with("pending-")
+                                    || crate::app::outbox_actions::is_local_outbox_msg_id(&m.id)
                                     || x.id.is_empty()
                                     || x.pending
-                                    || x.id.starts_with("pending-"))
+                                    || crate::app::outbox_actions::is_local_outbox_msg_id(&x.id))
                                 && x.mine
                                 && m.mine
                                 && x.kind == m.kind
@@ -1988,11 +2067,21 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     });
 
                     if let Some(idx) = dup_idx {
+                        let prev_outbox_id = s.messages[idx].outbox_id.clone();
                         // Echo tin của mình mang giờ máy chủ: thay giờ tạm theo đồng hồ máy.
                         if m.mine && !m.pending && !m.id.is_empty() && m.ts > 0 {
                             s.messages[idx].ts = m.ts;
                         }
                         merge_duplicate_message(&mut s.messages[idx], m);
+                        if let Some(oid) = prev_outbox_id {
+                            if !s.messages[idx].pending && !s.messages[idx].failed {
+                                crate::app::outbox_actions::remove_outbox_in_store(s, &tid, &oid);
+                                crate::app::outbox_actions::persist_outbox_delete(
+                                    s.my_uid.clone(),
+                                    oid,
+                                );
+                            }
+                        }
                         dedupe_messages(&mut s.messages);
                         s.messages.sort_by_key(|x| x.ts);
                         s.bump_messages_rev();

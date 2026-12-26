@@ -114,6 +114,12 @@ pub struct AppStore {
     pub rich_styles_json: Option<Value>,
     /// Bản nháp soạn dở lưu riêng theo từng `thread_id` (tách biệt hoàn toàn giữa các hội thoại).
     pub thread_drafts: HashMap<String, ThreadDraft>,
+    /// Trạng thái kết nối WebSocket realtime hiện tại.
+    pub connection_state: ConnectionState,
+    /// Hàng đợi gửi tin cục bộ (pending / failed) theo từng `thread_id`.
+    pub outbox_by_thread: HashMap<String, Vec<crate::app::OutboxItem>>,
+    /// Tập `local_id` được tạo trong phiên hiện tại (mục khôi phục sau restart không nằm ở đây).
+    pub outbox_in_session_ids: HashSet<String>,
     pub typing_until: u64,
 
     // --- Panel Thông tin & Popup Nhóm/Người ---
@@ -430,6 +436,9 @@ impl AppStore {
             },
             rich_styles_json: None,
             thread_drafts: HashMap::new(),
+            connection_state: ConnectionState::Connected,
+            outbox_by_thread: HashMap::new(),
+            outbox_in_session_ids: HashSet::new(),
             typing_until: 0,
             show_info: false,
             group_popup_open: false,
@@ -1095,6 +1104,9 @@ impl AppStore {
         };
         self.rich_styles_json = None;
         self.thread_drafts.clear();
+        self.connection_state = ConnectionState::Connected;
+        self.outbox_by_thread.clear();
+        self.outbox_in_session_ids.clear();
         self.typing_until = 0;
         self.reply_to = None;
 
@@ -1241,7 +1253,17 @@ impl AppStore {
             return false;
         };
         if !self.has_active_composer_draft() {
-            return self.thread_drafts.remove(&tid).is_some();
+            let removed = self.thread_drafts.remove(&tid).is_some();
+            if removed && self.logged_in && !self.my_uid.is_empty() {
+                crate::app::outbox_actions::schedule_persist_draft(
+                    self.session_gen,
+                    self.my_uid.clone(),
+                    tid,
+                    None,
+                    false,
+                );
+            }
+            return removed;
         }
         let prev_ts = self.thread_drafts.get(&tid).map(|d| d.updated_at);
         let max_other_ts = self
@@ -1255,17 +1277,24 @@ impl AppStore {
             .max(max_other_ts.saturating_add(1))
             .max(prev_ts.unwrap_or(0));
         let sidebar_changed = prev_ts.is_none() || prev_ts.unwrap_or(0) <= max_other_ts;
-        self.thread_drafts.insert(
-            tid,
-            ThreadDraft {
-                text: self.draft.clone(),
-                pending_attachments: self.pending_attachments.clone(),
-                composer_fmt: self.composer_fmt.clone(),
-                rich_styles_json: self.rich_styles_json.clone(),
-                reply_to: self.reply_to.clone(),
-                updated_at: next_ts,
-            },
-        );
+        let snapshot = ThreadDraft {
+            text: self.draft.clone(),
+            pending_attachments: self.pending_attachments.clone(),
+            composer_fmt: self.composer_fmt.clone(),
+            rich_styles_json: self.rich_styles_json.clone(),
+            reply_to: self.reply_to.clone(),
+            updated_at: next_ts,
+        };
+        self.thread_drafts.insert(tid.clone(), snapshot.clone());
+        if self.logged_in && !self.my_uid.is_empty() {
+            crate::app::outbox_actions::schedule_persist_draft(
+                self.session_gen,
+                self.my_uid.clone(),
+                tid,
+                Some(snapshot),
+                false,
+            );
+        }
         sidebar_changed
     }
 
@@ -1282,19 +1311,35 @@ impl AppStore {
                     .map(|d| d.updated_at)
                     .filter(|&ts| ts > 0)
                     .unwrap_or(now_ms);
-                self.thread_drafts.insert(
-                    old_tid,
-                    ThreadDraft {
-                        text: self.draft.clone(),
-                        pending_attachments: self.pending_attachments.clone(),
-                        composer_fmt: self.composer_fmt.clone(),
-                        rich_styles_json: self.rich_styles_json.clone(),
-                        reply_to: self.reply_to.clone(),
-                        updated_at,
-                    },
-                );
+                let snapshot = ThreadDraft {
+                    text: self.draft.clone(),
+                    pending_attachments: self.pending_attachments.clone(),
+                    composer_fmt: self.composer_fmt.clone(),
+                    rich_styles_json: self.rich_styles_json.clone(),
+                    reply_to: self.reply_to.clone(),
+                    updated_at,
+                };
+                self.thread_drafts.insert(old_tid.clone(), snapshot.clone());
+                if self.logged_in && !self.my_uid.is_empty() {
+                    crate::app::outbox_actions::schedule_persist_draft(
+                        self.session_gen,
+                        self.my_uid.clone(),
+                        old_tid,
+                        Some(snapshot),
+                        true,
+                    );
+                }
             } else {
-                self.thread_drafts.remove(&old_tid);
+                let removed = self.thread_drafts.remove(&old_tid).is_some();
+                if removed && self.logged_in && !self.my_uid.is_empty() {
+                    crate::app::outbox_actions::schedule_persist_draft(
+                        self.session_gen,
+                        self.my_uid.clone(),
+                        old_tid,
+                        None,
+                        true,
+                    );
+                }
             }
         }
 
@@ -1316,8 +1361,17 @@ impl AppStore {
 
     /// Xoá sạch nháp và đính kèm đang soạn của hội thoại hiện tại (sau khi gửi hoặc rời hội thoại).
     pub fn clear_active_draft(&mut self) {
-        if let Some(tid) = self.active.as_deref() {
-            self.thread_drafts.remove(tid);
+        if let Some(tid) = self.active.clone() {
+            self.thread_drafts.remove(&tid);
+            if self.logged_in && !self.my_uid.is_empty() {
+                crate::app::outbox_actions::schedule_persist_draft(
+                    self.session_gen,
+                    self.my_uid.clone(),
+                    tid,
+                    None,
+                    true,
+                );
+            }
         }
         self.draft.clear();
         self.pending_attachments.clear();

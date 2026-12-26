@@ -46,8 +46,12 @@ fn core() -> &'static AppCore {
 }
 
 /// Thế hệ phiên đăng nhập hiện tại từ `AppCore` (tăng đơn điệu mỗi lần đăng nhập / đăng xuất).
+/// Trả về `1` (mốc khởi tạo của `AppCore::new`) khi `AppCore` chưa mở để tránh kéo
+/// SQLite/Keyring đồng bộ trên luồng UI hoặc trong unit test `AppStore::new()`.
 pub fn current_session_gen() -> u64 {
-    core().current_session_gen()
+    SHARED
+        .get()
+        .map_or(1, |s| s.core.current_session_gen())
 }
 
 pub fn wallpaper_db_gen() -> u64 {
@@ -352,6 +356,9 @@ pub struct PendingText {
     pub styles: Option<Value>,
 }
 
+pub use zalo_app::db::drafts::PersistedDraft;
+pub use zalo_app::db::outbox::OutboxRecord;
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Message {
     pub id: String,
@@ -382,6 +389,10 @@ pub struct Message {
     pub failed: bool,
     /// Chỉ giữ trong RAM khi chờ gửi hoặc chờ người dùng thử lại.
     pub retry_text: Option<std::sync::Arc<PendingText>>,
+    /// ID cục bộ trong bảng `outbox` (dùng cho nút Thử lại / Xoá của mọi tin gửi lỗi).
+    pub outbox_id: Option<String>,
+    /// Thông báo lỗi gửi gần nhất của tin trong `outbox` (hiển thị gọn trên bong bóng lỗi).
+    pub failed_error: Option<String>,
     /// Nội dung rich đã giải mã cho tin OA/ZInstant/webcontent/action-list.
     /// `None` = render text thường. Xem `zalo_app::rich` + `ui::rich::RichCard`.
     pub rich: Option<zalo_app::rich::RichMessage>,
@@ -2423,6 +2434,8 @@ pub fn message_from_row(v: &Value) -> Message {
         pending: false,
         failed: false,
         retry_text: None,
+        outbox_id: None,
+        failed_error: None,
         rich,
         rtf,
         delivered: bool_of(v, "delivered"),
@@ -5600,6 +5613,175 @@ pub fn save_recent_searches(ids: &[String]) {
         }
         core().db.set_setting("recent_searches", &json);
     });
+}
+
+// ---------------------------------------------------------------------------
+// Bản nháp hội thoại (`thread_drafts`) & Hàng đợi gửi tin (`outbox`) — SQLCipher
+// ---------------------------------------------------------------------------
+
+pub fn db_matches_owner(owner_uid: &str) -> bool {
+    let uid = owner_uid.trim();
+    if uid.is_empty() {
+        return true;
+    }
+    core().db.matches_owner(uid)
+}
+
+pub async fn load_all_drafts() -> Result<Vec<PersistedDraft>, String> {
+    tokio::task::spawn_blocking(|| core().db.load_all_drafts())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn upsert_draft(draft: PersistedDraft) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core().db.upsert_draft(&draft))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn upsert_draft_guarded(
+    expected_gen: u64,
+    owner_uid: String,
+    draft: PersistedDraft,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if current_session_gen() != expected_gen || !db_matches_owner(&owner_uid) {
+            return Ok(());
+        }
+        core().db.upsert_draft(&draft)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn delete_draft(thread_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core().db.delete_draft(&thread_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn delete_draft_guarded(
+    expected_gen: u64,
+    owner_uid: String,
+    thread_id: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if current_session_gen() != expected_gen || !db_matches_owner(&owner_uid) {
+            return Ok(());
+        }
+        core().db.delete_draft(&thread_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn clear_all_drafts() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| core().db.clear_all_drafts())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn load_all_outbox() -> Result<Vec<OutboxRecord>, String> {
+    tokio::task::spawn_blocking(|| core().db.load_all_outbox())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn load_outbox_for_thread(thread_id: String) -> Result<Vec<OutboxRecord>, String> {
+    tokio::task::spawn_blocking(move || core().db.load_outbox_for_thread(&thread_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn upsert_outbox_item(item: OutboxRecord) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core().db.upsert_outbox_item(&item))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn upsert_outbox_item_guarded(
+    expected_gen: u64,
+    owner_uid: String,
+    item: OutboxRecord,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if current_session_gen() != expected_gen || !db_matches_owner(&owner_uid) {
+            return Ok(());
+        }
+        core().db.upsert_outbox_item(&item)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn mark_outbox_failed(local_id: String, err: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core().db.mark_outbox_failed(&local_id, &err))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn mark_outbox_failed_guarded(
+    expected_gen: u64,
+    owner_uid: String,
+    local_id: String,
+    err: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if current_session_gen() != expected_gen || !db_matches_owner(&owner_uid) {
+            return Ok(());
+        }
+        core().db.mark_outbox_failed(&local_id, &err)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn mark_outbox_pending(local_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core().db.mark_outbox_pending(&local_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn mark_outbox_pending_guarded(
+    expected_gen: u64,
+    owner_uid: String,
+    local_id: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if current_session_gen() != expected_gen || !db_matches_owner(&owner_uid) {
+            return Ok(());
+        }
+        core().db.mark_outbox_pending(&local_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn delete_outbox_item(local_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || core().db.delete_outbox_item(&local_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub async fn delete_outbox_item_guarded(
+    expected_gen: u64,
+    owner_uid: String,
+    local_id: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if current_session_gen() != expected_gen || !db_matches_owner(&owner_uid) {
+            return Ok(());
+        }
+        core().db.delete_outbox_item(&local_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn mark_in_flight_failed_on_boot(err_msg: String) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || core().db.mark_in_flight_failed_on_boot(&err_msg))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub async fn load_notifications(

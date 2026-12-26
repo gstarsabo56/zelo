@@ -1,5 +1,7 @@
 //! Kho lưu trữ SQLCipher cục bộ: lược đồ bảng, chỉ mục FTS5 tiếng Việt và truy vấn tin nhắn.
 
+pub mod drafts;
+pub mod outbox;
 pub mod wallpaper;
 
 use std::path::{Path, PathBuf};
@@ -784,7 +786,30 @@ fn init_schema(conn: &rusqlite::Connection) -> Result<(), String> {
                 tomb_key TEXT PRIMARY KEY,
                 deleted_at INTEGER NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_deleted_tombstones_at ON deleted_tombstones(deleted_at DESC);",
+            CREATE INDEX IF NOT EXISTS idx_deleted_tombstones_at ON deleted_tombstones(deleted_at DESC);
+            -- Bản nháp soạn tin theo từng hội thoại (giữ nguyên sau khi khởi động lại ứng dụng).
+            CREATE TABLE IF NOT EXISTS thread_drafts (
+                thread_id TEXT PRIMARY KEY,
+                text TEXT NOT NULL,
+                attachments_json TEXT NOT NULL,
+                fmt_json TEXT NOT NULL,
+                rich_styles_json TEXT,
+                reply_to_json TEXT,
+                updated_at INTEGER NOT NULL
+            );
+            -- Hàng đợi gửi tin bền vững (text / tệp / ảnh / sticker) để thử lại hoặc huỷ an toàn.
+            CREATE TABLE IF NOT EXISTS outbox (
+                local_id TEXT PRIMARY KEY,
+                client_id INTEGER NOT NULL,
+                thread_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                last_error TEXT,
+                created_at_ms INTEGER NOT NULL,
+                auto_retry_until_ms INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_outbox_thread ON outbox(thread_id, created_at_ms);",
         )
         .map_err(|e| e.to_string())?;
         // Di trú 1 lần mảng `settings['deleted_msg_ids']` cũ sang bảng `deleted_tombstones`.
@@ -7230,6 +7255,8 @@ fn merge_call_content(old: &str, new: &str) -> String {
         let _ = conn.execute("DELETE FROM reaction_actions", []);
         let _ = conn.execute("DELETE FROM local_files", []);
         let _ = conn.execute("DELETE FROM deleted_tombstones", []);
+        let _ = conn.execute("DELETE FROM thread_drafts", []);
+        let _ = conn.execute("DELETE FROM outbox", []);
         let _ = conn.execute("DELETE FROM sqlite_sequence WHERE name='messages'", []);
         let _ = conn.execute("VACUUM", []);
         if let Ok(mut dg) = self.deleted_ids.lock() {
