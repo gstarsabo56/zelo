@@ -2171,12 +2171,26 @@ impl Db {
         total_inserted
     }
 
-    /// Đọc toàn bộ watermark đồng bộ tăng dần: `partition_key -> (synced_min_ts, synced_max_ts, full_synced)`.
+    /// Đọc toàn bộ watermark đồng bộ tăng dần: `partition_key -> (synced_min_ts, effective_max_ts, full_synced)`.
+    /// `effective_max_ts` tự động lấy giá trị lớn hơn giữa `sync_watermarks.synced_max_ts` và `MAX(messages.ts)`
+    /// thực tế của hội thoại (đi qua `idx_messages_thread_ts_id`), nên tin nhắn nhận qua WebSocket/gửi đi/khôi phục
+    /// luôn cập nhật mốc đồng bộ mà không phải kéo lại lịch sử cũ khi đổi máy.
     pub fn get_sync_watermarks(&self) -> std::collections::HashMap<String, (i64, i64, bool)> {
         self.with_read(|conn| {
             let mut out = std::collections::HashMap::new();
             let Ok(mut st) = conn.prepare_cached(
-                "SELECT partition_key, synced_min_ts, synced_max_ts, full_synced FROM sync_watermarks",
+                "SELECT
+                    w.partition_key,
+                    w.synced_min_ts,
+                    MAX(
+                        w.synced_max_ts,
+                        COALESCE(
+                            (SELECT MAX(m.ts) FROM messages m WHERE m.thread_id = w.thread_id AND w.thread_id != ''),
+                            0
+                        )
+                    ) AS effective_max_ts,
+                    w.full_synced
+                 FROM sync_watermarks w",
             ) else {
                 return out;
             };
@@ -13317,6 +13331,24 @@ mod tests {
         db.upsert_sync_watermarks_batch(&[("oneone/A".into(), "".into(), 50, 600, true)]);
         let wms = db.get_sync_watermarks();
         assert_eq!(wms.get("oneone/A"), Some(&(50, 600, true)));
+        assert_eq!(wms.get("group/B"), Some(&(200, 900, true)));
+    }
+
+    #[test]
+    fn get_sync_watermarks_advances_synced_max_ts_from_live_messages() {
+        let dir = TempDir::new("sync_watermark_live_advance");
+        let db = Db::open(&dir.0).expect("open");
+        db.upsert_sync_watermarks_batch(&[
+            ("oneone/A".into(), "u1".into(), 100, 500, true),
+            ("group/B".into(), "g1".into(), 200, 900, true),
+        ]);
+        // Tin nhắn realtime mới hơn mốc sync ban đầu của u1 -> watermark phải tự tịnh tiến theo MAX(ts).
+        db.cache_message("u1", "them", "An", "tin realtime mới", 1_500, Some("m-live-1"), None, "webchat", "");
+        // Tin nhắn cũ hơn mốc sync ban đầu của g1 -> không làm lùi watermark.
+        db.cache_message("g1", "me", "Me", "tin cũ", 400, Some("m-old-1"), None, "webchat", "");
+
+        let wms = db.get_sync_watermarks();
+        assert_eq!(wms.get("oneone/A"), Some(&(100, 1_500, true)));
         assert_eq!(wms.get("group/B"), Some(&(200, 900, true)));
     }
 

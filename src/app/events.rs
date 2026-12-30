@@ -1016,6 +1016,10 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
         .get("auto_sync")
         .and_then(|x| x.as_bool())
         .unwrap_or(false);
+    let open_sync_modal = payload
+        .get("open_sync_modal")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(auto_sync);
     system::sound::stop_ringtone_loop();
     system::notification::close_incoming_call_notification();
     clear_all_static_ui_caches();
@@ -1046,22 +1050,34 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
         s.contacts_tab = 0;
         let lang = s.lang();
         if auto_sync {
-            s.sync_open = true;
-            s.sync_msg = i18n::t(
-                lang,
-                "Đang kết nối để đồng bộ tin nhắn từ điện thoại…",
-                "Connecting to sync messages from your phone…",
-            )
-            .into();
-            s.sync_progress = SyncProgress {
-                running: true,
-                phase: "conversation".into(),
-                status: i18n::t(
+            s.sync_open = open_sync_modal;
+            let status_txt = if open_sync_modal {
+                i18n::t(
                     lang,
                     "Đang chuẩn bị đồng bộ từ điện thoại…",
                     "Preparing to sync from your phone…",
                 )
-                .into(),
+            } else {
+                i18n::t(
+                    lang,
+                    "Đang đồng bộ bù tin nhắn mới…",
+                    "Catching up missed messages…",
+                )
+            };
+            s.sync_msg = if open_sync_modal {
+                i18n::t(
+                    lang,
+                    "Đang kết nối để đồng bộ tin nhắn từ điện thoại…",
+                    "Connecting to sync messages from your phone…",
+                )
+            } else {
+                status_txt
+            }
+            .into();
+            s.sync_progress = SyncProgress {
+                running: true,
+                phase: "conversation".into(),
+                status: status_txt.into(),
                 percent: 5,
                 ..Default::default()
             };

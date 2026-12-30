@@ -25,6 +25,10 @@ pub struct Context {
     pub cookie: Option<String>,
     pub secret_key: Option<String>,
     pub uid: Option<String>,
+    /// Danh sách UID đã từng đăng nhập có dữ liệu cục bộ trên máy (phân tách dấu phẩy)
+    /// gửi kèm `reqqr`/`getLoginInfo` để Zalo nhận diện thiết bị cũ thay vì ép đồng bộ lại từ đầu.
+    #[serde(default)]
+    pub logged_uids: Option<String>,
     /// `wss://` endpoint from getLoginInfo
     pub zpw_ws: Option<String>,
     pub zpw_service_map_v3: Option<HashMap<String, Vec<String>>>,
@@ -43,6 +47,7 @@ impl Default for Context {
             cookie: None,
             secret_key: None,
             uid: None,
+            logged_uids: None,
             zpw_ws: None,
             zpw_service_map_v3: None,
             first_launch_ms: None,

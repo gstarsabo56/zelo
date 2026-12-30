@@ -52,7 +52,7 @@ fn sanitize_hostname(raw: &str) -> String {
     }
 }
 
-fn hostname() -> String {
+fn detect_hostname_uncached() -> String {
     if let Ok(s) = std::fs::read_to_string("/etc/hostname") {
         let trimmed = s.trim();
         if !trimmed.is_empty() {
@@ -67,7 +67,41 @@ fn hostname() -> String {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        for args in [
+            &["--get", "LocalHostName"][..],
+            &["--get", "ComputerName"][..],
+        ] {
+            if let Ok(out) = std::process::Command::new("scutil").args(args).output() {
+                if out.status.success() {
+                    let s = String::from_utf8_lossy(&out.stdout);
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        return sanitize_hostname(trimmed);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(out) = std::process::Command::new("hostname").arg("-s").output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return sanitize_hostname(trimmed);
+                }
+            }
+        }
+    }
     "Zalux".to_string()
+}
+
+fn hostname() -> String {
+    static CACHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHED.get_or_init(detect_hostname_uncached).clone()
 }
 
 fn json_uid_string(v: Option<&serde_json::Value>) -> Option<String> {
@@ -90,12 +124,19 @@ fn json_uid_string(v: Option<&serde_json::Value>) -> Option<String> {
 /// Cấu trúc tham số yêu cầu đăng nhập phiên desktop:
 /// `{"language","client_time"(sec),"imei","computer_name","logged_uids","self_g":0,"qr_form":0}`.
 fn pc_login_payload(ctx: &Context, ts_sec: i64) -> serde_json::Value {
+    let logged_uids = ctx
+        .logged_uids
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| ctx.uid.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or_default();
     serde_json::json!({
         "language": ctx.language,
         "client_time": ts_sec,
         "imei": ctx.imei.clone().unwrap_or_default(),
         "computer_name": hostname(),
-        "logged_uids": ctx.uid.clone().unwrap_or_default(),
+        "logged_uids": logged_uids,
         "self_g": 0,
         "qr_form": 0,
     })
@@ -817,6 +858,25 @@ mod tests {
         assert!(s.contains("dkey:<redacted>"));
         assert!(s.contains("zpw_kt:<redacted>"));
         assert!(s.contains("is_sync=1"));
+    }
+
+    #[test]
+    fn pc_login_payload_prefers_explicit_logged_uids_and_hostname_is_non_empty() {
+        let mut ctx = crate::context::create_pc_context(None);
+        ctx.imei = Some("stable-imei-123".into());
+        ctx.logged_uids = Some("111,222".into());
+        let p = pc_login_payload(&ctx, 1_700_000_000);
+        assert_eq!(p["imei"].as_str(), Some("stable-imei-123"));
+        assert_eq!(p["logged_uids"].as_str(), Some("111,222"));
+        let host = p["computer_name"].as_str().unwrap_or("");
+        assert!(!host.is_empty());
+        assert!(host.len() <= 48);
+
+        // Fallback về `ctx.uid` nếu `logged_uids` không được đặt.
+        ctx.logged_uids = None;
+        ctx.uid = Some("999".into());
+        let p2 = pc_login_payload(&ctx, 1_700_000_000);
+        assert_eq!(p2["logged_uids"].as_str(), Some("999"));
     }
 
     #[test]

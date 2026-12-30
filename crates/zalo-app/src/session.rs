@@ -21,6 +21,129 @@ const KEYRING_SERVICE: &str = "me.zalo.lite.unofficial";
 #[cfg(not(test))]
 const KEYRING_USER: &str = "session";
 const SESSION_FILE: &str = "session.json";
+const DEVICE_IMEI_FILE: &str = "device_imei";
+
+pub fn device_imei_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(DEVICE_IMEI_FILE)
+}
+
+fn sanitize_device_imei(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub(crate) fn persist_device_imei(data_dir: &Path, imei: &str) {
+    let Some(clean) = sanitize_device_imei(imei) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(data_dir);
+    let path = device_imei_path(data_dir);
+    let tmp = data_dir.join(format!("{DEVICE_IMEI_FILE}.tmp"));
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)
+        {
+            if f.write_all(clean.as_bytes()).is_ok() {
+                let _ = f.sync_all();
+                let _ = std::fs::rename(&tmp, &path);
+                return;
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    #[cfg(not(unix))]
+    {
+        if std::fs::write(&tmp, clean.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Đọc hoặc khởi tạo `device_imei` bền vững theo từng hồ sơ/máy để khi quét QR đăng nhập lại
+/// trên cùng một máy tính, Zalo nhận diện thiết bị cũ thay vì coi như máy mới tinh.
+pub(crate) fn load_or_create_device_imei(data_dir: &Path) -> String {
+    if let Ok(raw) = std::fs::read_to_string(device_imei_path(data_dir)) {
+        if let Some(clean) = sanitize_device_imei(&raw) {
+            return clean;
+        }
+    }
+    if let Some(sess) = read_session(data_dir) {
+        if let Some(clean) = sess.imei.as_deref().and_then(sanitize_device_imei) {
+            persist_device_imei(data_dir, &clean);
+            return clean;
+        }
+    }
+    let fresh = zalo_core::utils::new_imei(PC_USER_AGENT);
+    persist_device_imei(data_dir, &fresh);
+    fresh
+}
+
+/// Liệt kê các UID đã từng đăng nhập và đang có cơ sở dữ liệu cục bộ trên máy này
+/// (`<data_dir>/accounts/<uid>/zalo-lite.db`) để gửi kèm `logged_uids` khi tạo mã QR.
+pub(crate) fn discover_local_logged_uids(data_dir: &Path) -> Vec<String> {
+    let accounts_dir = data_dir.join("accounts");
+    let Ok(entries) = std::fs::read_dir(&accounts_dir) else {
+        return Vec::new();
+    };
+    let mut uids = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::trim).map(str::to_string) else {
+            continue;
+        };
+        if name.is_empty()
+            || name == "0"
+            || name.starts_with('.')
+            || !name.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let db_file = path.join("zalo-lite.db");
+        if std::fs::metadata(&db_file).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            uids.push(name);
+        }
+    }
+    uids.sort();
+    uids.dedup();
+    uids
+}
+
+/// Chính sách đồng bộ sau khi quét QR:
+/// - Trả về `(auto_sync, open_sync_modal)`:
+///   - Máy mới chưa có lịch sử cục bộ (`fresh_db = true`): tự đồng bộ và mở modal tiến trình 3 bước.
+///   - Máy đã có sẵn DB cục bộ (`fresh_db = false`): nếu điện thoại yêu cầu đồng bộ thì chỉ
+///     chạy đồng bộ bù tăng dần (delta) âm thầm ở nền (`open_sync_modal = false`), không bật
+///     popup che khung chat.
+pub(crate) fn qr_post_login_sync_plan(
+    sync_intent_enabled: Option<bool>,
+    fresh_db: bool,
+) -> (bool, bool) {
+    let auto_sync = match sync_intent_enabled {
+        Some(true) => true,
+        Some(false) => false,
+        None => fresh_db,
+    };
+    let open_sync_modal = auto_sync && fresh_db;
+    (auto_sync, open_sync_modal)
+}
 
 /// Giới hạn số lần tự tạo lại phiên QR trong suốt khi phiên chết giữa chừng
 /// (`18010`/`18012` — server xoay QR với nhịp ngắn, phiên xoay sống ~15s nếu không
@@ -241,12 +364,21 @@ impl AppCore {
         &self,
         client: &HttpClient,
     ) -> Result<zalo_core::qr::QrBegin, String> {
+        let data_dir = self.data_dir.clone();
+        let (device_imei, logged_uids) = tokio::task::spawn_blocking(move || {
+            let imei = load_or_create_device_imei(&data_dir);
+            let uids = discover_local_logged_uids(&data_dir);
+            (imei, uids)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
         let mut work_ctx = {
             let mut ctx = Self::lock(&self.ctx).map_err(|e| e.to_string())?;
             *ctx = create_pc_context(None);
-            ctx.imei = Some(zalo_core::utils::new_imei(PC_USER_AGENT));
+            ctx.imei = Some(device_imei);
             ctx.secret_key = None;
             ctx.uid = None;
+            ctx.logged_uids = (!logged_uids.is_empty()).then(|| logged_uids.join(","));
             ctx.clone()
         };
         let begun = qr::request_qr(client, &mut work_ctx)
@@ -267,12 +399,21 @@ impl AppCore {
         // lẫn lộn giữa `wpa.chat.zalo.me` và `qr.id.zalo.me` gây lỗi `getLoginInfo error_code: 102`.
         self.reset_account_caches();
         let client = qr::qr_http_client().map_err(|e| e.to_string())?;
+        let data_dir = self.data_dir.clone();
+        let (device_imei, logged_uids) = tokio::task::spawn_blocking(move || {
+            let imei = load_or_create_device_imei(&data_dir);
+            let uids = discover_local_logged_uids(&data_dir);
+            (imei, uids)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
         let mut work_ctx = {
             let mut ctx = Self::lock(&self.ctx)?;
             *ctx = create_pc_context(None);
-            ctx.imei = Some(zalo_core::utils::new_imei(PC_USER_AGENT));
+            ctx.imei = Some(device_imei);
             ctx.secret_key = None;
             ctx.uid = None;
+            ctx.logged_uids = (!logged_uids.is_empty()).then(|| logged_uids.join(","));
             ctx.clone()
         };
         self.set_cancel(false);
@@ -515,6 +656,16 @@ impl AppCore {
                 } else {
                     sess.imei.clone()
                 });
+                if let Some(ref im) = imei_val {
+                    if !im.trim().is_empty() {
+                        let dd = self.data_dir.clone();
+                        let im_clone = im.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            persist_device_imei(&dd, &im_clone);
+                        })
+                        .await;
+                    }
+                }
                 if ram_only {
                     // Chính sách an toàn mặc định: khi OS Keyring không khả dụng và người dùng
                     // chưa chủ động bật lưu không mã hoá, TUYỆT ĐỐI không ghi secret/cookie dạng rõ
@@ -579,26 +730,29 @@ impl AppCore {
                 let sync_intent = qr::detect_mobile_sync_intent(&confirm_data, &sess.raw_login_info);
                 let fresh_db = self.db.setting("initial_sync_done").is_none()
                     && self.db.message_count() == 0;
-                let auto_sync = match sync_intent.enabled {
-                    Some(true) => true,
-                    Some(false) => {
-                        self.db.set_setting("initial_sync_done", "skipped");
-                        false
-                    }
-                    None => fresh_db,
-                };
+                if matches!(sync_intent.enabled, Some(false)) {
+                    self.db.set_setting("initial_sync_done", "skipped");
+                }
+                let (auto_sync, open_sync_modal) =
+                    qr_post_login_sync_plan(sync_intent.enabled, fresh_db);
                 eprintln!(
-                    "[session] qr sync intent: enabled={:?} src={:?} has_temp_key={} fresh_db={} -> auto_sync={}",
+                    "[session] qr sync intent: enabled={:?} src={:?} has_temp_key={} fresh_db={} -> auto_sync={} open_sync_modal={}",
                     sync_intent.enabled,
                     sync_intent.source_key,
                     sync_intent.temp_key.is_some(),
                     fresh_db,
-                    auto_sync
+                    auto_sync,
+                    open_sync_modal
                 );
 
                 self.emit(
                     "qr-done",
-                    json!({"uid": sess.uid, "ws": sess.zpw_ws, "auto_sync": auto_sync}),
+                    json!({
+                        "uid": sess.uid,
+                        "ws": sess.zpw_ws,
+                        "auto_sync": auto_sync,
+                        "open_sync_modal": open_sync_modal
+                    }),
                 );
                 // Bắt đầu nhận tin realtime ngay sau khi có phiên.
                 let core_arc = Arc::new(self.clone());
@@ -918,6 +1072,7 @@ impl AppCore {
                     "ui.log",
                     "app.log.old",
                     "zalux-packs.json",
+                    DEVICE_IMEI_FILE,
                 ] {
                     if is_isolated_account_dir {
                         let removed = std::fs::remove_file(acct_dir.join(name));
@@ -1393,6 +1548,64 @@ mod tests {
             Some("24000003")
         );
         assert_eq!(extract_send2me_id(&json!({"send2me_id": "0"})), None);
+    }
+
+    #[test]
+    fn device_imei_persists_and_migrates_from_session_file() {
+        let dir = test_dir("device-imei-persist");
+        // 1) Migrate từ session.json cũ nếu có sẵn `imei`.
+        let legacy = SessionFile {
+            uid: "1001".into(),
+            imei: Some("legacy-imei-abc-123".into()),
+            ..Default::default()
+        };
+        write_session(&dir, &legacy).expect("write legacy session");
+        assert_eq!(load_or_create_device_imei(&dir), "legacy-imei-abc-123");
+        // Sau khi xoá session.json (giống `force_logout` khi bị đổi máy), `device_imei` vẫn giữ nguyên.
+        std::fs::remove_file(session_path(&dir)).expect("remove session.json");
+        assert_eq!(load_or_create_device_imei(&dir), "legacy-imei-abc-123");
+
+        // 2) Thư mục hoàn toàn mới tự sinh và lưu ổn định qua nhiều lần gọi.
+        let dir2 = test_dir("device-imei-fresh");
+        let first = load_or_create_device_imei(&dir2);
+        assert!(!first.is_empty());
+        assert_eq!(load_or_create_device_imei(&dir2), first);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn discover_local_logged_uids_finds_only_populated_account_dbs() {
+        let dir = test_dir("discover-logged-uids");
+        let a1 = dir.join("accounts").join("2002");
+        let a2 = dir.join("accounts").join("1001");
+        let empty = dir.join("accounts").join("3003");
+        let trash = dir.join("accounts").join(".trash-999");
+        std::fs::create_dir_all(&a1).unwrap();
+        std::fs::create_dir_all(&a2).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::write(a1.join("zalo-lite.db"), b"sqlite-data").unwrap();
+        std::fs::write(a2.join("zalo-lite.db"), b"sqlite-data").unwrap();
+        std::fs::write(empty.join("zalo-lite.db"), b"").unwrap();
+        std::fs::write(trash.join("zalo-lite.db"), b"sqlite-data").unwrap();
+
+        assert_eq!(discover_local_logged_uids(&dir), vec!["1001", "2002"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qr_post_login_sync_plan_keeps_returning_machine_non_blocking() {
+        // Máy mới tinh: mở modal đồng bộ khi phone tick hoặc không rõ.
+        assert_eq!(qr_post_login_sync_plan(Some(true), true), (true, true));
+        assert_eq!(qr_post_login_sync_plan(None, true), (true, true));
+        assert_eq!(qr_post_login_sync_plan(Some(false), true), (false, false));
+
+        // Máy đã có DB cục bộ: không bao giờ bật popup che khung chat; chỉ chạy bù nền khi phone tick.
+        assert_eq!(qr_post_login_sync_plan(Some(true), false), (true, false));
+        assert_eq!(qr_post_login_sync_plan(None, false), (false, false));
+        assert_eq!(qr_post_login_sync_plan(Some(false), false), (false, false));
     }
 }
 
