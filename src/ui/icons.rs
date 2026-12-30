@@ -139,6 +139,11 @@ pub enum IconKind {
     BlurGrid,
     Undo,
     Redo,
+    Inbox,
+    SplitPane,
+    Bookmark,
+    BookmarkFilled,
+    SwapHoriz,
 }
 
 /// Trả về dữ liệu SVG tĩnh cho từng loại biểu tượng [`IconKind`].
@@ -448,6 +453,21 @@ pub fn svg_bytes(kind: IconKind) -> &'static [u8] {
         IconKind::Redo => icon_svg!(
             r#"<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>"#
         ),
+        IconKind::Inbox => icon_svg!(
+            r#"<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>"#
+        ),
+        IconKind::SplitPane => icon_svg!(
+            r#"<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/>"#
+        ),
+        IconKind::Bookmark => icon_svg!(
+            r#"<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>"#
+        ),
+        IconKind::BookmarkFilled => icon_svg_filled!(
+            r#"<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>"#
+        ),
+        IconKind::SwapHoriz => icon_svg!(
+            r#"<polyline points="17 1 21 5 17 9"/><line x1="3" y1="5" x2="21" y2="5"/><polyline points="7 23 3 19 7 15"/><line x1="21" y1="19" x2="3" y2="19"/>"#
+        ),
     }
 }
 
@@ -561,6 +581,11 @@ pub const fn icon_path(kind: IconKind) -> &'static str {
         IconKind::BlurGrid => "icons/blur-grid.svg",
         IconKind::Undo => "icons/undo.svg",
         IconKind::Redo => "icons/redo.svg",
+        IconKind::Inbox => "icons/inbox.svg",
+        IconKind::SplitPane => "icons/split-pane.svg",
+        IconKind::Bookmark => "icons/bookmark.svg",
+        IconKind::BookmarkFilled => "icons/bookmark-filled.svg",
+        IconKind::SwapHoriz => "icons/swap-horiz.svg",
     }
 }
 
@@ -673,6 +698,11 @@ fn icon_from_path(path: &str) -> Option<IconKind> {
         "icons/blur-grid.svg" => IconKind::BlurGrid,
         "icons/undo.svg" => IconKind::Undo,
         "icons/redo.svg" => IconKind::Redo,
+        "icons/inbox.svg" => IconKind::Inbox,
+        "icons/split-pane.svg" => IconKind::SplitPane,
+        "icons/bookmark.svg" => IconKind::Bookmark,
+        "icons/bookmark-filled.svg" => IconKind::BookmarkFilled,
+        "icons/swap-horiz.svg" => IconKind::SwapHoriz,
         _ => return None,
     })
 }

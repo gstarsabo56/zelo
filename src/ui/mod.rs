@@ -34,8 +34,10 @@ pub mod settings;
 pub mod screenshot_editor;
 pub mod sidebar;
 pub mod sidebar_edge;
+pub mod split_pane;
 pub mod contact_manager;
 pub mod storage_modal;
+pub mod tasks_hub;
 pub mod theme;
 pub mod stepped_slider;
 pub mod wallpaper;
@@ -138,6 +140,8 @@ pub struct RootShell {
     focus_handle: FocusHandle,
     sidebar: Entity<sidebar::SidebarView>,
     chat: Entity<chat::ChatPaneView>,
+    split_pane: Entity<split_pane::SplitChatPaneView>,
+    tasks_hub: Entity<tasks_hub::TasksHubView>,
     composer: Entity<composer::ComposerView>,
     picker: Entity<picker::PickerView>,
     info: Entity<info::InfoPanelView>,
@@ -157,7 +161,6 @@ pub struct RootShell {
     lightbox: Entity<lightbox::LightboxView>,
     modals: Entity<modals::GlobalModalsView>,
     mobile_dock: Entity<mobile_dock::MobileDockView>,
-    workspace_bar: Entity<workspace_bar::WorkspaceBarView>,
     mobile_view: u8,
     mobile_view_gen: u64,
     pending_geom: Option<system::WindowGeom>,
@@ -223,6 +226,8 @@ impl RootShell {
 
         let sidebar = cx.new(|cx| sidebar::SidebarView::new(store.clone(), window, cx));
         let chat = cx.new(|cx| chat::ChatPaneView::new(store.clone(), window, cx));
+        let split_pane = cx.new(|cx| split_pane::SplitChatPaneView::new(store.clone(), window, cx));
+        let tasks_hub = cx.new(|cx| tasks_hub::TasksHubView::new(store.clone(), window, cx));
         let composer = cx.new(|cx| composer::ComposerView::new(store.clone(), window, cx, false));
         let picker = cx.new(|cx| picker::PickerView::new(store.clone(), window, cx));
         let info = cx.new(|cx| info::InfoPanelView::new(store.clone(), window, cx));
@@ -252,7 +257,6 @@ impl RootShell {
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx, false));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
         let mobile_dock = cx.new(|cx| mobile_dock::MobileDockView::new(store.clone(), cx));
-        let workspace_bar = cx.new(|cx| workspace_bar::WorkspaceBarView::new(store.clone(), cx));
 
         crate::app::wallpaper::sync(&store, cx);
         let mut subs = Vec::new();
@@ -413,6 +417,8 @@ impl RootShell {
             focus_handle,
             sidebar,
             chat,
+            split_pane,
+            tasks_hub,
             composer,
             picker,
             info,
@@ -432,7 +438,6 @@ impl RootShell {
             lightbox,
             modals,
             mobile_dock,
-            workspace_bar,
             mobile_view: 0,
             mobile_view_gen: 0,
             pending_geom: None,
@@ -977,10 +982,6 @@ impl RootShell {
                 cx.stop_propagation();
                 return;
             }
-            if self.workspace_bar.update(cx, |b, cx| b.handle_escape(cx)) {
-                cx.stop_propagation();
-                return;
-            }
             if self.sidebar.update(cx, |s, cx| s.handle_escape(cx)) {
                 cx.stop_propagation();
                 return;
@@ -1187,6 +1188,52 @@ impl RootShell {
         } else {
             mods.control && !mods.platform
         };
+        if primary_mod && !mods.alt && !mods.shift && key == "\\" {
+            let split_action = {
+                let s = self.store.read(cx);
+                if s.logged_in && !s.has_blocking_modal() {
+                    if s.split_thread_id.is_some() {
+                        Some(None)
+                    } else {
+                        let ids = sidebar::visible_thread_ids_in_order(s);
+                        let candidate = ids
+                            .iter()
+                            .find(|id| Some(id.as_str()) != s.active.as_deref())
+                            .cloned()
+                            .or_else(|| s.active.clone());
+                        candidate.map(Some)
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(target) = split_action {
+                match target {
+                    Some(tid) => crate::app::work_actions::open_split_thread(self.store.clone(), tid, cx),
+                    None => crate::app::work_actions::close_split_thread(self.store.clone(), cx),
+                }
+                cx.stop_propagation();
+                return;
+            }
+        }
+
+        if primary_mod && mods.shift && !mods.alt && key.eq_ignore_ascii_case("t") {
+            let can_toggle = {
+                let s = self.store.read(cx);
+                s.logged_in && !s.has_blocking_modal()
+            };
+            if can_toggle {
+                let next_nav = if matches!(self.store.read(cx).work_nav, crate::app::WorkNavView::TasksHub) {
+                    crate::app::WorkNavView::AllChats
+                } else {
+                    crate::app::WorkNavView::TasksHub
+                };
+                crate::app::work_actions::set_work_nav(self.store.clone(), next_nav, cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
+
         if primary_mod && !mods.alt && !mods.shift {
             let digit = match key {
                 "1" => Some(1u8),
@@ -1668,7 +1715,7 @@ impl Render for RootShell {
             }
         }
 
-        let (logged_in, me_name, theme_name, primary_color, oled_dark, ui_font, rail_tab, has_active, show_info,
+        let (logged_in, me_name, theme_name, primary_color, oled_dark, ui_font, rail_tab, work_nav, has_active, split_open, show_info,
             compact_sidebar_open, desktop_sidebar_collapsed, collapsed_drawer_open,
             unread_peek_open, info_drawer_gen, droplet_eject_gen, droplet_absorb_gen,
             pending_liquid_cues, total_visible_unread, peek_bubbles, sidebar_reveal_mode, drop_w, drop_h, drop_full,
@@ -1686,7 +1733,9 @@ impl Render for RootShell {
                 s.shell_settings.oled_dark,
                 s.shell_settings.font_family.clone(),
                 s.rail_tab,
+                s.work_nav.clone(),
                 s.active.is_some(),
+                s.split_thread_id.is_some(),
                 s.show_info,
                 s.compact_sidebar_open,
                 s.desktop_sidebar_collapsed,
@@ -1832,8 +1881,12 @@ impl Render for RootShell {
             return login_root.into_any_element();
         }
 
-        let with_info = show_info && rail_tab != 1 && has_active;
-        let show_info_overlay = with_info && info_overlay;
+        let is_tasks_hub = matches!(work_nav, crate::app::WorkNavView::TasksHub);
+        let is_contacts_view = matches!(work_nav, crate::app::WorkNavView::Contacts) || rail_tab == 1;
+        let show_split_pane = split_open && !is_tasks_hub && !is_contacts_view && !is_mobile;
+        let with_info = show_info && !is_tasks_hub && !is_contacts_view && has_active;
+        let effective_info_overlay = info_overlay || (show_split_pane && vw < 1380.0);
+        let show_info_overlay = with_info && effective_info_overlay;
 
         if show_info_overlay && !self.last_show_info {
             self.local_info_anim_gen = self.local_info_anim_gen.wrapping_add(1);
@@ -1864,14 +1917,10 @@ impl Render for RootShell {
         let call_bar = call::render_call_bar(&self.store, window, cx);
 
         let has_call_bar = call_bar.is_some();
-        let workspace_bar_h = if !is_mobile {
-            workspace_bar::WORKSPACE_BAR_HEIGHT_PX
-        } else {
-            0.0
-        };
+        let canvas_pad_v = if is_mobile { 0.0 } else { 16.0 };
         let stage_h_f32 = (vh as f32
             - if needs_csd { 34.0 } else { 0.0 }
-            - workspace_bar_h
+            - canvas_pad_v
             - if has_call_bar { 44.0 } else { 0.0 })
             .max(320.0);
         self.last_stage_h = stage_h_f32;
@@ -1925,7 +1974,7 @@ impl Render for RootShell {
             .size_full()
             .overflow_hidden()
             .font_family(theme::current_ui_font_family())
-            .bg(pal.bg)
+            .bg(if is_mobile { pal.bg } else { pal.canvas })
             .text_color(pal.text);
         let hotkey_recording = self.store.read(cx).settings_open
             && self.settings_modal.read(cx).is_recording_hotkey_pub();
@@ -1938,21 +1987,15 @@ impl Render for RootShell {
             root = root.child(render_csd_titlebar(&title, pal, window));
         }
 
-        if !is_mobile {
-            root = root.child(self.workspace_bar.clone());
-        }
-
         if let Some(bar) = call_bar {
             root = root.child(bar);
         }
 
-        // Bố cục chính thống nhất cho cả màn rộng & màn hẹp (#31):
-        // - Màn rộng (>= 900px) & không thu gọn: Rail | Sidebar | Contacts / Chat [+ Info] + giọt `<` khi hover sidebar
-        // - Màn rộng thu gọn HOẶC màn hẹp (< 900px): ẩn cả Rail + Sidebar; giọt nước slime bám mép trái `x = 0`
-        //   (kéo dọc đàn hồi, đổi màu khi có unread, Quick Unread Peek, Stack Bubble tin mới & ngăn kéo nổi trượt mượt)
+        // Bố cục Zelo Work OS không thanh Rail dọc: mọi vùng chức năng là tấm nổi (Floating Panes)
+        // cách nhau 8px, bo góc 12px trên nền khung `pal.canvas`.
         let eff_vw = if vw > 100.0 { vw } else { self.last_viewport.0 };
         let sb_w = sidebar::compute_sidebar_width(is_compact, eff_vw);
-        let nav_panel_w = rail::RAIL_WIDTH_PX + sb_w;
+        let nav_panel_w = sb_w;
         let dock_p = self.dock_slide_progress.clamp(0.0, 1.0);
         let float_p = self.floating_slide_progress.clamp(0.0, 1.0);
         let show_docked_nav = dock_p > 0.002 && !is_mobile;
@@ -1968,7 +2011,8 @@ impl Render for RootShell {
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
-            .overflow_hidden();
+            .overflow_hidden()
+            .when(!is_mobile, |d| d.p(px(8.0)).gap(px(8.0)));
 
         if show_docked_nav {
             let nav_w = nav_panel_w * dock_p;
@@ -2016,9 +2060,13 @@ impl Render for RootShell {
                         .w(px(nav_panel_w))
                         .h_full()
                         .ml(px(shift_x))
+                        .rounded(px(12.0))
+                        .bg(pal.bg)
+                        .border_1()
+                        .border_color(pal.pane_border)
+                        .overflow_hidden()
                         .flex()
                         .flex_row()
-                        .child(rail::render_rail(&self.store, window, cx))
                         .child(self.sidebar.clone()),
                 );
             body = body.child(nav_docked);
@@ -2031,29 +2079,64 @@ impl Render for RootShell {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .overflow_hidden();
+            .overflow_hidden()
+            .when(!is_mobile, |d| d.gap(px(8.0)));
 
-        if rail_tab == 1 {
-            main_stage = main_stage.child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .overflow_hidden()
-                    .child(self.contacts.clone()),
-            );
+        let primary_pane_content = if is_tasks_hub {
+            self.tasks_hub.clone().into_any_element()
+        } else if is_contacts_view {
+            self.contacts.clone().into_any_element()
         } else {
+            chat_el.into_any_element()
+        };
+
+        main_stage = main_stage.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .bg(pal.surface)
+                .when(!is_mobile, |d| {
+                    d.rounded(px(12.0))
+                        .border_1()
+                        .border_color(pal.pane_border)
+                })
+                .overflow_hidden()
+                .child(primary_pane_content),
+        );
+
+        if show_split_pane {
+            let docked_sidebar_w = if show_docked_nav { nav_panel_w * dock_p } else { 0.0 };
+            let stage_avail_w = (eff_vw as f32 - docked_sidebar_w - 32.0).max(680.0);
+            let split_w = (stage_avail_w * 0.44).clamp(340.0, 620.0);
             main_stage = main_stage.child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.0))
+                    .w(px(split_w))
+                    .flex_shrink_0()
                     .h_full()
+                    .rounded(px(12.0))
+                    .bg(pal.surface)
+                    .border_1()
+                    .border_color(pal.pane_border)
                     .overflow_hidden()
-                    .child(chat_el),
+                    .child(self.split_pane.clone()),
             );
-            if with_info && !info_overlay {
-                main_stage = main_stage.child(info::render_info_panel(&self.info));
-            }
+        }
+
+        if with_info && !effective_info_overlay {
+            main_stage = main_stage.child(
+                div()
+                    .h_full()
+                    .flex_shrink_0()
+                    .when(!is_mobile, |d| {
+                        d.rounded(px(12.0))
+                            .border_1()
+                            .border_color(pal.pane_border)
+                            .bg(pal.surface)
+                    })
+                    .overflow_hidden()
+                    .child(info::render_info_panel(&self.info)),
+            );
         }
 
         let scrim_col = theme::hexa(0x000000, if pal.is_dark { 0.44 } else { 0.22 });
@@ -2343,7 +2426,11 @@ impl Render for RootShell {
                         spread_radius: px(0.0),
                         inset: false,
                     }])
-                    .child(rail::render_rail(&self.store, window, cx))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(pal.pane_border)
+                    .bg(pal.bg)
+                    .overflow_hidden()
                     .child(self.sidebar.clone());
 
                 body = body.child(scrim).child(drawer);
@@ -2720,7 +2807,7 @@ impl Render for RootShell {
             let top_px = (if needs_csd { 34.0 } else { 0.0 })
                 + (if has_call_bar { 42.0 } else { 0.0 })
                 + 84.0;
-            let left_px = if is_mobile { 10.0 } else { rail::RAIL_WIDTH_PX + 10.0 };
+            let left_px = if is_mobile { 10.0 } else { 18.0 };
             if sidebar_visible {
                 if let Some(ov) = sidebar::render_side_filter_overlay(
                     &self.store,

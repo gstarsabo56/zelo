@@ -96,11 +96,13 @@ pub fn default_quick_replies() -> Vec<String> {
 }
 
 /// Một mẫu tin nhắn nhanh gõ qua `/shortcut` trong khung soạn tin.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatSnippet {
     pub shortcut: String,
     pub title: String,
     pub content: String,
+    #[serde(default)]
+    pub category: String,
 }
 
 /// Chuẩn hoá mã gọi tắt snippet: bỏ dấu `/` đầu, bỏ khoảng trắng, chữ thường,
@@ -116,30 +118,51 @@ pub fn normalize_snippet_shortcut(raw: &str) -> String {
         .collect()
 }
 
-/// 4 mẫu tin nhắn nhanh mặc định dùng trong ô soạn tin với tiền tố `/`.
+/// Các mẫu câu công việc mặc định dùng trong ô soạn tin với tiền tố `/` và Kho mẫu câu.
 pub fn default_chat_snippets() -> Vec<ChatSnippet> {
     vec![
         ChatSnippet {
-            shortcut: "chao".into(),
-            title: "Lời chào".into(),
-            content: "Xin chào, mình có thể hỗ trợ gì cho bạn?".into(),
+            shortcut: "baogia".into(),
+            title: "Gửi báo giá".into(),
+            content: "Chào {ten}, mình gửi lại báo giá chi tiết ngày {ngay} để {ten} xem qua nhé. Nếu cần điều chỉnh hạng mục nào cứ nhắn lại giúp mình.".into(),
+            category: "Báo giá".into(),
+        },
+        ChatSnippet {
+            shortcut: "chotdon".into(),
+            title: "Xác nhận đơn hàng".into(),
+            content: "Cảm ơn {ten} đã xác nhận đơn hàng ngày {ngay}. Mình đã lên lịch xử lý và sẽ cập nhật tiến độ cho {ten} ngay khi hoàn tất.".into(),
+            category: "Báo giá".into(),
+        },
+        ChatSnippet {
+            shortcut: "henlich".into(),
+            title: "Hẹn lịch trao đổi".into(),
+            content: "Chào {ten}, mình hẹn trao đổi chi tiết vào ngày {ngay} nhé. {ten} xem khung giờ nào thuận tiện giúp mình.".into(),
+            category: "Hẹn lịch".into(),
+        },
+        ChatSnippet {
+            shortcut: "nhanviec".into(),
+            title: "Xác nhận nhận việc".into(),
+            content: "Mình đã nhận đầu việc từ {ten} lúc {gio} ngày {ngay}. Mình sẽ xử lý và báo lại kết quả sớm nhất.".into(),
+            category: "Nội bộ".into(),
         },
         ChatSnippet {
             shortcut: "camon".into(),
-            title: "Cảm ơn".into(),
-            content: "Cảm ơn bạn rất nhiều, mình đã nhận được thông tin.".into(),
+            title: "Cảm ơn phản hồi".into(),
+            content: "Cảm ơn {ten} rất nhiều, mình đã nhận được thông tin và sẽ phản hồi chi tiết ngay ạ.".into(),
+            category: "CSKH".into(),
         },
         ChatSnippet {
-            shortcut: "doi".into(),
-            title: "Chờ một lát".into(),
-            content: "Bạn vui lòng chờ mình một lát, mình sẽ phản hồi ngay.".into(),
-        },
-        ChatSnippet {
-            shortcut: "lienhe".into(),
-            title: "Thông tin liên hệ".into(),
-            content: "Bạn để lại số điện thoại hoặc email để mình liên hệ lại nhé.".into(),
+            shortcut: "choxuly".into(),
+            title: "Đang kiểm tra xử lý".into(),
+            content: "Chào {ten}, mình đã tiếp nhận yêu cầu lúc {gio} và đang kiểm tra. Mình sẽ nhắn lại kết quả cho {ten} ngay khi có thông tin.".into(),
+            category: "CSKH".into(),
         },
     ]
+}
+
+/// Bố cục tin nhắn mặc định của Zelo Work OS (`"stream"`).
+pub fn default_message_layout() -> String {
+    "stream".to_string()
 }
 
 /// Khoá JSON của cờ ghim nhóm Tin nhắn từ người lạ trong `shell-settings.json`.
@@ -478,6 +501,12 @@ pub struct ShellSettings {
     pub ocr_auto_detect_lightbox: bool,
     /// Phím tắt tuỳ chỉnh chuyên sâu (S5).
     pub hotkeys: HotkeyPrefs,
+    /// Bố cục tin nhắn: `"stream"` (Luồng công việc mặc định) | `"bubbles"` (Bong bóng gọn).
+    #[serde(default = "default_message_layout")]
+    pub message_layout: String,
+    /// Cờ di trú một lần lên giao diện Zelo Work OS v2.
+    #[serde(default)]
+    pub work_os_v2_migrated: bool,
 }
 
 /// Trạng thái định dạng văn bản giàu `Aa` được lưu bền vững trong `shell-settings.json`.
@@ -537,7 +566,7 @@ impl Default for ShellSettings {
             allow_unencrypted_storage: false,
             account_display_seen: true,
             composer_fmt: ComposerFmtPrefs::default(),
-            primary_color: "#0b7cff".into(),
+            primary_color: String::new(),
             sidebar_reveal_mode: "click".into(),
             sidebar_droplet_width: 20,
             sidebar_droplet_height: 84,
@@ -553,6 +582,8 @@ impl Default for ShellSettings {
             ocr_enabled: true,
             ocr_auto_detect_lightbox: true,
             hotkeys: HotkeyPrefs::default(),
+            message_layout: default_message_layout(),
+            work_os_v2_migrated: false,
         }
     }
 }
@@ -671,9 +702,23 @@ impl ShellSettings {
                 }
                 "primary_color" => {
                     if let Some(s) = v.as_str() {
-                        if let Some(rgb) = crate::ui::theme::parse_hex_rgb(s) {
+                        if s.trim().is_empty() {
+                            out.primary_color.clear();
+                        } else if let Some(rgb) = crate::ui::theme::parse_hex_rgb(s) {
                             out.primary_color = format!("#{rgb:06x}");
                         }
+                    }
+                }
+                "message_layout" => {
+                    if let Some(s) = v.as_str() {
+                        if matches!(s, "stream" | "bubbles") {
+                            out.message_layout = s.to_string();
+                        }
+                    }
+                }
+                "work_os_v2_migrated" => {
+                    if let Some(b) = v.as_bool() {
+                        out.work_os_v2_migrated = b;
                     }
                 }
                 "sidebar_reveal_mode" => {
@@ -769,6 +814,11 @@ impl ShellSettings {
                                 .and_then(|x| x.as_str())
                                 .map(|s| s.trim().chars().take(1000).collect::<String>())
                                 .unwrap_or_default();
+                            let category = obj
+                                .get("category")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.trim().chars().take(32).collect::<String>())
+                                .unwrap_or_default();
                             if shortcut.is_empty() || content.is_empty() {
                                 continue;
                             }
@@ -777,6 +827,7 @@ impl ShellSettings {
                                     shortcut,
                                     title,
                                     content,
+                                    category,
                                 });
                             }
                             if next.len() >= 50 {
@@ -963,10 +1014,15 @@ impl ShellSettings {
         if !valid_font_family(&self.font_family) {
             self.font_family = "system".to_string();
         }
-        if let Some(rgb) = crate::ui::theme::parse_hex_rgb(&self.primary_color) {
+        if self.primary_color.trim().is_empty() {
+            self.primary_color.clear();
+        } else if let Some(rgb) = crate::ui::theme::parse_hex_rgb(&self.primary_color) {
             self.primary_color = format!("#{rgb:06x}");
         } else {
-            self.primary_color = "#0b7cff".to_string();
+            self.primary_color.clear();
+        }
+        if !matches!(self.message_layout.as_str(), "stream" | "bubbles") {
+            self.message_layout = default_message_layout();
         }
         if !matches!(self.sidebar_reveal_mode.as_str(), "click" | "hover") {
             self.sidebar_reveal_mode = "click".to_string();
@@ -1000,6 +1056,24 @@ impl ShellSettings {
             let _ = self.hotkeys.set_field(field, value);
         }
         self
+    }
+
+    /// Di trú một lần từ cấu hình cũ sang Zelo Work OS v2:
+    /// đặt bố cục tin nhắn `"stream"` và xoá các mã màu xanh dương/cyan cũ để nhận màu Deep Pine mặc định.
+    pub fn apply_work_os_v2_migration(&mut self) -> bool {
+        if self.work_os_v2_migrated {
+            return false;
+        }
+        self.work_os_v2_migrated = true;
+        self.message_layout = default_message_layout();
+        let pc = self.primary_color.trim().to_ascii_lowercase();
+        if matches!(
+            pc.as_str(),
+            "" | "#0b7cff" | "#06b6d4" | "#2563eb" | "#0068ff" | "#3b82f6"
+        ) {
+            self.primary_color.clear();
+        }
+        true
     }
 }
 
@@ -1064,6 +1138,9 @@ fn settings_mutex() -> &'static std::sync::Mutex<ShellSettings> {
     SETTINGS.get_or_init(|| {
         let dir = shell_data_dir();
         let mut st = load_shell_settings(&dir);
+        if st.apply_work_os_v2_migration() {
+            save_shell_settings(&dir, &st);
+        }
         #[cfg(target_os = "linux")]
         {
             if let Some(base) = std::env::var_os("XDG_CONFIG_HOME")
@@ -1627,12 +1704,16 @@ mod tests {
                 find_global: "mod+alt+f".into(),
                 ..HotkeyPrefs::default()
             },
+            message_layout: "bubbles".into(),
+            work_os_v2_migrated: true,
         };
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 46);
-        assert_eq!(v["chat_snippets"].as_array().unwrap().len(), 4);
+        assert_eq!(obj.len(), 48);
+        assert_eq!(v["chat_snippets"].as_array().unwrap().len(), 6);
+        assert_eq!(v["message_layout"], "bubbles");
+        assert_eq!(v["work_os_v2_migrated"], true);
         // 5 trường mới (S5) serialize/deserialize chuẩn.
         assert_eq!(v["screenshot_default_send"], false);
         assert_eq!(v["screenshot_show_loupe"], false);
@@ -1828,7 +1909,7 @@ mod tests {
         assert_eq!(patched.sidebar_droplet_fullness, 92);
         assert_eq!(patched.sidebar_bubble_ttl_ms, 15000);
         assert!((patched.sidebar_droplet_y_ratio - 0.88).abs() < 1e-5);
-        assert_eq!(patched.primary_color, "#0b7cff");
+        assert_eq!(patched.primary_color, "");
 
         // File JSON chỉnh tay có giá trị biên xấu -> load_shell_settings tự chuẩn hoá qua sanitized().
         let dir = temp_dir("corrupt_bounds");
@@ -1844,7 +1925,7 @@ mod tests {
         assert_eq!(loaded.sidebar_droplet_fullness, 92);
         assert_eq!(loaded.sidebar_bubble_ttl_ms, 1500);
         assert!((loaded.sidebar_droplet_y_ratio - 0.12).abs() < 1e-5);
-        assert_eq!(loaded.primary_color, "#0b7cff");
+        assert_eq!(loaded.primary_color, "");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1963,10 +2044,10 @@ mod tests {
         assert_eq!(normalize_snippet_shortcut(&long).chars().count(), 24);
 
         let base = ShellSettings::default();
-        assert_eq!(base.chat_snippets.len(), 4);
+        assert_eq!(base.chat_snippets.len(), 6);
         let patched = base.merged_with_patch(&serde_json::json!({
             "chat_snippets": [
-                { "shortcut": "/Hi!", "title": "  Greeting ", "content": "Hello there" },
+                { "shortcut": "/Hi!", "title": "  Greeting ", "content": "Hello there", "category": "CSKH" },
                 { "shortcut": "hi", "title": "Dup", "content": "Ignored duplicate" },
                 { "shortcut": "", "title": "Empty", "content": "Ignored" },
                 { "shortcut": "ok", "title": "Empty body", "content": "   " }
@@ -1976,8 +2057,39 @@ mod tests {
         assert_eq!(patched.chat_snippets[0].shortcut, "hi");
         assert_eq!(patched.chat_snippets[0].title, "Greeting");
         assert_eq!(patched.chat_snippets[0].content, "Hello there");
+        assert_eq!(patched.chat_snippets[0].category, "CSKH");
 
         let reset = patched.merged_with_patch(&serde_json::json!({ "chat_snippets": null }));
-        assert_eq!(reset.chat_snippets.len(), 4);
+        assert_eq!(reset.chat_snippets.len(), 6);
+    }
+
+    #[test]
+    fn work_os_v2_migration_resets_legacy_defaults_once_and_preserves_custom_accent() {
+        let mut legacy = ShellSettings {
+            primary_color: "#2563eb".into(),
+            message_layout: "bubbles".into(),
+            work_os_v2_migrated: false,
+            ..Default::default()
+        };
+        assert!(legacy.apply_work_os_v2_migration());
+        assert!(legacy.work_os_v2_migrated);
+        assert_eq!(legacy.message_layout, "stream");
+        assert_eq!(legacy.primary_color, "");
+        // Second call is a no-op even if user later chooses bubbles + cobalt.
+        legacy.message_layout = "bubbles".into();
+        legacy.primary_color = "#3b82f6".into();
+        assert!(!legacy.apply_work_os_v2_migration());
+        assert_eq!(legacy.message_layout, "bubbles");
+        assert_eq!(legacy.primary_color, "#3b82f6");
+
+        // Custom non-legacy accent survives migration.
+        let mut custom = ShellSettings {
+            primary_color: "#eab308".into(),
+            work_os_v2_migrated: false,
+            ..Default::default()
+        };
+        assert!(custom.apply_work_os_v2_migration());
+        assert_eq!(custom.primary_color, "#eab308");
+        assert_eq!(custom.message_layout, "stream");
     }
 }

@@ -220,6 +220,8 @@ pub fn boot_session(store: Entity<AppStore>, cx: &mut App) {
                         store.clone(),
                         cx,
                     );
+                    crate::app::work_actions::hydrate_work_os_on_login(store.clone(), cx);
+                    crate::app::work_actions::start_snooze_timer(store.clone(), cx);
                     load_emoji(store.clone(), cx);
                     load_me(store.clone(), cx);
                     chat_actions::load_threads(store.clone(), cx);
@@ -1106,6 +1108,8 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     );
 
     crate::app::outbox_actions::hydrate_drafts_and_outbox_on_login(store.clone(), cx);
+    crate::app::work_actions::hydrate_work_os_on_login(store.clone(), cx);
+    crate::app::work_actions::start_snooze_timer(store.clone(), cx);
     load_emoji(store.clone(), cx);
     load_me(store.clone(), cx);
     chat_actions::load_threads(store.clone(), cx);
@@ -2077,6 +2081,19 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
 
             let is_sys_msg = crate::ui::rows::is_system(&m);
             let is_local_group_event_msg = m.kind == "group.event";
+            let is_split_thread = store.read(cx).split_thread_id.as_deref() == Some(tid.as_str())
+                && !store.read(cx).app_lock.locked();
+            if is_split_thread {
+                let m_split = m.clone();
+                let tid_split = tid.clone();
+                store.update(cx, |s, cx| {
+                    if crate::app::work_actions::apply_live_message_to_split(
+                        s, &tid_split, m_split,
+                    ) {
+                        cx.notify();
+                    }
+                });
+            }
             if is_active_thread {
                 let msg_is_mine = m.mine;
                 let msg_ts = m.ts;

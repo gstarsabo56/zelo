@@ -55,6 +55,19 @@ pub struct ChatHoverState {
     pub hovered_msg_gen: u64,
 }
 
+/// Chế độ điều hướng chính của Zelo Work OS trên thanh công việc hợp nhất.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum WorkNavView {
+    #[default]
+    AllChats,
+    NeedsReply,
+    Waiting,
+    Snoozed,
+    Folder(String),
+    TasksHub,
+    Contacts,
+}
+
 pub struct AppStore {
     pub wallpaper: super::wallpaper::Wallpapers,
     pub app_lock: super::app_lock::AppLock,
@@ -371,6 +384,19 @@ pub struct AppStore {
     pub profiles: Vec<zalo_app::profile::ProfileMeta>,
     pub running_profile_ids: HashSet<String>,
     pub active_profile_id: String,
+
+    // --- Zelo Work OS ---
+    pub work_folders: Vec<zalo_app::work::WorkFolder>,
+    pub work_meta: HashMap<String, zalo_app::work::WorkThreadMeta>,
+    pub work_tasks: Vec<zalo_app::work::WorkTask>,
+    pub work_bookmarks: Vec<zalo_app::work::WorkBookmark>,
+    pub work_nav: WorkNavView,
+    pub split_thread_id: Option<String>,
+    pub split_messages: Vec<api::Message>,
+    pub split_messages_rev: u64,
+    pub split_loading: bool,
+    pub split_seq: u64,
+    pub template_drawer_open: bool,
 }
 
 impl EventEmitter<AppEvent> for AppStore {}
@@ -381,9 +407,17 @@ impl AppStore {
         self.messages_rev = self.messages_rev.wrapping_add(1);
     }
 
+    #[inline]
+    pub fn bump_split_messages_rev(&mut self) {
+        self.split_messages_rev = self.split_messages_rev.wrapping_add(1);
+    }
+
     pub fn new() -> Self {
         let dir = system::window_state::shell_data_dir();
-        let settings = system::window_state::load_shell_settings(&dir);
+        let mut settings = system::window_state::load_shell_settings(&dir);
+        if settings.apply_work_os_v2_migration() {
+            system::window_state::save_shell_settings(&dir, &settings);
+        }
         zalo_app::vault::set_allow_unencrypted_storage(settings.allow_unencrypted_storage);
         let quick_react_code = if !settings.quick_react_default.is_empty() {
             settings.quick_react_default.clone()
@@ -664,6 +698,17 @@ impl AppStore {
                 set
             },
             active_profile_id: zalo_app::profile::active_profile_id().to_string(),
+            work_folders: Vec::new(),
+            work_meta: HashMap::new(),
+            work_tasks: Vec::new(),
+            work_bookmarks: Vec::new(),
+            work_nav: WorkNavView::AllChats,
+            split_thread_id: None,
+            split_messages: Vec::new(),
+            split_messages_rev: 0,
+            split_loading: false,
+            split_seq: 0,
+            template_drawer_open: false,
         }
     }
 
@@ -1320,6 +1365,17 @@ impl AppStore {
         self.playing_voice_url = None;
         self.playing_voice_started_at = None;
         self.playing_voice_request = self.playing_voice_request.wrapping_add(1);
+        self.work_folders.clear();
+        self.work_meta.clear();
+        self.work_tasks.clear();
+        self.work_bookmarks.clear();
+        self.work_nav = WorkNavView::AllChats;
+        self.split_thread_id = None;
+        self.split_messages.clear();
+        self.split_messages_rev = self.split_messages_rev.wrapping_add(1);
+        self.split_loading = false;
+        self.split_seq = self.split_seq.wrapping_add(1);
+        self.template_drawer_open = false;
     }
 
     pub fn lang(&self) -> Lang {
@@ -1329,6 +1385,106 @@ impl AppStore {
     pub fn active_thread(&self) -> Option<&api::Thread> {
         let tid = self.active.as_deref()?;
         self.threads.iter().find(|t| t.id == tid)
+    }
+
+    pub fn split_thread(&self) -> Option<&api::Thread> {
+        let tid = self.split_thread_id.as_deref()?;
+        self.threads.iter().find(|t| t.id == tid)
+    }
+
+    pub fn work_meta_for(&self, tid: &str) -> Option<&zalo_app::work::WorkThreadMeta> {
+        self.work_meta.get(tid)
+    }
+
+    pub fn open_task_count(&self) -> usize {
+        self.work_tasks.iter().filter(|t| !t.done).count()
+    }
+
+    pub fn overdue_task_count(&self, now_ms: i64) -> usize {
+        self.work_tasks
+            .iter()
+            .filter(|t| !t.done && t.due_at_ms.is_some_and(|d| d > 0 && d < now_ms))
+            .count()
+    }
+
+    pub fn tasks_for_thread(&self, tid: &str) -> Vec<&zalo_app::work::WorkTask> {
+        self.work_tasks
+            .iter()
+            .filter(|t| t.thread_id == tid)
+            .collect()
+    }
+
+    pub fn bookmarks_for_thread(&self, tid: &str) -> Vec<&zalo_app::work::WorkBookmark> {
+        self.work_bookmarks
+            .iter()
+            .filter(|b| b.thread_id == tid)
+            .collect()
+    }
+
+    pub fn is_msg_bookmarked(&self, tid: &str, msg_id: &str, msg_ts: i64) -> bool {
+        self.work_bookmarks.iter().any(|b| {
+            if b.thread_id != tid {
+                return false;
+            }
+            if !msg_id.is_empty() && !b.msg_id.is_empty() {
+                b.msg_id == msg_id
+            } else {
+                msg_ts > 0 && b.msg_ts == msg_ts
+            }
+        })
+    }
+
+    pub fn needs_reply_count(&self, now_ms: i64) -> usize {
+        self.threads
+            .iter()
+            .filter(|th| !th.hidden)
+            .filter(|th| {
+                zalo_app::work::effective_triage(
+                    th.unread,
+                    th.muted,
+                    th.cloud,
+                    self.work_meta.get(&th.id),
+                    now_ms,
+                ) == zalo_app::work::WorkTriageState::NeedsReply
+            })
+            .count()
+    }
+
+    pub fn waiting_count(&self, now_ms: i64) -> usize {
+        self.threads
+            .iter()
+            .filter(|th| !th.hidden)
+            .filter(|th| {
+                zalo_app::work::effective_triage(
+                    th.unread,
+                    th.muted,
+                    th.cloud,
+                    self.work_meta.get(&th.id),
+                    now_ms,
+                ) == zalo_app::work::WorkTriageState::Waiting
+            })
+            .count()
+    }
+
+    pub fn snoozed_count(&self, now_ms: i64) -> usize {
+        self.threads
+            .iter()
+            .filter(|th| !th.hidden)
+            .filter(|th| zalo_app::work::is_snoozed_active(self.work_meta.get(&th.id), now_ms))
+            .count()
+    }
+
+    pub fn folder_thread_count(&self, folder_id: &str) -> usize {
+        self.threads
+            .iter()
+            .filter(|th| !th.hidden)
+            .filter(|th| {
+                self.work_meta
+                    .get(&th.id)
+                    .and_then(|m| m.folder_id.as_deref())
+                    == Some(folder_id)
+            })
+            .count()
     }
 
     /// Kiểm tra ô soạn tin hiện tại có nội dung soạn dở (chữ không rỗng hoặc ảnh/tệp dán sẵn) không.

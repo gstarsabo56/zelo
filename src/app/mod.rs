@@ -21,6 +21,7 @@ pub mod types;
 pub mod updater_actions;
 pub mod video_player;
 pub mod wallpaper;
+pub mod work_actions;
 
 use std::future::Future;
 use std::path::Path;
@@ -28,7 +29,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub use outbox_actions::{OutboxItem, OutboxPayload};
-pub use store::AppStore;
+pub use store::{AppStore, WorkNavView};
 pub use types::*;
 
 static TOKIO_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();

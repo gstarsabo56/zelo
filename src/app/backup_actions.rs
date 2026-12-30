@@ -367,6 +367,7 @@ pub fn run_restore_now(
             if still_same {
                 cx.update(|cx| {
                     outbox_actions::hydrate_drafts_and_outbox_on_login(store.clone(), cx);
+                    crate::app::work_actions::hydrate_work_os_on_login(store.clone(), cx);
                 });
                 chat_actions::load_threads_async(store.clone(), cx).await;
             }

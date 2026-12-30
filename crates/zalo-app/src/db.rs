@@ -809,7 +809,50 @@ fn init_schema(conn: &rusqlite::Connection) -> Result<(), String> {
                 created_at_ms INTEGER NOT NULL,
                 auto_retry_until_ms INTEGER NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_outbox_thread ON outbox(thread_id, created_at_ms);",
+            CREATE INDEX IF NOT EXISTS idx_outbox_thread ON outbox(thread_id, created_at_ms);
+            -- Zelo Work OS: thư mục công việc, siêu dữ liệu triage/snooze/ghi chú, đầu việc và đánh dấu cục bộ.
+            CREATE TABLE IF NOT EXISTS work_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color_key TEXT NOT NULL DEFAULT 'pine',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS work_thread_meta (
+                thread_id TEXT PRIMARY KEY,
+                triage TEXT NOT NULL DEFAULT 'none',
+                folder_id TEXT,
+                snooze_until_ms INTEGER,
+                private_note TEXT NOT NULL DEFAULT '',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS work_tasks (
+                id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL DEFAULT '',
+                thread_name TEXT NOT NULL DEFAULT '',
+                msg_id TEXT NOT NULL DEFAULT '',
+                msg_ts INTEGER NOT NULL DEFAULT 0,
+                msg_preview TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 0,
+                due_at_ms INTEGER,
+                done INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_work_tasks_thread ON work_tasks(thread_id, done);
+            CREATE TABLE IF NOT EXISTS work_bookmarks (
+                id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL,
+                msg_id TEXT NOT NULL DEFAULT '',
+                msg_ts INTEGER NOT NULL DEFAULT 0,
+                sender_name TEXT NOT NULL DEFAULT '',
+                preview TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                created_at_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_work_bookmarks_thread ON work_bookmarks(thread_id, created_at_ms DESC);",
         )
         .map_err(|e| e.to_string())?;
         // Di trú 1 lần mảng `settings['deleted_msg_ids']` cũ sang bảng `deleted_tombstones`.
@@ -9825,6 +9868,363 @@ impl Db {
         })?
     }
 
+    // -----------------------------------------------------------------------
+    // Zelo Work OS (work_folders, work_thread_meta, work_tasks, work_bookmarks)
+    // -----------------------------------------------------------------------
+
+    /// Nạp toàn bộ ảnh chụp Work OS từ SQLCipher.
+    ///
+    /// Nếu bảng `work_folders` rỗng và khoá `settings['work_folders_seeded']` chưa tồn tại,
+    /// tự khởi tạo 4 thư mục công việc mặc định đúng một lần cho tài khoản hiện hành.
+    pub fn load_work_snapshot(&self, now_ms: i64) -> Result<crate::work::WorkSnapshot, String> {
+        let conn = self.lock()?;
+
+        let seeded: bool = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'work_folders_seeded'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .is_some();
+
+        if !seeded {
+            let folder_count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM work_folders", [], |r| r.get(0))
+                .unwrap_or(0);
+            if folder_count == 0 {
+                let mut stmt = conn
+                    .prepare(
+                        "INSERT OR IGNORE INTO work_folders (
+                            id, name, color_key, sort_order, created_at_ms
+                         ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for folder in crate::work::default_work_folders(now_ms) {
+                    stmt.execute(rusqlite::params![
+                        &folder.id,
+                        &folder.name,
+                        &folder.color_key,
+                        folder.sort_order,
+                        folder.created_at_ms,
+                    ])
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('work_folders_seeded', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let mut folders = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, name, color_key, sort_order, created_at_ms
+                     FROM work_folders
+                     ORDER BY sort_order ASC, created_at_ms ASC, id ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(crate::work::WorkFolder {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        color_key: r.get(2)?,
+                        sort_order: r.get(3)?,
+                        created_at_ms: r.get(4)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                folders.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        let mut meta = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT thread_id, triage, folder_id, snooze_until_ms, private_note, tags_json, updated_at_ms
+                     FROM work_thread_meta
+                     ORDER BY updated_at_ms DESC, thread_id ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(crate::work::WorkThreadMeta {
+                        thread_id: r.get(0)?,
+                        triage: r.get(1)?,
+                        folder_id: r.get(2)?,
+                        snooze_until_ms: r.get(3)?,
+                        private_note: r.get(4)?,
+                        tags_json: r.get(5)?,
+                        updated_at_ms: r.get(6)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                meta.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        let mut tasks = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, thread_id, thread_name, msg_id, msg_ts, msg_preview,
+                            title, priority, due_at_ms, done, created_at_ms, updated_at_ms
+                     FROM work_tasks
+                     ORDER BY done ASC, priority DESC,
+                              COALESCE(due_at_ms, 9223372036854775807) ASC,
+                              created_at_ms DESC, id ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let done_i: i64 = r.get(9)?;
+                    Ok(crate::work::WorkTask {
+                        id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        thread_name: r.get(2)?,
+                        msg_id: r.get(3)?,
+                        msg_ts: r.get(4)?,
+                        msg_preview: r.get(5)?,
+                        title: r.get(6)?,
+                        priority: r.get(7)?,
+                        due_at_ms: r.get(8)?,
+                        done: done_i != 0,
+                        created_at_ms: r.get(10)?,
+                        updated_at_ms: r.get(11)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                tasks.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        let mut bookmarks = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, thread_id, msg_id, msg_ts, sender_name, preview, note, created_at_ms
+                     FROM work_bookmarks
+                     ORDER BY created_at_ms DESC, id ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(crate::work::WorkBookmark {
+                        id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        msg_id: r.get(2)?,
+                        msg_ts: r.get(3)?,
+                        sender_name: r.get(4)?,
+                        preview: r.get(5)?,
+                        note: r.get(6)?,
+                        created_at_ms: r.get(7)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                bookmarks.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        Ok(crate::work::WorkSnapshot {
+            folders,
+            meta,
+            tasks,
+            bookmarks,
+        })
+    }
+
+    pub fn upsert_work_folder(&self, f: &crate::work::WorkFolder) -> Result<(), String> {
+        let id = f.id.trim();
+        let name = f.name.trim();
+        if id.is_empty() || name.is_empty() {
+            return Ok(());
+        }
+        let color = if f.color_key.trim().is_empty() {
+            "pine"
+        } else {
+            f.color_key.trim()
+        };
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO work_folders (id, name, color_key, sort_order, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                color_key = excluded.color_key,
+                sort_order = excluded.sort_order",
+            rusqlite::params![id, name, color, f.sort_order, f.created_at_ms],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_work_folder(&self, id: &str) -> Result<(), String> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE work_thread_meta SET folder_id = NULL WHERE folder_id = ?1",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM work_folders WHERE id = ?1", [id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_work_thread_meta(&self, m: &crate::work::WorkThreadMeta) -> Result<(), String> {
+        let tid = m.thread_id.trim();
+        if tid.is_empty() {
+            return Ok(());
+        }
+        let triage = crate::work::WorkTriageState::from_str(&m.triage).as_str();
+        let folder_id = m
+            .folder_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let tags_json = if m.tags_json.trim().is_empty() {
+            "[]"
+        } else {
+            m.tags_json.as_str()
+        };
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO work_thread_meta (
+                thread_id, triage, folder_id, snooze_until_ms, private_note, tags_json, updated_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(thread_id) DO UPDATE SET
+                triage = excluded.triage,
+                folder_id = excluded.folder_id,
+                snooze_until_ms = excluded.snooze_until_ms,
+                private_note = excluded.private_note,
+                tags_json = excluded.tags_json,
+                updated_at_ms = excluded.updated_at_ms",
+            rusqlite::params![
+                tid,
+                triage,
+                folder_id,
+                m.snooze_until_ms,
+                &m.private_note,
+                tags_json,
+                m.updated_at_ms,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_work_task(&self, t: &crate::work::WorkTask) -> Result<(), String> {
+        let id = t.id.trim();
+        let title = t.title.trim();
+        if id.is_empty() || title.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO work_tasks (
+                id, thread_id, thread_name, msg_id, msg_ts, msg_preview,
+                title, priority, due_at_ms, done, created_at_ms, updated_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                thread_id = excluded.thread_id,
+                thread_name = excluded.thread_name,
+                msg_id = excluded.msg_id,
+                msg_ts = excluded.msg_ts,
+                msg_preview = excluded.msg_preview,
+                title = excluded.title,
+                priority = excluded.priority,
+                due_at_ms = excluded.due_at_ms,
+                done = excluded.done,
+                updated_at_ms = excluded.updated_at_ms",
+            rusqlite::params![
+                id,
+                &t.thread_id,
+                &t.thread_name,
+                &t.msg_id,
+                t.msg_ts,
+                &t.msg_preview,
+                title,
+                t.priority,
+                t.due_at_ms,
+                i64::from(t.done),
+                t.created_at_ms,
+                t.updated_at_ms,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_work_task(&self, id: &str) -> Result<(), String> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM work_tasks WHERE id = ?1", [id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_work_bookmark(&self, b: &crate::work::WorkBookmark) -> Result<(), String> {
+        let id = b.id.trim();
+        let tid = b.thread_id.trim();
+        if id.is_empty() || tid.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO work_bookmarks (
+                id, thread_id, msg_id, msg_ts, sender_name, preview, note, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                thread_id = excluded.thread_id,
+                msg_id = excluded.msg_id,
+                msg_ts = excluded.msg_ts,
+                sender_name = excluded.sender_name,
+                preview = excluded.preview,
+                note = excluded.note",
+            rusqlite::params![
+                id,
+                tid,
+                &b.msg_id,
+                b.msg_ts,
+                &b.sender_name,
+                &b.preview,
+                &b.note,
+                b.created_at_ms,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_work_bookmark(&self, id: &str) -> Result<(), String> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM work_bookmarks WHERE id = ?1", [id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn insert_test_tombstone(&self, key: &str) {
         if let Ok(conn) = self.conn.lock() {
@@ -13619,5 +14019,116 @@ mod tests {
         let remaining = db.list_hidden_or_trashed_messages(50);
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0]["msg_id"], "m_ht");
+    }
+
+    #[test]
+    fn work_os_sqlcipher_seeding_folders_meta_tasks_bookmarks_roundtrip() {
+        use crate::work::{WorkBookmark, WorkFolder, WorkTask, WorkThreadMeta};
+
+        let dir = TempDir::new("work_os_crud");
+        let db = Db::open(&dir.0).expect("open db");
+
+        // 1. First load seeds exactly 4 default folders once.
+        let snap1 = db.load_work_snapshot(1_000).expect("load seeded snapshot");
+        assert_eq!(snap1.folders.len(), 4);
+        assert_eq!(snap1.folders[0].id, "clients");
+        assert_eq!(snap1.folders[3].id, "vip");
+        assert_eq!(db.setting("work_folders_seeded").as_deref(), Some("1"));
+
+        // 2. Upsert custom folder & attach thread meta to two folders.
+        let custom = WorkFolder {
+            id: "ops".into(),
+            name: "Vận hành".into(),
+            color_key: "pine".into(),
+            sort_order: 4,
+            created_at_ms: 2_000,
+        };
+        db.upsert_work_folder(&custom).expect("upsert custom folder");
+
+        let meta_a = WorkThreadMeta {
+            thread_id: "t_a".into(),
+            triage: "needs_reply".into(),
+            folder_id: Some("ops".into()),
+            snooze_until_ms: Some(9_000),
+            private_note: "Khách ưu tiên báo giá Q1".into(),
+            tags_json: r#"["b2b"]"#.into(),
+            updated_at_ms: 2_100,
+        };
+        let meta_b = WorkThreadMeta {
+            thread_id: "t_b".into(),
+            triage: "waiting".into(),
+            folder_id: Some("clients".into()),
+            snooze_until_ms: None,
+            private_note: "Chờ ký hợp đồng".into(),
+            tags_json: "[]".into(),
+            updated_at_ms: 2_200,
+        };
+        db.upsert_work_thread_meta(&meta_a).expect("upsert meta_a");
+        db.upsert_work_thread_meta(&meta_b).expect("upsert meta_b");
+
+        // Deleting folder "ops" nulls out folder_id on t_a while preserving t_b.
+        db.delete_work_folder("ops").expect("delete ops folder");
+        let snap2 = db.load_work_snapshot(3_000).expect("reload snapshot");
+        assert_eq!(snap2.folders.len(), 4);
+        let got_a = snap2.meta.iter().find(|m| m.thread_id == "t_a").expect("meta t_a");
+        let got_b = snap2.meta.iter().find(|m| m.thread_id == "t_b").expect("meta t_b");
+        assert_eq!(got_a.folder_id, None);
+        assert_eq!(got_a.private_note, "Khách ưu tiên báo giá Q1");
+        assert_eq!(got_b.folder_id.as_deref(), Some("clients"));
+
+        // Deleting all 4 default folders must NOT re-seed on next load.
+        for fid in ["clients", "projects", "internal", "vip"] {
+            db.delete_work_folder(fid).expect("delete default folder");
+        }
+        let snap3 = db.load_work_snapshot(4_000).expect("reload after delete all");
+        assert!(snap3.folders.is_empty());
+
+        // 3. Work tasks CRUD.
+        let mut task1 = WorkTask {
+            id: "wt-1".into(),
+            thread_id: "t_a".into(),
+            thread_name: "Công ty A".into(),
+            msg_id: "m100".into(),
+            msg_ts: 1_500,
+            msg_preview: "Gửi giúp bảng giá".into(),
+            title: "Soạn báo giá Q1".into(),
+            priority: 2,
+            due_at_ms: Some(5_000),
+            done: false,
+            created_at_ms: 2_500,
+            updated_at_ms: 2_500,
+        };
+        db.upsert_work_task(&task1).expect("insert task1");
+        let snap4 = db.load_work_snapshot(5_000).expect("load tasks");
+        assert_eq!(snap4.tasks.len(), 1);
+        assert_eq!(snap4.tasks[0], task1);
+
+        task1.done = true;
+        task1.updated_at_ms = 5_100;
+        db.upsert_work_task(&task1).expect("update task1 done");
+        let snap5 = db.load_work_snapshot(5_200).expect("load updated task");
+        assert!(snap5.tasks[0].done);
+        assert_eq!(snap5.tasks[0].updated_at_ms, 5_100);
+
+        db.delete_work_task("wt-1").expect("delete task1");
+        assert!(db.load_work_snapshot(5_300).expect("after delete task").tasks.is_empty());
+
+        // 4. Work bookmarks CRUD.
+        let bm = WorkBookmark {
+            id: "wb-1".into(),
+            thread_id: "t_a".into(),
+            msg_id: "m200".into(),
+            msg_ts: 3_000,
+            sender_name: "An".into(),
+            preview: "Số tài khoản công ty".into(),
+            note: "Đối chiếu chuyển khoản".into(),
+            created_at_ms: 3_100,
+        };
+        db.upsert_work_bookmark(&bm).expect("insert bm");
+        let snap6 = db.load_work_snapshot(6_000).expect("load bookmarks");
+        assert_eq!(snap6.bookmarks, vec![bm.clone()]);
+
+        db.delete_work_bookmark("wb-1").expect("delete bm");
+        assert!(db.load_work_snapshot(6_100).expect("after delete bm").bookmarks.is_empty());
     }
 }

@@ -25,6 +25,7 @@ pub mod stickers;
 pub mod sync;
 pub mod vault;
 pub mod video_decode;
+pub mod work;
 
 pub use core::{default_data_dir, data_dir_from, AppCore, EventTx};
 pub use zalo_media::video::resolve_media_tool;

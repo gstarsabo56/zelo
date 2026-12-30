@@ -175,6 +175,14 @@ struct BackupDbSnapshot {
     local_files: Vec<LocalFileBackupRow>,
     deleted_tombstones: Vec<(String, i64)>,
     settings: Vec<(String, String)>,
+    #[serde(default)]
+    work_folders: Vec<crate::work::WorkFolder>,
+    #[serde(default)]
+    work_thread_meta: Vec<crate::work::WorkThreadMeta>,
+    #[serde(default)]
+    work_tasks: Vec<crate::work::WorkTask>,
+    #[serde(default)]
+    work_bookmarks: Vec<crate::work::WorkBookmark>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1316,6 +1324,126 @@ fn read_db_snapshot(
             }
         }
 
+        let mut work_folders = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, name, color_key, sort_order, created_at_ms
+                     FROM work_folders",
+                )
+                .map_err(|e| format!("đọc work_folders: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(crate::work::WorkFolder {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        color_key: r.get(2)?,
+                        sort_order: r.get(3)?,
+                        created_at_ms: r.get(4)?,
+                    })
+                })
+                .map_err(|e| format!("truy vấn work_folders: {e}"))?;
+            for row in rows {
+                work_folders.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        let mut work_thread_meta = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT thread_id, triage, folder_id, snooze_until_ms, private_note,
+                            tags_json, updated_at_ms
+                     FROM work_thread_meta",
+                )
+                .map_err(|e| format!("đọc work_thread_meta: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(crate::work::WorkThreadMeta {
+                        thread_id: r.get(0)?,
+                        triage: r.get(1)?,
+                        folder_id: r.get(2)?,
+                        snooze_until_ms: r.get(3)?,
+                        private_note: r.get(4)?,
+                        tags_json: r.get(5)?,
+                        updated_at_ms: r.get(6)?,
+                    })
+                })
+                .map_err(|e| format!("truy vấn work_thread_meta: {e}"))?;
+            for row in rows {
+                let row = row.map_err(|e| e.to_string())?;
+                if !excluded.contains(row.thread_id.as_str()) {
+                    work_thread_meta.push(row);
+                }
+            }
+        }
+
+        let mut work_tasks = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, thread_id, thread_name, msg_id, msg_ts, msg_preview,
+                            title, priority, due_at_ms, done, created_at_ms, updated_at_ms
+                     FROM work_tasks",
+                )
+                .map_err(|e| format!("đọc work_tasks: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let done_i: i64 = r.get(9)?;
+                    Ok(crate::work::WorkTask {
+                        id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        thread_name: r.get(2)?,
+                        msg_id: r.get(3)?,
+                        msg_ts: r.get(4)?,
+                        msg_preview: r.get(5)?,
+                        title: r.get(6)?,
+                        priority: r.get(7)?,
+                        due_at_ms: r.get(8)?,
+                        done: done_i != 0,
+                        created_at_ms: r.get(10)?,
+                        updated_at_ms: r.get(11)?,
+                    })
+                })
+                .map_err(|e| format!("truy vấn work_tasks: {e}"))?;
+            for row in rows {
+                let row = row.map_err(|e| e.to_string())?;
+                if row.thread_id.is_empty() || !excluded.contains(row.thread_id.as_str()) {
+                    work_tasks.push(row);
+                }
+            }
+        }
+
+        let mut work_bookmarks = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, thread_id, msg_id, msg_ts, sender_name, preview, note, created_at_ms
+                     FROM work_bookmarks",
+                )
+                .map_err(|e| format!("đọc work_bookmarks: {e}"))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(crate::work::WorkBookmark {
+                        id: r.get(0)?,
+                        thread_id: r.get(1)?,
+                        msg_id: r.get(2)?,
+                        msg_ts: r.get(3)?,
+                        sender_name: r.get(4)?,
+                        preview: r.get(5)?,
+                        note: r.get(6)?,
+                        created_at_ms: r.get(7)?,
+                    })
+                })
+                .map_err(|e| format!("truy vấn work_bookmarks: {e}"))?;
+            for row in rows {
+                let row = row.map_err(|e| e.to_string())?;
+                if !excluded.contains(row.thread_id.as_str()) {
+                    work_bookmarks.push(row);
+                }
+            }
+        }
+
         Ok(BackupDbSnapshot {
             schema_version: 1,
             conversations,
@@ -1330,6 +1458,10 @@ fn read_db_snapshot(
             local_files,
             deleted_tombstones,
             settings,
+            work_folders,
+            work_thread_meta,
+            work_tasks,
+            work_bookmarks,
         })
     })?
 }
@@ -1769,6 +1901,148 @@ fn merge_db_snapshot(
                 stmt.execute(params![key, value])
                     .map_err(|e| format!("hợp nhất settings: {e}"))?;
             }
+        }
+    }
+
+    // 13. work_folders: INSERT OR IGNORE
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO work_folders (
+                    id, name, color_key, sort_order, created_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in &snap.work_folders {
+            let id = row.id.trim();
+            let name = row.name.trim();
+            if id.is_empty() || name.is_empty() {
+                continue;
+            }
+            let color = if row.color_key.trim().is_empty() {
+                "pine"
+            } else {
+                row.color_key.trim()
+            };
+            stmt.execute(params![id, name, color, row.sort_order, row.created_at_ms])
+                .map_err(|e| format!("hợp nhất work_folders: {e}"))?;
+        }
+    }
+
+    // 14. work_thread_meta: keep whichever has newer updated_at_ms
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO work_thread_meta (
+                    thread_id, triage, folder_id, snooze_until_ms, private_note,
+                    tags_json, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(thread_id) DO UPDATE SET
+                    triage = excluded.triage,
+                    folder_id = excluded.folder_id,
+                    snooze_until_ms = excluded.snooze_until_ms,
+                    private_note = excluded.private_note,
+                    tags_json = excluded.tags_json,
+                    updated_at_ms = excluded.updated_at_ms
+                 WHERE excluded.updated_at_ms > work_thread_meta.updated_at_ms",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in &snap.work_thread_meta {
+            let tid = row.thread_id.trim();
+            if tid.is_empty() {
+                continue;
+            }
+            let triage = crate::work::WorkTriageState::from_str(&row.triage).as_str();
+            let tags_json = if row.tags_json.trim().is_empty() {
+                "[]"
+            } else {
+                row.tags_json.as_str()
+            };
+            stmt.execute(params![
+                tid,
+                triage,
+                &row.folder_id,
+                row.snooze_until_ms,
+                &row.private_note,
+                tags_json,
+                row.updated_at_ms,
+            ])
+            .map_err(|e| format!("hợp nhất work_thread_meta: {e}"))?;
+        }
+    }
+
+    // 15. work_tasks: keep whichever has newer updated_at_ms
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO work_tasks (
+                    id, thread_id, thread_name, msg_id, msg_ts, msg_preview,
+                    title, priority, due_at_ms, done, created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(id) DO UPDATE SET
+                    thread_id = excluded.thread_id,
+                    thread_name = excluded.thread_name,
+                    msg_id = excluded.msg_id,
+                    msg_ts = excluded.msg_ts,
+                    msg_preview = excluded.msg_preview,
+                    title = excluded.title,
+                    priority = excluded.priority,
+                    due_at_ms = excluded.due_at_ms,
+                    done = excluded.done,
+                    updated_at_ms = excluded.updated_at_ms
+                 WHERE excluded.updated_at_ms > work_tasks.updated_at_ms",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in &snap.work_tasks {
+            let id = row.id.trim();
+            let title = row.title.trim();
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            stmt.execute(params![
+                id,
+                &row.thread_id,
+                &row.thread_name,
+                &row.msg_id,
+                row.msg_ts,
+                &row.msg_preview,
+                title,
+                row.priority,
+                row.due_at_ms,
+                i64::from(row.done),
+                row.created_at_ms,
+                row.updated_at_ms,
+            ])
+            .map_err(|e| format!("hợp nhất work_tasks: {e}"))?;
+        }
+    }
+
+    // 16. work_bookmarks: INSERT OR IGNORE
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO work_bookmarks (
+                    id, thread_id, msg_id, msg_ts, sender_name, preview, note, created_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )
+            .map_err(|e| e.to_string())?;
+        for row in &snap.work_bookmarks {
+            let id = row.id.trim();
+            let tid = row.thread_id.trim();
+            if id.is_empty() || tid.is_empty() {
+                continue;
+            }
+            stmt.execute(params![
+                id,
+                tid,
+                &row.msg_id,
+                row.msg_ts,
+                &row.sender_name,
+                &row.preview,
+                &row.note,
+                row.created_at_ms,
+            ])
+            .map_err(|e| format!("hợp nhất work_bookmarks: {e}"))?;
         }
     }
 
@@ -2707,5 +2981,199 @@ mod tests {
         assert!(!dst_settings.contains_key("user_cookie"));
         assert_eq!(dst_settings.get("ui_accent_pref").map(String::as_str), Some("emerald"));
         assert_eq!(dst_settings.get("sidebar_compact").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn work_os_backup_roundtrip_smart_merge_and_legacy_json_compat() {
+        use crate::work::{WorkBookmark, WorkFolder, WorkTask, WorkThreadMeta};
+
+        // 1. Legacy backup JSON without Work OS fields must deserialize cleanly.
+        let legacy_json = r#"{
+            "schema_version": 1,
+            "conversations": [],
+            "messages": [],
+            "user_names": [],
+            "conv_msg_status": [],
+            "local_todos": [],
+            "thread_drafts": [],
+            "outbox": [],
+            "sync_watermarks": [],
+            "reaction_actions": [],
+            "local_files": [],
+            "deleted_tombstones": [],
+            "settings": []
+        }"#;
+        let legacy: BackupDbSnapshot =
+            serde_json::from_str(legacy_json).expect("legacy snapshot without work_* fields");
+        assert!(legacy.work_folders.is_empty());
+        assert!(legacy.work_thread_meta.is_empty());
+        assert!(legacy.work_tasks.is_empty());
+        assert!(legacy.work_bookmarks.is_empty());
+
+        // 2. Round-trip + newest-wins smart merge for Work OS tables.
+        let dir = TestDir::new("work-os-merge");
+        let src_dir = dir.0.join("src");
+        let dst_dir = dir.0.join("dst");
+        let archive = dir.0.join("work.zalux-backup");
+
+        let db_src = Db::open(&src_dir).expect("open src");
+        let _ = db_src.load_work_snapshot(1_000).expect("seed src");
+        db_src
+            .upsert_work_folder(&WorkFolder {
+                id: "partners".into(),
+                name: "Đối tác".into(),
+                color_key: "amber".into(),
+                sort_order: 5,
+                created_at_ms: 1_500,
+            })
+            .expect("src folder");
+        db_src
+            .upsert_work_thread_meta(&WorkThreadMeta {
+                thread_id: "t_old".into(),
+                triage: "needs_reply".into(),
+                folder_id: Some("partners".into()),
+                snooze_until_ms: None,
+                private_note: "Ghi chú cũ từ backup".into(),
+                tags_json: "[]".into(),
+                updated_at_ms: 2_000,
+            })
+            .expect("src meta old");
+        db_src
+            .upsert_work_thread_meta(&WorkThreadMeta {
+                thread_id: "t_newer_in_backup".into(),
+                triage: "waiting".into(),
+                folder_id: Some("clients".into()),
+                snooze_until_ms: Some(90_000),
+                private_note: "Bản mới hơn trong backup".into(),
+                tags_json: r#"["vip"]"#.into(),
+                updated_at_ms: 8_000,
+            })
+            .expect("src meta newer");
+        db_src
+            .upsert_work_task(&WorkTask {
+                id: "wt-keep-target".into(),
+                thread_id: "t_old".into(),
+                thread_name: "Khách A".into(),
+                msg_id: "m1".into(),
+                msg_ts: 1_000,
+                msg_preview: "Preview".into(),
+                title: "Bản cũ trong backup".into(),
+                priority: 0,
+                due_at_ms: None,
+                done: false,
+                created_at_ms: 1_000,
+                updated_at_ms: 2_000,
+            })
+            .expect("src task old");
+        db_src
+            .upsert_work_task(&WorkTask {
+                id: "wt-from-backup".into(),
+                thread_id: "t_newer_in_backup".into(),
+                thread_name: "Khách B".into(),
+                msg_id: "m2".into(),
+                msg_ts: 2_000,
+                msg_preview: "Hợp đồng".into(),
+                title: "Gửi hợp đồng bản mềm".into(),
+                priority: 2,
+                due_at_ms: Some(50_000),
+                done: true,
+                created_at_ms: 2_000,
+                updated_at_ms: 7_000,
+            })
+            .expect("src task new");
+        db_src
+            .upsert_work_bookmark(&WorkBookmark {
+                id: "wb-1".into(),
+                thread_id: "t_old".into(),
+                msg_id: "m1".into(),
+                msg_ts: 1_000,
+                sender_name: "Minh".into(),
+                preview: "Thông tin xuất hoá đơn".into(),
+                note: "MST".into(),
+                created_at_ms: 2_500,
+            })
+            .expect("src bm");
+
+        create_backup_with_params(
+            &db_src,
+            None,
+            "uid-work",
+            "WorkPass#2026",
+            &BackupOptions::default(),
+            &archive,
+            TEST_ARGON2,
+        )
+        .expect("create work backup");
+
+        // Target DB has newer t_old meta and newer wt-keep-target task, plus older t_newer_in_backup meta.
+        let db_dst = Db::open(&dst_dir).expect("open dst");
+        let _ = db_dst.load_work_snapshot(1_000).expect("seed dst");
+        db_dst
+            .upsert_work_thread_meta(&WorkThreadMeta {
+                thread_id: "t_old".into(),
+                triage: "done".into(),
+                folder_id: Some("vip".into()),
+                snooze_until_ms: None,
+                private_note: "Ghi chú mới hơn trên máy đích".into(),
+                tags_json: "[]".into(),
+                updated_at_ms: 9_000,
+            })
+            .expect("dst meta newer");
+        db_dst
+            .upsert_work_thread_meta(&WorkThreadMeta {
+                thread_id: "t_newer_in_backup".into(),
+                triage: "none".into(),
+                folder_id: None,
+                snooze_until_ms: None,
+                private_note: "Ghi chú cũ trên máy đích".into(),
+                tags_json: "[]".into(),
+                updated_at_ms: 1_000,
+            })
+            .expect("dst meta older");
+        db_dst
+            .upsert_work_task(&WorkTask {
+                id: "wt-keep-target".into(),
+                thread_id: "t_old".into(),
+                thread_name: "Khách A".into(),
+                msg_id: "m1".into(),
+                msg_ts: 1_000,
+                msg_preview: "Preview".into(),
+                title: "Bản mới trên máy đích".into(),
+                priority: 1,
+                due_at_ms: None,
+                done: true,
+                created_at_ms: 1_000,
+                updated_at_ms: 9_500,
+            })
+            .expect("dst task newer");
+
+        restore_backup(&db_dst, None, "uid-work", "WorkPass#2026", &archive)
+            .expect("restore work backup");
+
+        let snap = db_dst.load_work_snapshot(10_000).expect("load merged snapshot");
+        assert!(snap.folders.iter().any(|f| f.id == "partners" && f.name == "Đối tác"));
+        let m_old = snap.meta.iter().find(|m| m.thread_id == "t_old").expect("m_old");
+        assert_eq!(m_old.private_note, "Ghi chú mới hơn trên máy đích");
+        assert_eq!(m_old.triage, "done");
+
+        let m_new = snap
+            .meta
+            .iter()
+            .find(|m| m.thread_id == "t_newer_in_backup")
+            .expect("m_new");
+        assert_eq!(m_new.private_note, "Bản mới hơn trong backup");
+        assert_eq!(m_new.triage, "waiting");
+        assert_eq!(m_new.snooze_until_ms, Some(90_000));
+
+        let t_keep = snap.tasks.iter().find(|t| t.id == "wt-keep-target").expect("t_keep");
+        assert_eq!(t_keep.title, "Bản mới trên máy đích");
+        assert!(t_keep.done);
+
+        let t_added = snap.tasks.iter().find(|t| t.id == "wt-from-backup").expect("t_added");
+        assert_eq!(t_added.title, "Gửi hợp đồng bản mềm");
+        assert_eq!(t_added.priority, 2);
+
+        assert_eq!(snap.bookmarks.len(), 1);
+        assert_eq!(snap.bookmarks[0].id, "wb-1");
     }
 }

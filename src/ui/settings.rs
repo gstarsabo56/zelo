@@ -2200,10 +2200,15 @@ impl SettingsModalView {
             return;
         }
 
+        let existing_category = editing
+            .and_then(|idx| next.get(idx))
+            .map(|s| s.category.clone())
+            .unwrap_or_default();
         let item = window_state::ChatSnippet {
             shortcut,
             title,
             content,
+            category: existing_category,
         };
         if let Some(idx) = editing {
             if idx < next.len() {
@@ -3160,10 +3165,13 @@ impl SettingsModalView {
         let cur_lang = lang.code();
         let cur_theme = cfg.theme.clone();
         let cur_font_fam = cfg.font_family.clone();
+        let cur_msg_layout = cfg.message_layout.clone();
 
         let st_th_dark = self.store.clone();
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
+        let st_layout_stream = self.store.clone();
+        let st_layout_bubbles = self.store.clone();
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
@@ -3276,6 +3284,46 @@ impl SettingsModalView {
                             apply_shell_patch(
                                 &st_th_sys,
                                 json!({ "theme": "system" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                ],
+            ))
+            // 2b. Kiểu hiển thị tin nhắn (Luồng công việc Work Stream / Bong bóng gọn)
+            .child(grouped_seg_row(
+                IconKind::MessageBubble,
+                t(lang, "Kiểu tin nhắn", "Message layout"),
+                true,
+                pal,
+                None,
+                vec![
+                    seg_btn(
+                        "set-layout-stream",
+                        Some(IconKind::Inbox),
+                        t(lang, "Luồng công việc", "Work stream"),
+                        cur_msg_layout != "bubbles",
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_layout_stream,
+                                json!({ "message_layout": "stream" }),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                    seg_btn(
+                        "set-layout-bubbles",
+                        Some(IconKind::MessageBubble),
+                        t(lang, "Bong bóng gọn", "Compact bubbles"),
+                        cur_msg_layout == "bubbles",
+                        pal,
+                        move |window, cx| {
+                            apply_shell_patch(
+                                &st_layout_bubbles,
+                                json!({ "message_layout": "bubbles" }),
                                 Some(window),
                                 cx,
                             );

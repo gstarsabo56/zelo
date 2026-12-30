@@ -3018,6 +3018,20 @@ pub async fn history_local_fresh_async(tid: &str) -> Result<Vec<Message>, String
         .map_err(|e| e.to_string())?
 }
 
+/// Nạp `limit` tin nhắn mới nhất của hội thoại `tid` trực tiếp từ SQLCipher cục bộ trên blocking pool.
+pub async fn load_messages(tid: &str, limit: usize) -> Result<Vec<Message>, String> {
+    let tid = tid.to_string();
+    let lim = limit.clamp(1, 500) as u32;
+    tokio::task::spawn_blocking(move || {
+        let vals = core().history_local(&tid, None, None, lim)?;
+        let mut out: Vec<Message> = vals.iter().map(message_from_row).collect();
+        out.sort_by_key(|m| m.ts);
+        Ok::<Vec<Message>, String>(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Đồng bộ nền lịch sử nhóm + reaction cũ từ server; trả `Some(list)` nếu SQLite có
 /// tin nhắn mới hoặc khác bản cũ để UI cập nhật êm.
 pub async fn sync_history_remote(tid: &str) -> Result<Option<Vec<Message>>, String> {
@@ -5780,6 +5794,78 @@ pub async fn mark_in_flight_failed_on_boot(err_msg: String) -> Result<usize, Str
     tokio::task::spawn_blocking(move || core().db.mark_in_flight_failed_on_boot(&err_msg))
         .await
         .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------------------
+// Zelo Work OS (`work_folders`, `work_thread_meta`, `work_tasks`, `work_bookmarks`)
+// ---------------------------------------------------------------------------
+
+pub fn load_work_snapshot(
+    owner_uid: &str,
+    now_ms: i64,
+) -> Result<zalo_app::work::WorkSnapshot, String> {
+    if !db_matches_owner(owner_uid) {
+        return Err("DB owner mismatch".to_string());
+    }
+    core().db.load_work_snapshot(now_ms)
+}
+
+pub fn upsert_work_folder(
+    owner_uid: &str,
+    f: &zalo_app::work::WorkFolder,
+) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.upsert_work_folder(f)
+}
+
+pub fn delete_work_folder(owner_uid: &str, id: &str) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.delete_work_folder(id)
+}
+
+pub fn upsert_work_thread_meta(
+    owner_uid: &str,
+    m: &zalo_app::work::WorkThreadMeta,
+) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.upsert_work_thread_meta(m)
+}
+
+pub fn upsert_work_task(owner_uid: &str, t: &zalo_app::work::WorkTask) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.upsert_work_task(t)
+}
+
+pub fn delete_work_task(owner_uid: &str, id: &str) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.delete_work_task(id)
+}
+
+pub fn upsert_work_bookmark(
+    owner_uid: &str,
+    b: &zalo_app::work::WorkBookmark,
+) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.upsert_work_bookmark(b)
+}
+
+pub fn delete_work_bookmark(owner_uid: &str, id: &str) -> Result<(), String> {
+    if !db_matches_owner(owner_uid) {
+        return Ok(());
+    }
+    core().db.delete_work_bookmark(id)
 }
 
 pub async fn load_notifications(
