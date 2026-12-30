@@ -1602,16 +1602,12 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .child(
                         div()
-                            .size(px(26.0))
-                            .rounded(px(7.5))
-                            .bg(pal.accent_soft)
-                            .border_1()
-                            .border_color(pal.accent_border)
+                            .w(px(18.0))
                             .flex()
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .child(icon(icon_kind, 14.0, pal.accent_fg)),
+                            .child(icon(icon_kind, 15.0, pal.muted)),
                     )
                     .child(
                         div()
@@ -1869,16 +1865,12 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .child(
                         div()
-                            .size(px(26.0))
-                            .rounded(px(7.5))
-                            .bg(pal.accent_soft)
-                            .border_1()
-                            .border_color(pal.accent_border)
+                            .w(px(18.0))
                             .flex()
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .child(icon(IconKind::Video, 14.0, pal.accent_fg)),
+                            .child(icon(IconKind::Video, 15.0, pal.muted)),
                     )
                     .child(
                         div()

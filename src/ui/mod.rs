@@ -39,6 +39,7 @@ pub mod storage_modal;
 pub mod theme;
 pub mod stepped_slider;
 pub mod wallpaper;
+pub mod workspace_bar;
 pub mod zoom;
 
 use std::time::Duration;
@@ -156,6 +157,7 @@ pub struct RootShell {
     lightbox: Entity<lightbox::LightboxView>,
     modals: Entity<modals::GlobalModalsView>,
     mobile_dock: Entity<mobile_dock::MobileDockView>,
+    workspace_bar: Entity<workspace_bar::WorkspaceBarView>,
     mobile_view: u8,
     mobile_view_gen: u64,
     pending_geom: Option<system::WindowGeom>,
@@ -250,6 +252,7 @@ impl RootShell {
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx, false));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
         let mobile_dock = cx.new(|cx| mobile_dock::MobileDockView::new(store.clone(), cx));
+        let workspace_bar = cx.new(|cx| workspace_bar::WorkspaceBarView::new(store.clone(), cx));
 
         crate::app::wallpaper::sync(&store, cx);
         let mut subs = Vec::new();
@@ -429,6 +432,7 @@ impl RootShell {
             lightbox,
             modals,
             mobile_dock,
+            workspace_bar,
             mobile_view: 0,
             mobile_view_gen: 0,
             pending_geom: None,
@@ -970,6 +974,10 @@ impl RootShell {
             if self.store.read(cx).storage_modal_open
                 && self.storage_modal.update(cx, |m, cx| m.handle_escape(cx))
             {
+                cx.stop_propagation();
+                return;
+            }
+            if self.workspace_bar.update(cx, |b, cx| b.handle_escape(cx)) {
                 cx.stop_propagation();
                 return;
             }
@@ -1856,7 +1864,16 @@ impl Render for RootShell {
         let call_bar = call::render_call_bar(&self.store, window, cx);
 
         let has_call_bar = call_bar.is_some();
-        let stage_h_f32 = (vh as f32 - if needs_csd { 34.0 } else { 0.0 } - if has_call_bar { 44.0 } else { 0.0 }).max(320.0);
+        let workspace_bar_h = if !is_mobile {
+            workspace_bar::WORKSPACE_BAR_HEIGHT_PX
+        } else {
+            0.0
+        };
+        let stage_h_f32 = (vh as f32
+            - if needs_csd { 34.0 } else { 0.0 }
+            - workspace_bar_h
+            - if has_call_bar { 44.0 } else { 0.0 })
+            .max(320.0);
         self.last_stage_h = stage_h_f32;
         let effective_collapsed = is_compact || desktop_sidebar_collapsed;
         if !effective_collapsed && self.floating_slide_progress > 0.002 {
@@ -1919,6 +1936,10 @@ impl Render for RootShell {
 
         if needs_csd {
             root = root.child(render_csd_titlebar(&title, pal, window));
+        }
+
+        if !is_mobile {
+            root = root.child(self.workspace_bar.clone());
         }
 
         if let Some(bar) = call_bar {

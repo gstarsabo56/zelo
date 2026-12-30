@@ -150,6 +150,215 @@ impl SettingsTab {
             ),
         }
     }
+    fn search_keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::General => &[
+                "chung",
+                "general",
+                "ngon ngu",
+                "language",
+                "tieng viet",
+                "english",
+                "giao dien",
+                "appearance",
+                "theme",
+                "toi",
+                "dark",
+                "sang",
+                "light",
+                "oled",
+                "hinh nen",
+                "wallpaper",
+                "phong chu",
+                "font",
+                "mau",
+                "color",
+                "primary",
+                "accent",
+                "thu phong",
+                "zoom",
+                "scale",
+                "ty le",
+                "sidebar",
+                "an danh sach",
+                "enter",
+                "gui",
+                "send",
+                "thong bao",
+                "notification",
+                "tai xuong",
+                "download",
+                "dung luong",
+                "storage",
+                "dong bo",
+                "sync",
+                "sao luu",
+                "backup",
+                "da ho so",
+                "tai khoan",
+            ],
+            Self::Privacy => &[
+                "rieng tu",
+                "privacy",
+                "pin",
+                "khoa",
+                "lock",
+                "app lock",
+                "passcode",
+                "bao mat",
+                "security",
+                "da xem",
+                "seen",
+                "da nhan",
+                "delivered",
+                "dang nhap",
+                "typing",
+                "an tro chuyen",
+                "hidden",
+                "tu khoa",
+                "auto lock",
+            ],
+            Self::CaptureOcr => &[
+                "chup",
+                "capture",
+                "screenshot",
+                "anh man hinh",
+                "ocr",
+                "nhan dien",
+                "van ban",
+                "text",
+                "scan",
+                "quet",
+                "chu thich",
+                "annotate",
+            ],
+            Self::QuickReply => &[
+                "phan hoi",
+                "quick reply",
+                "snippet",
+                "tin nhan nhanh",
+                "lenh tat",
+                "slash",
+                "tra loi nhanh",
+                "tu choi cuoc goi",
+                "decline",
+                "template",
+                "mau tin",
+            ],
+            Self::Sound => &[
+                "am thanh",
+                "sound",
+                "audio",
+                "mic",
+                "micro",
+                "microphone",
+                "loa",
+                "speaker",
+                "camera",
+                "webcam",
+                "cuoc goi",
+                "call",
+                "loc on",
+                "noise",
+                "nhac chuong",
+                "ringtone",
+                "chuong",
+                "volume",
+            ],
+            Self::Hotkeys => &[
+                "phim tat",
+                "hotkey",
+                "hotkeys",
+                "shortcut",
+                "shortcuts",
+                "keyboard",
+                "ban phim",
+                "to hop phim",
+                "keybind",
+            ],
+            Self::System => &[
+                "he thong",
+                "system",
+                "da ho so",
+                "multi-profile",
+                "profile",
+                "profiles",
+                "tai khoan",
+                "account",
+                "accounts",
+                "sao luu",
+                "backup",
+                "khoi phuc",
+                "restore",
+                "cap nhat",
+                "update",
+                "phien ban",
+                "version",
+                "khoi dong",
+                "autostart",
+                "tray",
+                "khay",
+                "giay phep",
+                "license",
+            ],
+        }
+    }
+}
+
+/// Chuẩn hoá chuỗi tìm kiếm VI/EN về chữ thường không dấu để lọc tab thiết lập tức thì.
+fn fold_vi_ascii(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        let lower = ch.to_lowercase();
+        for c in lower {
+            let mapped = match c {
+                'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ'
+                | 'ắ' | 'ặ' | 'ẳ' | 'ẵ' => 'a',
+                'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => 'e',
+                'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
+                'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ'
+                | 'ớ' | 'ợ' | 'ở' | 'ỡ' => 'o',
+                'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => 'u',
+                'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
+                'đ' => 'd',
+                _ => c,
+            };
+            out.push(mapped);
+        }
+    }
+    out
+}
+
+/// Khớp danh sách tab thiết lập theo từ khoá VI/EN (ưu tiên khớp tên tab/từ khoá chính xác).
+fn match_settings_tabs_by_query(query: &str) -> Vec<SettingsTab> {
+    let norm = fold_vi_ascii(query);
+    let q = norm.trim();
+    if q.is_empty() {
+        return SettingsTab::all().to_vec();
+    }
+    let tokens: Vec<&str> = q.split_whitespace().collect();
+    let mut scored: Vec<(u8, usize, SettingsTab)> = Vec::new();
+    for (order, tab) in SettingsTab::all().into_iter().enumerate() {
+        let keywords = tab.search_keywords();
+        let all_tokens_match = tokens
+            .iter()
+            .all(|tok| keywords.iter().any(|kw| kw.contains(tok)));
+        if !all_tokens_match {
+            continue;
+        }
+        let rank = if keywords.contains(&q) {
+            0
+        } else if keywords.iter().any(|kw| kw.starts_with(q)) {
+            1
+        } else if keywords.iter().any(|kw| kw.contains(q)) {
+            2
+        } else {
+            3
+        };
+        scored.push((rank, order, tab));
+    }
+    scored.sort_by_key(|&(rank, order, _)| (rank, order));
+    scored.into_iter().map(|(_, _, tab)| tab).collect()
 }
 
 pub(crate) fn apply_shell_patch(
@@ -188,30 +397,26 @@ fn grouped_toggle_row(
     let mut row = div()
         .id(id)
         .w_full()
-        .px(px(12.0))
-        .py(px(7.0))
+        .px(px(14.0))
+        .py(px(10.5))
         .when(with_top_divider, |d| {
-            d.border_t_1().border_color(pal.line_soft)
+            d.border_t_1().border_color(pal.border)
         })
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(11.0))
         .when(disabled, |d| d.opacity(0.55))
         .when(!disabled, |d| {
             d.cursor_pointer().hover(move |s| s.bg(pal.surface2))
         })
         .child(
             div()
-                .size(px(26.0))
-                .rounded(px(7.5))
-                .bg(pal.accent_soft)
-                .border_1()
-                .border_color(pal.accent_border)
+                .w(px(18.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(kind, 14.0, pal.accent_fg)),
+                .child(icon(kind, 15.5, pal.muted)),
         )
         .child(
             div()
@@ -222,8 +427,8 @@ fn grouped_toggle_row(
                 .gap(px(2.0))
                 .child(
                     div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .whitespace_normal()
                         .child(title.into()),
@@ -746,28 +951,19 @@ fn studio_switch(
     pal: Palette,
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let track_bg = if checked {
-        pal.accent
-    } else if pal.is_dark {
-        hexa(0xffffff, 0.14)
-    } else {
-        pal.surface3
-    };
+    let track_bg = if checked { pal.accent } else { pal.surface2 };
     let track_border = if checked {
-        pal.accent_border
+        pal.accent
     } else {
         pal.border_strong
     };
 
-    let knob_bg = if checked {
-        pal.accent_ink
-    } else {
-        hex(0xffffff)
-    };
+    let knob_bg = gpui::hsla(0.0, 0.0, 1.0, 1.0);
+    let knob_border = hexa(0x000000, if pal.is_dark { 0.22 } else { 0.08 });
 
     let mut track = div()
         .id(id)
-        .w(px(40.0))
+        .w(px(38.0))
         .h(px(22.0))
         .p(px(2.0))
         .rounded_full()
@@ -786,7 +982,9 @@ fn studio_switch(
                 .size(px(16.0))
                 .rounded_full()
                 .bg(knob_bg)
-                .shadow_sm(),
+                .border_1()
+                .border_color(knob_border)
+                .shadow_xs(),
         );
 
     if !disabled {
@@ -968,16 +1166,12 @@ fn picker_overlay(popup: impl IntoElement, offset: Pixels, priority: usize) -> i
 
 fn appearance_icon(kind: IconKind, pal: Palette) -> gpui::Div {
     div()
-        .size(px(26.0))
-        .rounded(px(7.5))
-        .bg(pal.accent_soft)
-        .border_1()
-        .border_color(pal.accent_border)
+        .w(px(18.0))
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .child(icon(kind, 14.0, pal.accent_fg))
+        .child(icon(kind, 15.5, pal.muted))
 }
 
 const APPEARANCE_CONTROL_WIDTH: f32 = 282.0;
@@ -1016,10 +1210,10 @@ fn appearance_row(
 ) -> AnyElement {
     div()
         .w_full()
-        .px(px(12.0))
-        .py(px(5.5))
+        .px(px(14.0))
+        .py(px(9.0))
         .when(with_top_divider, |d| {
-            d.border_t_1().border_color(pal.line_soft)
+            d.border_t_1().border_color(pal.border)
         })
         .flex()
         .flex_wrap()
@@ -1030,13 +1224,13 @@ fn appearance_row(
             div()
                 .flex()
                 .items_center()
-                .gap(px(9.0))
+                .gap(px(10.0))
                 .min_w_0()
                 .child(appearance_icon(kind, pal))
                 .child(
                     div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .child(title),
                 ),
@@ -1067,8 +1261,8 @@ fn toggle_row(
     let mut row = div()
         .id(id)
         .w_full()
-        .px(px(12.0))
-        .py(px(10.0))
+        .px(px(14.0))
+        .py(px(11.0))
         .rounded(px(12.0))
         .bg(pal.surface)
         .border_1()
@@ -1083,16 +1277,12 @@ fn toggle_row(
         })
         .child(
             div()
-                .size(px(30.0))
-                .rounded(px(8.0))
-                .bg(pal.accent_soft)
-                .border_1()
-                .border_color(hexa(pal.accent_rgb, 0.24))
+                .w(px(18.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(kind, 15.0, pal.accent_fg)),
+                .child(icon(kind, 15.5, pal.muted)),
         )
         .child(
             div()
@@ -1103,8 +1293,8 @@ fn toggle_row(
                 .gap(px(2.0))
                 .child(
                     div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .whitespace_normal()
                         .child(title.into()),
@@ -1134,12 +1324,13 @@ fn toggle_row(
 }
 
 fn section_title(label: impl Into<SharedString>, pal: Palette) -> AnyElement {
+    let eyebrow = label.into().to_uppercase();
     div()
         .px(px(2.0))
-        .text_size(px(11.5))
+        .text_size(px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.muted)
-        .child(label.into())
+        .child(eyebrow)
         .into_any_element()
 }
 
@@ -1217,6 +1408,10 @@ pub struct SettingsModalView {
     focus_handle: FocusHandle,
     /// Focus handle của rail danh mục để ↑/↓ chuyển tab.
     nav_focus_handle: FocusHandle,
+    /// Ô lọc nhanh danh mục thiết lập trên thanh bên trái.
+    settings_search_input: Entity<InputState>,
+    settings_search_query: String,
+    clear_search_input_pending: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -1271,6 +1466,13 @@ impl SettingsModalView {
                 lang,
                 "Tên hồ sơ (vd: Công việc)…",
                 "Profile label (e.g. Work)…",
+            ))
+        });
+        let settings_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Tìm thiết lập…",
+                "Search settings…",
             ))
         });
 
@@ -1330,6 +1532,8 @@ impl SettingsModalView {
                 this.primary_hex_open = false;
                 this.recording_hotkey = None;
                 this.hotkey_conflict = None;
+                this.settings_search_query.clear();
+                this.clear_search_input_pending = true;
                 this.sound_focus_pending = true;
             }
             cx.notify();
@@ -1386,6 +1590,26 @@ impl SettingsModalView {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     this.commit_profile_input(window, cx);
                 }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &settings_search_input,
+            window,
+            |this, input, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => {
+                    let q = input.read(cx).value().to_string();
+                    if this.settings_search_query != q {
+                        this.settings_search_query = q;
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let matches = match_settings_tabs_by_query(&this.settings_search_query);
+                    if let Some(&first_tab) = matches.first() {
+                        this.select_tab(first_tab, cx);
+                    }
+                }
+                _ => {}
             },
         ));
 
@@ -1450,6 +1674,9 @@ impl SettingsModalView {
             tab_changed_by_keyboard: false,
             focus_handle: cx.focus_handle(),
             nav_focus_handle: cx.focus_handle(),
+            settings_search_input,
+            settings_search_query: String::new(),
+            clear_search_input_pending: false,
             _subs: subs,
         }
     }
@@ -1619,6 +1846,12 @@ impl SettingsModalView {
             cx.notify();
             return true;
         }
+        if !self.settings_search_query.trim().is_empty() {
+            self.settings_search_query.clear();
+            self.clear_search_input_pending = true;
+            cx.notify();
+            return true;
+        }
         false
     }
 
@@ -1655,6 +1888,8 @@ impl SettingsModalView {
         self.primary_hex_open = false;
         self.recording_hotkey = None;
         self.hotkey_conflict = None;
+        self.settings_search_query.clear();
+        self.clear_search_input_pending = true;
         let was_drag = self.picker_drag_sv || self.picker_drag_hue;
         self.picker_drag_sv = false;
         self.picker_drag_hue = false;
@@ -1742,12 +1977,17 @@ impl SettingsModalView {
 
     /// Đổi tab bằng bàn phím (↑/↓ trên rail): tức thì, không animation.
     fn select_tab_by_keyboard(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let all = SettingsTab::all();
-        let cur = all.iter().position(|t| *t == self.tab).unwrap_or(0);
-        let next = (cur as isize + delta).rem_euclid(all.len() as isize) as usize;
+        let visible = match_settings_tabs_by_query(&self.settings_search_query);
+        let list: Vec<SettingsTab> = if visible.is_empty() {
+            SettingsTab::all().to_vec()
+        } else {
+            visible
+        };
+        let cur = list.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let next = (cur as isize + delta).rem_euclid(list.len() as isize) as usize;
         self.tab_changed_by_keyboard = true;
         self.tab_anim_start = None;
-        self.select_tab(all[next], cx);
+        self.select_tab(list[next], cx);
         // select_tab đặt lại cờ chuột; khôi phục cờ bàn phím sau khi đổi.
         self.tab_changed_by_keyboard = true;
         self.tab_anim_start = None;
@@ -2209,15 +2449,12 @@ impl SettingsModalView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .w(px(18.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(icon(IconKind::Sliders, 14.0, pal.accent_fg)),
+                                    .flex_shrink_0()
+                                    .child(icon(IconKind::Sliders, 15.0, pal.muted)),
                             )
                             .child(
                                 div()
@@ -3130,9 +3367,9 @@ impl SettingsModalView {
                 div()
                     .w_full()
                     .border_t_1()
-                    .border_color(pal.line_soft)
-                    .px(px(12.0))
-                    .py(px(5.5))
+                    .border_color(pal.border)
+                    .px(px(14.0))
+                    .py(px(9.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -3142,25 +3379,13 @@ impl SettingsModalView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.0))
+                            .gap(px(10.0))
                             .min_w_0()
+                            .child(appearance_icon(IconKind::Image, pal))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .child(icon(IconKind::Image, 14.0, pal.accent_fg)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Hình nền", "Wallpaper")),
                             ),
@@ -3194,7 +3419,7 @@ impl SettingsModalView {
                                     .flex_shrink_0()
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.text2)
+                                    .text_color(pal.text)
                                     .cursor_pointer()
                                     .hover(move |s| {
                                         s.bg(pal.surface3)
@@ -3213,7 +3438,7 @@ impl SettingsModalView {
                                         cx.stop_propagation();
                                         crate::app::wallpaper::open(&st_wallpaper, None, cx);
                                     })
-                                    .child(icon(IconKind::Settings, 13.0, pal.accent_fg))
+                                    .child(icon(IconKind::Settings, 13.0, pal.muted))
                                     .child(t(lang, "Chi tiết", "Details")),
                             ),
                     )
@@ -3438,9 +3663,9 @@ impl SettingsModalView {
                 div()
                     .w_full()
                     .border_t_1()
-                    .border_color(pal.line_soft)
-                    .px(px(12.0))
-                    .py(px(5.5))
+                    .border_color(pal.border)
+                    .px(px(14.0))
+                    .py(px(9.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -3450,25 +3675,13 @@ impl SettingsModalView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.0))
+                            .gap(px(10.0))
                             .min_w_0()
+                            .child(appearance_icon(IconKind::Sparkles, pal))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .child(icon(IconKind::Sparkles, 14.0, pal.accent_fg)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Phông chữ", "Font")),
                             ),
@@ -3849,9 +4062,9 @@ impl SettingsModalView {
                 div()
                     .w_full()
                     .border_t_1()
-                    .border_color(pal.line_soft)
-                    .px(px(12.0))
-                    .py(px(5.5))
+                    .border_color(pal.border)
+                    .px(px(14.0))
+                    .py(px(9.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -3861,25 +4074,13 @@ impl SettingsModalView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.0))
+                            .gap(px(10.0))
                             .min_w_0()
+                            .child(appearance_icon(IconKind::Star, pal))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .child(icon(IconKind::Star, 14.0, pal.accent_fg)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Màu chủ đạo", "Primary color")),
                             ),
@@ -3931,9 +4132,9 @@ impl SettingsModalView {
                 div()
                     .w_full()
                     .border_t_1()
-                    .border_color(pal.line_soft)
-                    .px(px(12.0))
-                    .py(px(5.5))
+                    .border_color(pal.border)
+                    .px(px(14.0))
+                    .py(px(9.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -3943,25 +4144,13 @@ impl SettingsModalView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.0))
+                            .gap(px(10.0))
                             .min_w_0()
+                            .child(appearance_icon(IconKind::ChevronLeft, pal))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .child(icon(IconKind::ChevronLeft, 14.0, pal.accent_fg)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Ẩn danh sách chat", "Sidebar collapse")),
                             ),
@@ -4032,9 +4221,13 @@ impl SettingsModalView {
                                     .flex_shrink_0()
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.text2)
+                                    .text_color(pal.text)
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(pal.surface3).text_color(pal.text))
+                                    .hover(move |s| {
+                                        s.bg(pal.surface3)
+                                            .border_color(pal.border_strong)
+                                            .text_color(pal.text)
+                                    })
                                     .tooltip(move |window, cx| {
                                         Tooltip::new(t(
                                             lang,
@@ -4050,7 +4243,7 @@ impl SettingsModalView {
                                             cx.notify();
                                         });
                                     })
-                                    .child(icon(IconKind::Settings, 13.0, pal.accent_fg))
+                                    .child(icon(IconKind::Settings, 13.0, pal.muted))
                                     .child(t(lang, "Chi tiết", "Details")),
                             ),
                     )
@@ -4156,197 +4349,200 @@ impl SettingsModalView {
                 },
             ));
 
-        let downloads_card = {
-                let eff_dir = window_state::effective_download_dir();
-                let eff_str = eff_dir.to_string_lossy().to_string();
-                let is_custom = !cfg.download_dir.trim().is_empty();
-                let st_pick = self.store.clone();
-                let st_rst = self.store.clone();
-                let st_stor = self.store.clone();
-                let title_pick = t(
-                    lang,
-                    "Chọn thư mục tải xuống mặc định",
-                    "Choose default download folder",
-                )
-                .to_string();
-                div()
-                    .w_full()
-                    .p(px(12.0))
-                    .rounded(px(12.0))
-                    .bg(pal.surface)
-                    .border_1()
-                    .border_color(pal.border)
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .size(px(30.0))
-                                    .rounded(px(8.0))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .child(icon(IconKind::Folder, 15.0, pal.accent_fg)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(pal.text)
-                                            .whitespace_nowrap()
-                                            .truncate()
-                                            .child(t(
-                                                lang,
-                                                "Thư mục tải xuống mặc định",
-                                                "Default download folder",
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(pal.muted)
-                                            .whitespace_nowrap()
-                                            .truncate()
-                                            .child(eff_str),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .id("set-dl-pick")
-                                    .px(px(8.0))
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .bg(hexa(pal.accent_rgb, if pal.is_dark { 0.14 } else { 0.08 }))
-                                    .border_1()
-                                    .border_color(hexa(pal.accent_rgb, 0.24))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .whitespace_nowrap()
-                                    .flex_shrink_0()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.accent_fg)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(hexa(pal.accent_rgb, if pal.is_dark { 0.22 } else { 0.14 })))
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        let st = st_pick.clone();
-                                        let title = title_pick.clone();
-                                        let init = eff_dir.clone();
-                                        cx.spawn(async move |cx: &mut AsyncApp| {
-                                            let picked = crate::app::spawn_bg(async move {
-                                                crate::app::pick_folder_native(&title, Some(&init))
-                                                    .await
-                                            })
-                                            .await
-                                            .ok()
-                                            .flatten();
-                                            if let Some(dir) = picked {
-                                                let _ = cx.update(|cx| {
-                                                    apply_shell_patch(
-                                                        &st,
-                                                        json!({ "download_dir": dir }),
-                                                        None,
-                                                        cx,
-                                                    );
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    })
-                                    .child(icon(IconKind::Folder, 12.5, pal.accent_fg))
-                                    .child(t(lang, "Chọn thư mục", "Choose")),
-                            )
-                            .when(is_custom, |el| {
-                                el.child(
+        let _ = is_wide;
+        let profile_count = self.store.read(cx).profiles.len().max(1);
+
+        let downloads_row = {
+            let eff_dir = window_state::effective_download_dir();
+            let eff_str = eff_dir.to_string_lossy().to_string();
+            let is_custom = !cfg.download_dir.trim().is_empty();
+            let st_pick = self.store.clone();
+            let st_rst = self.store.clone();
+            let st_stor = self.store.clone();
+            let title_pick = t(
+                lang,
+                "Chọn thư mục tải xuống mặc định",
+                "Choose default download folder",
+            )
+            .to_string();
+            div()
+                .w_full()
+                .px(px(14.0))
+                .py(px(11.0))
+                .flex()
+                .flex_col()
+                .gap(px(9.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(11.0))
+                        .child(
+                            div()
+                                .w(px(18.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .child(icon(IconKind::Folder, 15.5, pal.muted)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
                                     div()
-                                        .id("set-dl-reset")
-                                        .px(px(8.0))
-                                        .py(px(5.0))
-                                        .rounded(px(7.0))
-                                        .bg(pal.surface)
-                                        .border_1()
-                                        .border_color(pal.border)
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.0))
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text)
                                         .whitespace_nowrap()
-                                        .flex_shrink_0()
+                                        .truncate()
+                                        .child(t(
+                                            lang,
+                                            "Thư mục tải xuống mặc định",
+                                            "Default download folder",
+                                        )),
+                                )
+                                .child(
+                                    div()
                                         .text_size(px(11.5))
                                         .text_color(pal.muted)
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(pal.surface3))
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            apply_shell_patch(
-                                                &st_rst,
-                                                json!({ "download_dir": "" }),
-                                                Some(window),
-                                                cx,
-                                            );
+                                        .whitespace_nowrap()
+                                        .truncate()
+                                        .child(eff_str),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .pl(px(29.0))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .id("set-dl-pick")
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(7.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .whitespace_nowrap()
+                                .flex_shrink_0()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text)
+                                .cursor_pointer()
+                                .hover(move |s| {
+                                    s.bg(pal.surface3).border_color(pal.border_strong)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let st = st_pick.clone();
+                                    let title = title_pick.clone();
+                                    let init = eff_dir.clone();
+                                    cx.spawn(async move |cx: &mut AsyncApp| {
+                                        let picked = crate::app::spawn_bg(async move {
+                                            crate::app::pick_folder_native(&title, Some(&init))
+                                                .await
                                         })
-                                        .child(icon(IconKind::Refresh, 11.5, pal.muted))
-                                        .child(t(lang, "Mặc định", "Reset")),
-                                )
-                            })
-                            .child({
-                                let pie_fg = if pal.is_dark { hex(0xa78bfa) } else { hex(0x6d28d9) };
+                                        .await
+                                        .ok()
+                                        .flatten();
+                                        if let Some(dir) = picked {
+                                            cx.update(|cx| {
+                                                apply_shell_patch(
+                                                    &st,
+                                                    json!({ "download_dir": dir }),
+                                                    None,
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                })
+                                .child(icon(IconKind::Folder, 13.0, pal.muted))
+                                .child(t(lang, "Chọn thư mục", "Choose folder")),
+                        )
+                        .when(is_custom, |el| {
+                            el.child(
                                 div()
-                                    .id("set-open-storage")
-                                    .px(px(8.0))
-                                    .py(px(5.0))
+                                    .id("set-dl-reset")
+                                    .h(px(28.0))
+                                    .px(px(10.0))
                                     .rounded(px(7.0))
-                                    .bg(hexa(0x8b5cf6, if pal.is_dark { 0.16 } else { 0.09 }))
+                                    .bg(pal.surface2)
                                     .border_1()
-                                    .border_color(hexa(0x8b5cf6, 0.26))
+                                    .border_color(pal.border)
                                     .flex()
                                     .items_center()
                                     .gap(px(5.0))
                                     .whitespace_nowrap()
                                     .flex_shrink_0()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pie_fg)
+                                    .text_color(pal.text)
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(hexa(0x8b5cf6, if pal.is_dark { 0.24 } else { 0.16 })))
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        st_stor.update(cx, |s, cx| {
-                                            s.settings_open = false;
-                                            s.storage_modal_open = true;
-                                            cx.notify();
-                                        });
+                                    .hover(move |s| {
+                                        s.bg(pal.surface3).border_color(pal.border_strong)
                                     })
-                                    .child(icon(IconKind::PieChart, 12.5, pie_fg))
-                                    .child(t(lang, "Dung lượng", "Storage"))
-                            }),
-                    )
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        apply_shell_patch(
+                                            &st_rst,
+                                            json!({ "download_dir": "" }),
+                                            Some(window),
+                                            cx,
+                                        );
+                                    })
+                                    .child(icon(IconKind::Refresh, 12.5, pal.muted))
+                                    .child(t(lang, "Mặc định", "Reset")),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("set-open-storage")
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(7.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .whitespace_nowrap()
+                                .flex_shrink_0()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text)
+                                .cursor_pointer()
+                                .hover(move |s| {
+                                    s.bg(pal.surface3).border_color(pal.border_strong)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    st_stor.update(cx, |s, cx| {
+                                        s.settings_open = false;
+                                        s.storage_modal_open = true;
+                                        cx.notify();
+                                    });
+                                })
+                                .child(icon(IconKind::PieChart, 13.0, pal.muted))
+                                .child(t(lang, "Dung lượng", "Storage")),
+                        ),
+                )
         };
 
         // Nút Đồng bộ tin nhắn từ điện thoại (#198): luôn chủ động đồng bộ lại được.
@@ -4354,17 +4550,15 @@ impl SettingsModalView {
         let sync_row = div()
             .id("set-sync-from-phone")
             .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(12.0))
-            .bg(pal.surface)
-            .border_1()
+            .px(px(14.0))
+            .py(px(10.5))
+            .border_t_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(11.0))
             .cursor_pointer()
-            .hover(move |s| s.border_color(pal.border_strong).bg(pal.surface2))
+            .hover(move |s| s.bg(pal.surface2))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 st_sync.update(cx, |s, cx| {
@@ -4375,16 +4569,12 @@ impl SettingsModalView {
             })
             .child(
                 div()
-                    .size(px(30.0))
-                    .rounded(px(8.0))
-                    .bg(pal.accent_soft)
-                    .border_1()
-                    .border_color(pal.accent_border)
+                    .w(px(18.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Sync, 15.0, pal.accent_fg)),
+                    .child(icon(IconKind::Sync, 15.5, pal.muted)),
             )
             .child(
                 div()
@@ -4395,8 +4585,8 @@ impl SettingsModalView {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .whitespace_nowrap()
                             .truncate()
@@ -4414,104 +4604,200 @@ impl SettingsModalView {
                             )),
                     ),
             )
-            .child(icon(IconKind::ChevronRight, 15.0, pal.muted))
-            .into_any_element();
+            .child(icon(IconKind::ChevronRight, 14.5, pal.muted));
 
-        if is_wide {
-            // Giao diện & hiển thị giữ nguyên bề rộng thoáng (các control 282px không bị ép/rớt dòng),
-            // bên dưới chia 2 cột cân đối: Soạn thảo & thông báo | Tải xuống, lưu trữ & đồng bộ.
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.5))
-                        .child(section_title(
-                            t(lang, "Giao diện & hiển thị", "Appearance & display"),
-                            pal,
-                        ))
-                        .child(appearance_group),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(16.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.5))
-                                .child(section_title(
-                                    t(lang, "Soạn thảo & thông báo", "Messaging & notifications"),
-                                    pal,
-                                ))
-                                .child(messaging_group),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(section_title(
-                                    t(
-                                        lang,
-                                        "Tải xuống, lưu trữ & đồng bộ",
-                                        "Downloads, storage & sync",
-                                    ),
-                                    pal,
-                                ))
-                                .child(downloads_card)
-                                .child(sync_row),
-                        ),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.5))
-                .child(section_title(
-                    t(lang, "Giao diện & hiển thị", "Appearance & display"),
-                    pal,
-                ))
-                .child(appearance_group)
-                .child(
-                    div()
-                        .mt(px(2.0))
-                        .child(section_title(
-                            t(lang, "Soạn thảo & thông báo", "Messaging & notifications"),
-                            pal,
-                        )),
-                )
-                .child(messaging_group)
-                .child(
-                    div()
-                        .mt(px(2.0))
-                        .child(section_title(
-                            t(
+        // Lối tắt Đa hồ sơ tài khoản (2-3 tài khoản) -> chuyển thẳng sang tab Hệ thống.
+        let profiles_shortcut_row = div()
+            .id("set-gen-goto-profiles")
+            .w_full()
+            .px(px(14.0))
+            .py(px(10.5))
+            .border_t_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(11.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.surface2))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.select_tab(SettingsTab::System, cx);
+            }))
+            .child(
+                div()
+                    .w(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon(IconKind::Users, 15.5, pal.muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text)
+                            .whitespace_nowrap()
+                            .truncate()
+                            .child(t(
                                 lang,
-                                "Tải xuống, lưu trữ & đồng bộ",
-                                "Downloads, storage & sync",
-                            ),
-                            pal,
-                        )),
-                )
-                .child(downloads_card)
-                .child(sync_row)
-                .into_any_element()
-        }
+                                "Đa hồ sơ tài khoản (2–3 tài khoản)",
+                                "Multi-Profile Accounts (2–3 accounts)",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .whitespace_normal()
+                            .child(t(
+                                lang,
+                                "Chạy song song các tài khoản cá nhân và công việc tách biệt hoàn toàn",
+                                "Run personal and work accounts side by side in isolated sandboxes",
+                            )),
+                    ),
+            )
+            .child(pill_badge(
+                format!("{profile_count}/{}", zalo_app::profile::MAX_PROFILES),
+                pal.surface2,
+                pal.muted,
+            ))
+            .child(icon(IconKind::ChevronRight, 14.5, pal.muted));
+
+        // Lối tắt Sao lưu & Khôi phục mã hoá (.zelo-backup) -> mở thẳng modal Backup.
+        let st_gen_backup = self.store.clone();
+        let backup_shortcut_row = div()
+            .id("set-gen-open-backup")
+            .w_full()
+            .px(px(14.0))
+            .py(px(10.5))
+            .border_t_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(11.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.surface2))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                st_gen_backup.update(cx, |s, cx| {
+                    s.settings_open = false;
+                    s.backup_error = None;
+                    s.backup_result = None;
+                    s.backup_restore_report = None;
+                    s.backup_modal_open = true;
+                    cx.notify();
+                });
+            })
+            .child(
+                div()
+                    .w(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon(IconKind::Cloud, 15.5, pal.muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text)
+                            .whitespace_nowrap()
+                            .truncate()
+                            .child(t(
+                                lang,
+                                "Sao lưu & Khôi phục mã hoá (.zelo-backup)",
+                                "Encrypted Backup & Restore (.zelo-backup)",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .whitespace_normal()
+                            .child(t(
+                                lang,
+                                "Đóng gói và khôi phục dữ liệu cục bộ bằng AES-256-GCM + Argon2id",
+                                "Archive and merge-restore local data with AES-256-GCM + Argon2id",
+                            )),
+                    ),
+            )
+            .child(icon(IconKind::ChevronRight, 14.5, pal.muted));
+
+        let storage_backup_group = div()
+            .w_full()
+            .rounded(px(12.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.border)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(downloads_row)
+            .child(sync_row)
+            .child(profiles_shortcut_row)
+            .child(backup_shortcut_row);
+
+        // Bố cục 1 cột biên tập chuẩn Linear / macOS Sequoia System Settings (max_w 680px).
+        div()
+            .w_full()
+            .max_w(px(680.0))
+            .flex()
+            .flex_col()
+            .gap(px(20.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(section_title(t(lang, "Giao diện", "Appearance"), pal))
+                    .child(appearance_group),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(section_title(
+                        t(lang, "Soạn thảo & thông báo", "Messaging & notifications"),
+                        pal,
+                    ))
+                    .child(messaging_group),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(section_title(
+                        t(
+                            lang,
+                            "Lưu trữ, sao lưu & đa hồ sơ",
+                            "Storage, backup & multi-profile",
+                        ),
+                        pal,
+                    ))
+                    .child(storage_backup_group),
+            )
+            .into_any_element()
     }
 
     // -----------------------------------------------------------------------
@@ -4596,18 +4882,14 @@ impl SettingsModalView {
                     "Protect Zelo with a PIN stored locally on this device.",
                 )
             };
-            let icon_badge = |kind: IconKind, size: f32| {
+            let icon_badge = |kind: IconKind, _size: f32| {
                 div()
-                    .size(px(size))
-                    .rounded(px(size * 0.28))
-                    .bg(pal.accent_soft)
-                    .border_1()
-                    .border_color(pal.accent_border)
+                    .w(px(18.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(kind, size * 0.5, pal.accent_fg))
+                    .child(icon(kind, 16.0, pal.muted))
             };
             let mut card = div()
                 .w_full()
@@ -6535,16 +6817,12 @@ impl SettingsModalView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .size(px(26.0))
-                                    .rounded(px(7.5))
-                                    .bg(pal.accent_soft)
-                                    .border_1()
-                                    .border_color(pal.accent_border)
+                                    .w(px(18.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .flex_shrink_0()
-                                    .child(icon(IconKind::Users, 14.0, pal.accent_fg)),
+                                    .child(icon(IconKind::Users, 15.5, pal.muted)),
                             )
                             .child(
                                 div()
@@ -7729,16 +8007,12 @@ impl SettingsModalView {
             }))
             .child(
                 div()
-                    .size(px(30.0))
-                    .rounded(px(8.0))
-                    .bg(pal.accent_soft)
-                    .border_1()
-                    .border_color(pal.accent_border)
+                    .w(px(18.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Keyboard, 15.0, pal.accent_fg)),
+                    .child(icon(IconKind::Keyboard, 15.5, pal.muted)),
             )
             .child(
                 div()
@@ -7749,8 +8023,8 @@ impl SettingsModalView {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .child(t(
                                 lang,
@@ -7837,16 +8111,12 @@ impl SettingsModalView {
             })
             .child(
                 div()
-                    .size(px(30.0))
-                    .rounded(px(8.0))
-                    .bg(pal.accent_soft)
-                    .border_1()
-                    .border_color(pal.accent_border)
+                    .w(px(18.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Lock, 15.0, pal.accent_fg)),
+                    .child(icon(IconKind::Lock, 15.5, pal.muted)),
             )
             .child(
                 div()
@@ -7857,8 +8127,8 @@ impl SettingsModalView {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .child(t(
                                 lang,
@@ -7972,13 +8242,13 @@ impl SettingsModalView {
             let hotkeys_row_wide = div()
                 .id("set-sys-goto-hotkeys")
                 .w_full()
-                .px(px(12.0))
-                .py(px(7.0))
+                .px(px(14.0))
+                .py(px(10.5))
                 .border_t_1()
-                .border_color(pal.line_soft)
+                .border_color(pal.border)
                 .flex()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(11.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(pal.surface2))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -7987,16 +8257,12 @@ impl SettingsModalView {
                 }))
                 .child(
                     div()
-                        .size(px(26.0))
-                        .rounded(px(7.5))
-                        .bg(pal.accent_soft)
-                        .border_1()
-                        .border_color(pal.accent_border)
+                        .w(px(18.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .flex_shrink_0()
-                        .child(icon(IconKind::Keyboard, 14.0, pal.accent_fg)),
+                        .child(icon(IconKind::Keyboard, 15.5, pal.muted)),
                 )
                 .child(
                     div()
@@ -8007,8 +8273,8 @@ impl SettingsModalView {
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text)
                                 .whitespace_nowrap()
                                 .child(t(
@@ -8034,25 +8300,21 @@ impl SettingsModalView {
             let build_row_wide = div()
                 .id("set-sys-build-license")
                 .w_full()
-                .px(px(12.0))
-                .py(px(7.0))
+                .px(px(14.0))
+                .py(px(10.5))
                 .border_t_1()
-                .border_color(pal.line_soft)
+                .border_color(pal.border)
                 .flex()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(11.0))
                 .child(
                     div()
-                        .size(px(26.0))
-                        .rounded(px(7.5))
-                        .bg(pal.accent_soft)
-                        .border_1()
-                        .border_color(pal.accent_border)
+                        .w(px(18.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .flex_shrink_0()
-                        .child(icon(IconKind::Shield, 14.0, pal.accent_fg)),
+                        .child(icon(IconKind::Shield, 15.5, pal.muted)),
                 )
                 .child(
                     div()
@@ -8063,8 +8325,8 @@ impl SettingsModalView {
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text)
                                 .whitespace_nowrap()
                                 .child(t(lang, "Bản dựng & Giấy phép", "Build & License")),
@@ -8820,6 +9082,8 @@ impl Render for SettingsModalView {
             self.tab_changed_by_keyboard = false;
             self.recording_hotkey = None;
             self.hotkey_conflict = None;
+            self.settings_search_query.clear();
+            self.clear_search_input_pending = true;
             if let Some(idx) = target_tab {
                 self.tab = SettingsTab::from_index(idx);
             }
@@ -8839,8 +9103,17 @@ impl Render for SettingsModalView {
                 self.refresh_hotkey_probes(cx);
             }
         }
+        if self.clear_search_input_pending {
+            self.clear_search_input_pending = false;
+            self.settings_search_input.update(cx, |inp, cx| {
+                inp.set_value("", window, cx);
+            });
+        }
         if self.last_lang != lang {
             self.last_lang = lang;
+            self.settings_search_input.update(cx, |inp, cx| {
+                inp.set_placeholder(t(lang, "Tìm thiết lập…", "Search settings…"), window, cx);
+            });
             self.pin_input.update(cx, |inp, cx| {
                 inp.set_placeholder(
                     t(lang, "Nhập 4 chữ số (vd 1234)", "Enter 4 digits (e.g. 1234)"),
@@ -9120,8 +9393,8 @@ impl Render for SettingsModalView {
             return self.render_release_notes_preview(lang, &update_state, modal_h, modal_w, pal, cx);
         }
 
-        let body_px = if is_wide { 22.0 } else if is_medium { 18.0 } else { 16.0 };
-        let body_py = if is_wide { 16.0 } else { 6.0 };
+        let body_px = if is_wide { 28.0 } else if is_medium { 20.0 } else { 16.0 };
+        let body_py = if is_wide { 20.0 } else { 10.0 };
         let sound_wide_dual =
             is_wide && self.tab == SettingsTab::Sound && self.audio_call_section == 1;
         let body_el = if sound_wide_dual {
@@ -9135,7 +9408,7 @@ impl Render for SettingsModalView {
                 .flex_col()
                 .px(px(body_px))
                 .pt(px(body_py))
-                .pb(px(12.0))
+                .pb(px(16.0))
                 .opacity(tab_opacity)
                 .when(tab_p < 1.0, |d| d.mt(px(6.0 * (1.0 - tab_p))))
                 .child(body)
@@ -9161,7 +9434,7 @@ impl Render for SettingsModalView {
                         .track_scroll(&self.body_scroll)
                         .px(px(body_px))
                         .pt(px(body_py))
-                        .pb(px(10.0))
+                        .pb(px(20.0))
                         .child(body),
                 )
                 .child(vertical_scrollbar(
@@ -9172,7 +9445,7 @@ impl Render for SettingsModalView {
                 .into_any_element()
         };
 
-        let card_radius = px(16.0);
+        let card_radius = px(14.0);
         let mut card = div()
             .id("settings-modal-card")
             .relative()
@@ -9181,7 +9454,7 @@ impl Render for SettingsModalView {
             .h(px(modal_h))
             .max_h(px(780.0))
             .rounded(card_radius)
-            .bg(pal.glass)
+            .bg(pal.bg2)
             .border_1()
             .border_color(pal.border_strong)
             .shadow_lg()
@@ -9197,100 +9470,172 @@ impl Render for SettingsModalView {
                 .child(tab_bar)
                 .child(body_el);
         } else {
-            // Left Category Rail (224px Wide / 196px Medium) + Right Stage.
-            let rail_w = if is_wide { 224.0 } else { 196.0 };
+            // Left Category Rail (212px Wide / 196px Medium) + Right Stage (Linear / macOS Sequoia).
+            let rail_w = if is_wide { 212.0 } else { 196.0 };
+            let filtered_tabs = match_settings_tabs_by_query(&self.settings_search_query);
+            let search_active = !self.settings_search_query.trim().is_empty();
+
             let mut nav_col = div()
                 .px(px(10.0))
-                .py(px(10.0))
+                .py(px(6.0))
                 .flex()
                 .flex_col()
-                .gap(px(3.0));
-            for tab_item in SettingsTab::all() {
-                let is_active = self.tab == tab_item;
-                let fg = if is_active { pal.text } else { pal.text2 };
-                let mut nav_item = div()
-                    .id(tab_item.id())
-                    .h(px(36.0))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(if is_active {
-                        pal.accent_soft
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .border_1()
-                    .border_color(if is_active {
-                        pal.accent_border
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(9.0))
-                    .flex_shrink_0()
-                    .text_size(px(12.5))
-                    .font_weight(if is_active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(fg)
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        if is_active {
-                            s
+                .gap(px(2.0));
+
+            if filtered_tabs.is_empty() {
+                nav_col = nav_col.child(
+                    div()
+                        .px(px(10.0))
+                        .py(px(14.0))
+                        .text_size(px(12.0))
+                        .text_color(pal.muted)
+                        .child(t(lang, "Không tìm thấy mục phù hợp", "No matching settings")),
+                );
+            } else {
+                for tab_item in filtered_tabs {
+                    let is_active = self.tab == tab_item;
+                    let fg = if is_active { pal.text } else { pal.text2 };
+                    let mut nav_item = div()
+                        .id(tab_item.id())
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .rounded(px(8.0))
+                        .bg(if is_active {
+                            pal.surface
                         } else {
-                            s.bg(pal.surface2).text_color(pal.text)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        window.focus(&this.nav_focus_handle, cx);
-                        this.select_tab(tab_item, cx);
-                    }))
-                    .child(icon(
-                        tab_item.icon(),
-                        15.0,
-                        if is_active { pal.accent_fg } else { pal.muted },
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .whitespace_nowrap()
-                            .child(tab_item.label(lang)),
-                    );
-                if tab_item == SettingsTab::System && has_update_notice {
-                    nav_item = nav_item.child(
-                        div()
-                            .size(px(6.0))
-                            .rounded_full()
-                            .flex_shrink_0()
-                            .bg(if update_ready { pal.green } else { pal.accent }),
-                    );
+                            gpui::transparent_black()
+                        })
+                        .border_1()
+                        .border_color(if is_active {
+                            pal.border
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .flex()
+                        .items_center()
+                        .gap(px(9.0))
+                        .flex_shrink_0()
+                        .text_size(px(12.5))
+                        .font_weight(if is_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(fg)
+                        .cursor_pointer()
+                        .hover(move |s| {
+                            if is_active {
+                                s
+                            } else {
+                                s.bg(pal.surface2).text_color(pal.text)
+                            }
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            window.focus(&this.nav_focus_handle, cx);
+                            this.select_tab(tab_item, cx);
+                        }))
+                        .child(icon(
+                            tab_item.icon(),
+                            14.5,
+                            if is_active { pal.accent } else { pal.muted },
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .whitespace_nowrap()
+                                .child(tab_item.label(lang)),
+                        );
+                    if tab_item == SettingsTab::System && has_update_notice {
+                        nav_item = nav_item.child(
+                            div()
+                                .size(px(6.0))
+                                .rounded_full()
+                                .flex_shrink_0()
+                                .bg(if update_ready { pal.green } else { pal.accent }),
+                        );
+                    }
+                    nav_col = nav_col.child(nav_item);
                 }
-                nav_col = nav_col.child(nav_item);
             }
+
             let rail_logo: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
                 img(ImageSource::Render(logo))
-                    .size(px(28.0))
-                    .rounded(px(7.0))
+                    .size(px(22.0))
+                    .rounded(px(6.0))
                     .object_fit(ObjectFit::Cover)
                     .flex_shrink_0()
                     .into_any_element()
             } else {
                 div()
-                    .size(px(28.0))
-                    .rounded(px(7.0))
-                    .bg(pal.accent_soft)
+                    .size(px(22.0))
+                    .rounded(px(6.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Settings, 15.0, pal.accent_fg))
+                    .child(icon(IconKind::Settings, 13.0, pal.muted))
                     .into_any_element()
             };
+
+            let search_box = div()
+                .px(px(10.0))
+                .pb(px(8.0))
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(30.0))
+                        .px(px(8.0))
+                        .rounded(px(8.0))
+                        .bg(pal.surface)
+                        .border_1()
+                        .border_color(pal.border)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(icon(IconKind::Search, 13.0, pal.muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    Input::new(&self.settings_search_input)
+                                        .xsmall()
+                                        .appearance(false)
+                                        .w_full(),
+                                ),
+                        )
+                        .when(search_active, |d| {
+                            d.child(
+                                div()
+                                    .id("settings-search-clear")
+                                    .size(px(18.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.surface2))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.settings_search_query.clear();
+                                        this.settings_search_input.update(cx, |inp, cx| {
+                                            inp.set_value("", window, cx);
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child(icon(IconKind::Close, 11.0, pal.muted)),
+                            )
+                        }),
+                );
+
             // GPUI's overflow mask is rectangular. Match the card's inner arc
             // on the independently painted rail, inset by the card's 1 px border.
             let rail_radius = card_radius - gpui::Pixels::from(1.0);
@@ -9300,7 +9645,7 @@ impl Render for SettingsModalView {
                 .h_full()
                 .rounded_tl(rail_radius)
                 .rounded_bl(rail_radius)
-                .bg(pal.bg2)
+                .bg(pal.bg)
                 .border_r_1()
                 .border_color(pal.border)
                 .flex()
@@ -9314,35 +9659,48 @@ impl Render for SettingsModalView {
                 .child(
                     div()
                         .px(px(14.0))
-                        .py(px(12.0))
-                        .border_b_1()
-                        .border_color(pal.border)
+                        .pt(px(14.0))
+                        .pb(px(10.0))
                         .flex()
                         .items_center()
-                        .gap(px(9.0))
+                        .gap(px(8.0))
                         .flex_shrink_0()
                         .child(rail_logo)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_row()
                                 .items_center()
+                                .justify_between()
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::BOLD)
+                                        .text_size(px(14.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(pal.text)
                                         .whitespace_nowrap()
                                         .child(t(lang, "Thiết lập", "Settings")),
                                 )
-                                .child(pill_badge(
-                                    format!("v{}", env!("CARGO_PKG_VERSION")),
-                                    pal.surface3,
-                                    pal.muted,
-                                )),
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(1.5))
+                                        .rounded(px(5.0))
+                                        .bg(pal.surface2)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.muted)
+                                        .whitespace_nowrap()
+                                        .flex_shrink_0()
+                                        .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                                ),
                         ),
                 )
+                .child(search_box)
                 .child(nav_col)
                 .child(div().flex_1());
 
@@ -9351,26 +9709,26 @@ impl Render for SettingsModalView {
             });
             let stage_header = div()
                 .w_full()
+                .h(px(56.0))
                 .flex_shrink_0()
-                .px(px(18.0))
-                .py(px(12.0))
+                .px(px(28.0))
                 .border_b_1()
                 .border_color(pal.border)
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(15.5))
-                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(17.0))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.text)
                                 .whitespace_nowrap()
                                 .truncate()
@@ -9378,7 +9736,7 @@ impl Render for SettingsModalView {
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.0))
                                 .text_color(pal.muted)
                                 .truncate()
                                 .whitespace_nowrap()
@@ -9389,14 +9747,14 @@ impl Render for SettingsModalView {
                     div()
                         .id("settings-close-btn-stage")
                         .size(px(28.0))
-                        .rounded(px(8.0))
+                        .rounded(px(7.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.surface3))
+                        .hover(move |s| s.bg(pal.surface2))
                         .on_click(on_close_stage)
-                        .child(icon(IconKind::Close, 16.0, pal.muted)),
+                        .child(icon(IconKind::Close, 15.0, pal.muted)),
                 );
 
             card = card
@@ -9409,6 +9767,7 @@ impl Render for SettingsModalView {
                         .h_full()
                         .min_w(px(0.0))
                         .min_h_0()
+                        .bg(pal.bg2)
                         .flex()
                         .flex_col()
                         .child(stage_header)
@@ -10009,5 +10368,43 @@ mod tests {
             resolve_effective_sound_file("missing.mp3", &items, ""),
             "noti-bells.mp3"
         );
+    }
+
+    #[test]
+    fn settings_quick_search_matches_vi_and_en_keywords() {
+        assert_eq!(match_settings_tabs_by_query("").len(), 7);
+        assert!(match_settings_tabs_by_query("backup").contains(&SettingsTab::System));
+        assert!(match_settings_tabs_by_query("sao lưu").contains(&SettingsTab::System));
+        assert!(match_settings_tabs_by_query("sao luu").contains(&SettingsTab::System));
+        assert!(match_settings_tabs_by_query("đa hồ sơ").contains(&SettingsTab::System));
+        assert_eq!(
+            match_settings_tabs_by_query("pin").first().copied(),
+            Some(SettingsTab::Privacy)
+        );
+        assert_eq!(
+            match_settings_tabs_by_query("khoá").first().copied(),
+            Some(SettingsTab::Privacy)
+        );
+        assert_eq!(
+            match_settings_tabs_by_query("snippet").first().copied(),
+            Some(SettingsTab::QuickReply)
+        );
+        assert_eq!(
+            match_settings_tabs_by_query("ocr").first().copied(),
+            Some(SettingsTab::CaptureOcr)
+        );
+        assert_eq!(
+            match_settings_tabs_by_query("webcam").first().copied(),
+            Some(SettingsTab::Sound)
+        );
+        assert_eq!(
+            match_settings_tabs_by_query("phim tat").first().copied(),
+            Some(SettingsTab::Hotkeys)
+        );
+        assert_eq!(
+            match_settings_tabs_by_query("wallpaper").first().copied(),
+            Some(SettingsTab::General)
+        );
+        assert!(match_settings_tabs_by_query("zzzz-no-such-setting").is_empty());
     }
 }

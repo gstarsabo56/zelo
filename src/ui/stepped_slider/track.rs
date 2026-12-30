@@ -173,11 +173,20 @@ impl Track {
             window.paint_path(liq_fill, pal.accent.opacity(alpha_mul));
         }
 
-        // Chấm tâm nhỏ tinh tế trên đầu kéo hiện tại.
-        let pip_r = (if self.dragging { 2.4 } else { 1.9 }) * scale_k;
-        let pip_alpha = (if self.dragging { 0.92 } else { 0.46 }) * alpha_mul;
-        if let Some(pip) = build_circle_path(cur_x, cy, pip_r) {
-            window.paint_path(pip, pal.accent_ink.opacity(pip_alpha));
+        // Đầu kéo tròn trắng tinh khiết viền 2px màu accent đồng bộ với nút gạt (Light & Dark).
+        let thumb_r = lead_r.max(7.2 * scale_k);
+        if let Some(thumb_shadow) = build_circle_path(cur_x, cy + 1.1, thumb_r) {
+            window.paint_path(
+                thumb_shadow,
+                hexa(0x000000, (if pal.is_dark { 0.36 } else { 0.16 }) * alpha_mul),
+            );
+        }
+        if let Some(ring) = build_circle_path(cur_x, cy, thumb_r) {
+            window.paint_path(ring, pal.accent.opacity(alpha_mul));
+        }
+        let inner_r = (thumb_r - 2.0 * scale_k).max(2.6 * scale_k);
+        if let Some(core) = build_circle_path(cur_x, cy, inner_r) {
+            window.paint_path(core, gpui::hsla(0.0, 0.0, 1.0, alpha_mul));
         }
     }
 }
