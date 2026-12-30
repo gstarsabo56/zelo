@@ -1,3 +1,4 @@
+# Zelo cross-platform release workflow (Windows x64, macOS, Linux)
 name: Cross-Platform Release
 
 on:
