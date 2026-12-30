@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Zelo
+GenericName=Zalo Messaging Workspace
+Comment=High-density native Rust desktop workspace for Zalo
+Exec=zelo %U
+Icon=zelo
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=zalo;zelo;chat;messaging;call;
+StartupNotify=true
+StartupWMClass=zelo
+X-GNOME-UsesNotifications=true

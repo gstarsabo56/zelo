@@ -324,7 +324,7 @@ pub fn render(
     let pal = theme::palette(&s.shell_settings.theme);
     let mode = l.mode;
     let mt = mode_tag(mode);
-    let logo_img = media_cache::zalux_logo();
+    let logo_img = media_cache::zelo_logo();
     let is_pin_mode = matches!(
         mode,
         Mode::Create | Mode::Confirm | Mode::Disable | Mode::Unlock
@@ -372,8 +372,8 @@ pub fn render(
             ),
             t(
                 lang,
-                "Kiểm tra quyền truy cập tệp dữ liệu của Zalux rồi thử lại.",
-                "Check file access to the Zalux data folder and try again.",
+                "Kiểm tra quyền truy cập tệp dữ liệu của Zelo rồi thử lại.",
+                "Check file access to the Zelo data folder and try again.",
             ),
         ),
         Mode::ConfirmLogout => (
@@ -385,7 +385,7 @@ pub fn render(
             ),
         ),
         Mode::Loading => (
-            t(lang, "Zalux đã khoá", "Zalux is locked"),
+            t(lang, "Zelo đã khoá", "Zelo is locked"),
             t(
                 lang,
                 "Đang kiểm tra trạng thái khoá…",
@@ -393,7 +393,7 @@ pub fn render(
             ),
         ),
         _ => (
-            t(lang, "Zalux đã khoá", "Zalux is locked"),
+            t(lang, "Zelo đã khoá", "Zelo is locked"),
             t(
                 lang,
                 "Nhập mã PIN để tiếp tục sử dụng.",
@@ -402,7 +402,7 @@ pub fn render(
         ),
     };
 
-    // Thẻ thương hiệu: logo Zalux + chip trạng thái góc phải.
+    // Thẻ thương hiệu: logo Zelo + chip trạng thái góc phải.
     let logo_el: AnyElement = if let Some(logo) = logo_img {
         img(ImageSource::Render(logo))
             .size(px(26.0))
@@ -450,7 +450,7 @@ pub fn render(
                         .text_size(px(14.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(pal.text)
-                        .child("Zalux"),
+                        .child("Zelo"),
                 ),
         )
         .child(
@@ -1068,8 +1068,8 @@ pub fn render(
         .child(icon(IconKind::Shield, 11.5, pal.faint))
         .child(t(
             lang,
-            "Zalux · Dữ liệu được bảo vệ trên thiết bị",
-            "Zalux · Data protected on this device",
+            "Zelo · Dữ liệu được bảo vệ trên thiết bị",
+            "Zelo · Data protected on this device",
         ));
 
     let keys = store.clone();

@@ -262,6 +262,7 @@ impl RootShell {
                     || this.last_caption_theme.1 != settings.oled_dark
                 {
                     this.last_caption_theme = (settings.theme.clone(), settings.oled_dark);
+                    theme::set_oled_dark(settings.oled_dark);
                     sync_native_titlebar(window, &settings.theme);
                 }
             }
@@ -1391,7 +1392,7 @@ fn sync_native_titlebar(window: &Window, theme_name: &str) {
 /// Server-Side Decorations (`Decorations::Client`). Không bao giờ hiện trên Windows/macOS/KDE/X11.
 fn render_csd_titlebar(title: &str, pal: theme::Palette, window: &Window) -> gpui::AnyElement {
     let is_max = window.is_maximized();
-    let logo_el = if let Some(logo) = crate::app::media_cache::zalux_logo() {
+    let logo_el = if let Some(logo) = crate::app::media_cache::zelo_logo() {
         gpui::img(gpui::ImageSource::Render(logo))
             .size(px(16.0))
             .rounded(px(4.0))
@@ -1437,7 +1438,7 @@ fn render_csd_titlebar(title: &str, pal: theme::Palette, window: &Window) -> gpu
     };
 
     div()
-        .id("zalux-csd-titlebar")
+        .id("zelo-csd-titlebar")
         .w_full()
         .h(px(34.0))
         .flex_shrink_0()
@@ -1771,7 +1772,7 @@ impl Render for RootShell {
 
         let title = if zalo_app::profile::is_default_profile() {
             if logged_in && !me_name.is_empty() {
-                format!("Zalux - {me_name}")
+                format!("Zelo - {me_name}")
             } else {
                 base_window_title
             }
@@ -1794,7 +1795,7 @@ impl Render for RootShell {
 
         if !logged_in {
             let mut login_root = div()
-                .id("zalux-root-login")
+                .id("zelo-root-login")
                 .track_focus(&self.focus_handle)
                 .on_key_down(cx.listener(Self::on_key_down))
                 .relative()
@@ -1878,7 +1879,7 @@ impl Render for RootShell {
             self.start_floating_slide(want_floating, cx);
         }
         let mut root = div()
-            .id("zalux-root-shell")
+            .id("zelo-root-shell")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {

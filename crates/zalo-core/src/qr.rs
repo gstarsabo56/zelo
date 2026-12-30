@@ -46,7 +46,7 @@ fn sanitize_hostname(raw: &str) -> String {
         .take(48)
         .collect();
     if cleaned.is_empty() {
-        "Zalux".to_string()
+        "Zelo".to_string()
     } else {
         cleaned
     }
@@ -96,7 +96,7 @@ fn detect_hostname_uncached() -> String {
             }
         }
     }
-    "Zalux".to_string()
+    "Zelo".to_string()
 }
 
 fn hostname() -> String {
@@ -953,7 +953,7 @@ mod tests {
     #[test]
     fn sanitize_hostname_strips_non_ascii_and_spaces() {
         assert_eq!(sanitize_hostname("Máy Tính Của Tuấn"), "MyTnhCaTun");
-        assert_eq!(sanitize_hostname("   "), "Zalux");
+        assert_eq!(sanitize_hostname("   "), "Zelo");
         assert_eq!(sanitize_hostname("work-pc_01.local"), "work-pc_01.local");
     }
 

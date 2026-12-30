@@ -393,8 +393,10 @@ fn is_forbidden_media_filename(name: &str) -> bool {
         || low.starts_with("session.")
         || low.starts_with("app_lock")
         || low.contains(".db")
+        || low.ends_with(".zelo-backup")
         || low.ends_with(".zalux-backup")
         || low.ends_with(".tmp")
+        || low.starts_with(".zelo-restore-")
         || low.starts_with(".zalux-restore-")
         || low.contains("cookie")
         || low.contains("keyring")
@@ -501,7 +503,9 @@ fn encode_header(
 
 fn parse_header(raw: [u8; HEADER_LEN]) -> Result<ParsedHeader, String> {
     if raw[0..8] != BACKUP_MAGIC {
-        return Err("Tệp không phải định dạng sao lưu Zalux (.zalux-backup)".to_string());
+        return Err(
+            "Tệp không phải định dạng sao lưu Zelo (.zelo-backup / .zalux-backup)".to_string(),
+        );
     }
     let version = u16::from_be_bytes([raw[8], raw[9]]);
     if version != BACKUP_VERSION {

@@ -549,7 +549,7 @@ where
     std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục mô hình: {e}"))?;
 
     let client = reqwest::Client::builder()
-        .user_agent("zalux-r/ocr-models")
+        .user_agent("zelo/ocr-models")
         .timeout(Duration::from_secs(300))
         .connect_timeout(Duration::from_secs(15))
         .build()

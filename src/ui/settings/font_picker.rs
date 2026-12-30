@@ -177,8 +177,8 @@ fn message(err: FontError, lang: Lang) -> &'static str {
         ),
         FontError::SessionFull => t(
             lang,
-            "Hãy mở lại Zalux để dùng thêm phông chữ.",
-            "Restart Zalux to use more fonts.",
+            "Hãy mở lại Zelo để dùng thêm phông chữ.",
+            "Restart Zelo to use more fonts.",
         ),
         FontError::Io => t(
             lang,

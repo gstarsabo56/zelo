@@ -1893,8 +1893,8 @@ impl ChatPaneView {
                     .text_color(pal.muted)
                     .child(t(
                         lang,
-                        "Hội thoại có tin nhắn mã hoá đầu cuối — Zalux chưa giữ khóa giải mã, hãy xem nội dung trên điện thoại",
-                        "This conversation has end-to-end encrypted messages — Zalux cannot decrypt them; view on your phone",
+                        "Hội thoại có tin nhắn mã hoá đầu cuối — Zelo chưa giữ khóa giải mã, hãy xem nội dung trên điện thoại",
+                        "This conversation has end-to-end encrypted messages — Zelo cannot decrypt them; view on your phone",
                     )),
             )
             .child(
@@ -3085,7 +3085,7 @@ fn render_empty_pane(
     lang: Lang,
     pal: Palette,
 ) -> AnyElement {
-    let logo = media_cache::zalux_logo();
+    let logo = media_cache::zelo_logo();
     let logo_el: AnyElement = if let Some(img_arc) = logo {
         div()
             .size(px(64.0))

@@ -370,7 +370,15 @@ fn is_redundant_release_heading(
     let is_decorative = |tok: &str| {
         matches!(
             tok,
-            "zalux" | "release" | "releases" | "phiên" | "bản" | "version" | "v" | "changelog"
+            "zelo"
+                | "zalux"
+                | "release"
+                | "releases"
+                | "phiên"
+                | "bản"
+                | "version"
+                | "v"
+                | "changelog"
         ) || (tok.len() == 4 && tok.bytes().all(|b| b.is_ascii_digit()))
             || (tok.len() == 2 && tok.bytes().all(|b| b.is_ascii_digit()))
     };
@@ -4130,8 +4138,8 @@ impl SettingsModalView {
                 ),
                 t(
                     lang,
-                    "Vẫn bắn thông báo khi Zalux đang hiện phía trước",
-                    "Send alerts even when Zalux is in foreground",
+                    "Vẫn bắn thông báo khi Zelo đang hiện phía trước",
+                    "Send alerts even when Zelo is in foreground",
                 ),
                 cfg.notify_when_focused,
                 !cfg.notifications,
@@ -4583,8 +4591,8 @@ impl SettingsModalView {
             } else {
                 t(
                     lang,
-                    "Bảo vệ Zalux bằng mã PIN, lưu cục bộ trên thiết bị này.",
-                    "Protect Zalux with a PIN stored locally on this device.",
+                    "Bảo vệ Zelo bằng mã PIN, lưu cục bộ trên thiết bị này.",
+                    "Protect Zelo with a PIN stored locally on this device.",
                 )
             };
             let icon_badge = |kind: IconKind, size: f32| {
@@ -4709,8 +4717,8 @@ impl SettingsModalView {
                                         .text_color(pal.muted)
                                         .child(t(
                                             lang,
-                                            "Khoá khi không thao tác trong Zalux",
-                                            "Lock after inactivity in Zalux",
+                                            "Khoá khi không thao tác trong Zelo",
+                                            "Lock after inactivity in Zelo",
                                         )),
                                 ),
                         )
@@ -4857,8 +4865,8 @@ impl SettingsModalView {
                     .text_color(pal.text2)
                     .child(t(
                         lang,
-                        "Các tuỳ chọn trên chỉ áp dụng cục bộ trong Zalux trên máy tính, không đổi cài đặt Zalo điện thoại.",
-                        "The shields above apply locally inside Zalux on desktop without modifying your Zalo mobile settings.",
+                        "Các tuỳ chọn trên chỉ áp dụng cục bộ trong Zelo trên máy tính, không đổi cài đặt Zalo điện thoại.",
+                        "The shields above apply locally inside Zelo on desktop without modifying your Zalo mobile settings.",
                     )),
             );
 
@@ -7036,7 +7044,7 @@ impl SettingsModalView {
         min_body_h: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let logo_el: AnyElement = if let Some(logo) = media_cache::zalux_logo() {
+        let logo_el: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
             div()
                 .size(px(40.0))
                 .rounded(px(10.0))
@@ -7073,18 +7081,35 @@ impl SettingsModalView {
             Option<String>,
             Option<String>,
         ) = match &upd.phase {
-            UpdatePhase::Idle => (
-                t(
-                    lang,
-                    "Sẵn sàng kiểm tra phiên bản mới",
-                    "Ready to check for updates",
-                )
-                .to_string(),
-                pal.muted,
-                None,
-                None,
-                None,
-            ),
+            UpdatePhase::Idle => {
+                if updater::AUTO_UPDATE_CONFIGURED {
+                    (
+                        t(
+                            lang,
+                            "Sẵn sàng kiểm tra phiên bản mới",
+                            "Ready to check for updates",
+                        )
+                        .to_string(),
+                        pal.muted,
+                        None,
+                        None,
+                        None,
+                    )
+                } else {
+                    (
+                        t(
+                            lang,
+                            "Bản dựng độc lập · Cập nhật thủ công · GPL-3.0-only",
+                            "Independent fork build · Manual updates · GPL-3.0-only",
+                        )
+                        .to_string(),
+                        pal.muted,
+                        None,
+                        None,
+                        None,
+                    )
+                }
+            }
             UpdatePhase::Checking => (
                 t(
                     lang,
@@ -7098,20 +7123,29 @@ impl SettingsModalView {
                 None,
             ),
             UpdatePhase::UpToDate => {
-                let text = match upd.last_checked_hm.as_deref().filter(|s| !s.is_empty()) {
-                    Some(hm) => {
-                        if lang.is_en() {
-                            format!("You're up to date · Checked at {hm}")
-                        } else {
-                            format!("Bạn đang dùng phiên bản mới nhất · {hm}")
-                        }
-                    }
-                    None => t(
+                let text = if !updater::AUTO_UPDATE_CONFIGURED {
+                    t(
                         lang,
-                        "Bạn đang dùng phiên bản mới nhất",
-                        "You're on the latest version",
+                        "Bản dựng độc lập · Cập nhật thủ công · GPL-3.0-only",
+                        "Independent fork build · Manual updates · GPL-3.0-only",
                     )
-                    .to_string(),
+                    .to_string()
+                } else {
+                    match upd.last_checked_hm.as_deref().filter(|s| !s.is_empty()) {
+                        Some(hm) => {
+                            if lang.is_en() {
+                                format!("You're up to date · Checked at {hm}")
+                            } else {
+                                format!("Bạn đang dùng phiên bản mới nhất · {hm}")
+                            }
+                        }
+                        None => t(
+                            lang,
+                            "Bạn đang dùng phiên bản mới nhất",
+                            "You're on the latest version",
+                        )
+                        .to_string(),
+                    }
                 };
                 (text, pal.green, None, None, None)
             }
@@ -7392,7 +7426,7 @@ impl SettingsModalView {
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(pal.text)
                                             .whitespace_nowrap()
-                                            .child("Zalux"),
+                                            .child("Zelo"),
                                     )
                                     .child(pill_badge(cur_ver.clone(), pal.surface3, pal.text2))
                                     .when_some(latest_ver_raw.clone(), |el, lv| {
@@ -7478,48 +7512,77 @@ impl SettingsModalView {
             .to_string()
         };
         let _ = release_url_opt;
-        version_card = version_card.child(
-            div()
-                .id("set-sys-release-preview-row")
-                .w_full()
-                .pt(px(8.0))
-                .border_t_1()
-                .border_color(pal.line_soft)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .cursor_pointer()
-                .on_click(on_open_notes_row)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(11.5))
-                        .text_color(pal.muted)
-                        .whitespace_normal()
-                        .child(preview_summary),
-                )
-                .child(
-                    div()
-                        .id("set-sys-release-notes")
-                        .px(px(9.0))
-                        .py(px(4.5))
-                        .rounded(px(7.0))
-                        .bg(pal.accent_soft)
-                        .border_1()
-                        .border_color(hexa(pal.accent_rgb, 0.28))
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.accent_fg)
-                        .whitespace_nowrap()
-                        .flex_shrink_0()
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.9))
-                        .on_click(on_open_notes)
-                        .child(t(lang, "Xem Release Notes", "Release Notes")),
-                ),
-        );
+        if updater::AUTO_UPDATE_CONFIGURED {
+            version_card = version_card.child(
+                div()
+                    .id("set-sys-release-preview-row")
+                    .w_full()
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .cursor_pointer()
+                    .on_click(on_open_notes_row)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .whitespace_normal()
+                            .child(preview_summary),
+                    )
+                    .child(
+                        div()
+                            .id("set-sys-release-notes")
+                            .px(px(9.0))
+                            .py(px(4.5))
+                            .rounded(px(7.0))
+                            .bg(pal.accent_soft)
+                            .border_1()
+                            .border_color(hexa(pal.accent_rgb, 0.28))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(move |s| s.opacity(0.9))
+                            .on_click(on_open_notes)
+                            .child(t(lang, "Xem Release Notes", "Release Notes")),
+                    ),
+            );
+        } else {
+            let _ = (preview_summary, on_open_notes_row, on_open_notes);
+            version_card = version_card.child(
+                div()
+                    .w_full()
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(11.5))
+                            .text_color(pal.muted)
+                            .whitespace_normal()
+                            .child(t(
+                                lang,
+                                "Dựa trên mã nguồn mở Zalux (GPL-3.0-only)",
+                                "Based on open-source Zalux (GPL-3.0-only)",
+                            )),
+                    )
+                    .child(pill_badge("GPL-3.0".to_string(), pal.surface2, pal.text2)),
+            );
+        }
 
         let st_auto = self.store.clone();
         let st_start_minimized = self.store.clone();
@@ -7546,8 +7609,8 @@ impl SettingsModalView {
                 ),
                 t(
                     lang,
-                    "Tự mở Zalux khi bạn đăng nhập máy tính",
-                    "Launch Zalux automatically when you sign in",
+                    "Tự mở Zelo khi bạn đăng nhập máy tính",
+                    "Launch Zelo automatically when you sign in",
                 ),
                 cfg.autostart,
                 false,
@@ -7594,7 +7657,7 @@ impl SettingsModalView {
                 t(
                     lang,
                     "Tắt tuỳ chọn này để bấm nút X thoát hẳn ứng dụng",
-                    "Turn off to quit Zalux completely when closing the window",
+                    "Turn off to quit Zelo completely when closing the window",
                 ),
                 cfg.minimize_to_tray,
                 false,
@@ -7617,13 +7680,21 @@ impl SettingsModalView {
                     "Tự động kiểm tra cập nhật",
                     "Check for updates automatically",
                 ),
-                t(
-                    lang,
-                    "Kiểm tra phiên bản mới ở nền từ GitHub Releases",
-                    "Silently check for new releases in the background",
-                ),
-                cfg.auto_check_updates,
-                false,
+                if updater::AUTO_UPDATE_CONFIGURED {
+                    t(
+                        lang,
+                        "Kiểm tra phiên bản mới ở nền từ GitHub Releases",
+                        "Silently check for new releases in the background",
+                    )
+                } else {
+                    t(
+                        lang,
+                        "Tắt tự động cập nhật trên bản dựng độc lập Zelo",
+                        "Auto-update is disabled on independent Zelo fork builds",
+                    )
+                },
+                cfg.auto_check_updates && updater::AUTO_UPDATE_CONFIGURED,
+                !updater::AUTO_UPDATE_CONFIGURED,
                 true,
                 pal,
                 move |v, window, cx| {
@@ -7716,19 +7787,10 @@ impl SettingsModalView {
                     .items_center()
                     .justify_center()
                     .gap(px(6.0))
-                    .child(footer_link("set-sys-link-gh", "GitHub", updater::GITHUB_URL, pal))
-                    .child(div().text_size(px(11.0)).text_color(pal.faint).child("·"))
                     .child(footer_link(
-                        "set-sys-link-rel",
-                        t(lang, "Ghi chú phát hành", "Release notes"),
-                        updater::RELEASES_URL,
-                        pal,
-                    ))
-                    .child(div().text_size(px(11.0)).text_color(pal.faint).child("·"))
-                    .child(footer_link(
-                        "set-sys-link-issues",
-                        t(lang, "Báo lỗi", "Report issue"),
-                        updater::ISSUES_URL,
+                        "set-sys-link-upstream",
+                        t(lang, "Mã nguồn gốc Zalux (GPL-3.0)", "Upstream Zalux (GPL-3.0)"),
+                        updater::UPSTREAM_GITHUB_URL,
                         pal,
                     )),
             )
@@ -7739,8 +7801,8 @@ impl SettingsModalView {
                     .text_center()
                     .child(t(
                         lang,
-                        "Zalux là dự án độc lập, không liên kết với VNG / Zalo.",
-                        "Zalux is an independent project, not affiliated with VNG / Zalo.",
+                        "Zelo dựa trên mã nguồn mở Zalux (GPL-3.0-only) · Không liên kết với VNG / Zalo.",
+                        "Zelo is based on open-source Zalux (GPL-3.0-only) · Not affiliated with VNG / Zalo.",
                     )),
             );
 
@@ -7799,8 +7861,8 @@ impl SettingsModalView {
                             .text_color(pal.text)
                             .child(t(
                                 lang,
-                                "Sao lưu & Khôi phục mã hoá (.zalux-backup)",
-                                "Encrypted Backup & Restore (.zalux-backup)",
+                                "Sao lưu & Khôi phục mã hoá (.zelo-backup)",
+                                "Encrypted Backup & Restore (.zelo-backup)",
                             )),
                     )
                     .child(
@@ -7842,8 +7904,8 @@ impl SettingsModalView {
                     ),
                     t(
                         lang,
-                        "Tự mở Zalux khi bạn đăng nhập máy tính",
-                        "Launch Zalux automatically when you sign in",
+                        "Tự mở Zelo khi bạn đăng nhập máy tính",
+                        "Launch Zelo automatically when you sign in",
                     ),
                     cfg.autostart,
                     false,
@@ -7890,7 +7952,7 @@ impl SettingsModalView {
                     t(
                         lang,
                         "Tắt tuỳ chọn này để bấm nút X thoát hẳn ứng dụng",
-                        "Turn off to quit Zalux completely when closing the window",
+                        "Turn off to quit Zelo completely when closing the window",
                     ),
                     cfg.minimize_to_tray,
                     false,
@@ -8036,13 +8098,21 @@ impl SettingsModalView {
                         "Tự động kiểm tra cập nhật",
                         "Check for updates automatically",
                     ),
-                    t(
-                        lang,
-                        "Kiểm tra phiên bản mới ở nền từ GitHub Releases",
-                        "Silently check for new releases in the background",
-                    ),
-                    cfg.auto_check_updates,
-                    false,
+                    if updater::AUTO_UPDATE_CONFIGURED {
+                        t(
+                            lang,
+                            "Kiểm tra phiên bản mới ở nền từ GitHub Releases",
+                            "Silently check for new releases in the background",
+                        )
+                    } else {
+                        t(
+                            lang,
+                            "Tắt tự động cập nhật trên bản dựng độc lập Zelo",
+                            "Auto-update is disabled on independent Zelo fork builds",
+                        )
+                    },
+                    cfg.auto_check_updates && updater::AUTO_UPDATE_CONFIGURED,
+                    !updater::AUTO_UPDATE_CONFIGURED,
                     false,
                     pal,
                     move |v, window, cx| {
@@ -8074,8 +8144,8 @@ impl SettingsModalView {
                         .whitespace_nowrap()
                         .child(t(
                             lang,
-                            "Zalux là dự án độc lập, không liên kết với VNG / Zalo.",
-                            "Zalux is an independent project, not affiliated with VNG / Zalo.",
+                            "Zelo dựa trên mã nguồn mở Zalux (GPL-3.0-only) · Không liên kết với VNG / Zalo.",
+                            "Zelo is based on open-source Zalux (GPL-3.0-only) · Not affiliated with VNG / Zalo.",
                         )),
                 )
                 .child(
@@ -8084,19 +8154,10 @@ impl SettingsModalView {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(footer_link("set-sys-link-gh", "GitHub", updater::GITHUB_URL, pal))
-                        .child(div().text_size(px(11.0)).text_color(pal.faint).child("·"))
                         .child(footer_link(
-                            "set-sys-link-rel",
-                            t(lang, "Ghi chú phát hành", "Release notes"),
-                            updater::RELEASES_URL,
-                            pal,
-                        ))
-                        .child(div().text_size(px(11.0)).text_color(pal.faint).child("·"))
-                        .child(footer_link(
-                            "set-sys-link-issues",
-                            t(lang, "Báo lỗi", "Report issue"),
-                            updater::ISSUES_URL,
+                            "set-sys-link-upstream",
+                            t(lang, "Mã nguồn gốc Zalux (GPL-3.0)", "Upstream Zalux (GPL-3.0)"),
+                            updater::UPSTREAM_GITHUB_URL,
                             pal,
                         )),
                 );
@@ -8828,7 +8889,7 @@ impl Render for SettingsModalView {
             this.close(cx);
         });
 
-        let header_logo: AnyElement = if let Some(logo) = media_cache::zalux_logo() {
+        let header_logo: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
             img(ImageSource::Render(logo))
                 .size(px(28.0))
                 .rounded(px(7.0))
@@ -8875,7 +8936,7 @@ impl Render for SettingsModalView {
                             .text_color(pal.text)
                             .whitespace_nowrap()
                             .truncate()
-                            .child(t(lang, "Thiết lập Zalux", "Zalux Settings")),
+                            .child(t(lang, "Thiết lập Zelo", "Zelo Settings")),
                     ),
             )
             .child(
@@ -9210,7 +9271,7 @@ impl Render for SettingsModalView {
                 }
                 nav_col = nav_col.child(nav_item);
             }
-            let rail_logo: AnyElement = if let Some(logo) = media_cache::zalux_logo() {
+            let rail_logo: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
                 img(ImageSource::Render(logo))
                     .size(px(28.0))
                     .rounded(px(7.0))
@@ -9840,13 +9901,15 @@ mod tests {
     fn release_markdown_filters_duplicate_version_headings() {
         let tag = "v1.3.1";
         let ver = "1.3.1";
-        let title = "Zalux v1.3.1";
+        let title = "Zelo v1.3.1";
         for heading in [
+            "Zelo v1.3.1",
             "Zalux v1.3.1",
             "v1.3.1",
             "1.3.1",
             "Release v1.3.1",
             "Phiên bản 1.3.1",
+            "**Zelo v1.3.1**",
             "**Zalux v1.3.1**",
             "[v1.3.1] - 2026-12-20",
             "v1.3.1 (2026-12-20)",

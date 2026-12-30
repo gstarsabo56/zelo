@@ -9,13 +9,12 @@ exclude = [
 ]
 
 [package]
-name = "zalux-r"
+name = "zelo"
 version = "1.5.0"
 edition = "2021"
-description = "Zalux Rush - native desktop client for Zalo"
+description = "Zelo — high-density native desktop workspace for Zalo"
 license = "GPL-3.0-only"
-authors = ["Zalux Contributors"]
-repository = "https://github.com/todo-laterx/zalux-r"
+authors = ["Zelo Contributors", "Zalux Contributors"]
 
 [dependencies]
 mimalloc = { version = "0.1", default-features = false }
@@ -100,31 +99,32 @@ windows-sys = { version = "0.61", features = [
 embed-resource = "3.0"
 
 [package.metadata.deb]
-name = "zalux-r"
-maintainer = "Zalux Contributors"
+name = "zelo"
+maintainer = "Zelo Contributors"
 section = "net"
 priority = "optional"
 depends = "$auto, libvulkan1, libwayland-client0, libxkbcommon0"
 recommends = "ffmpeg"
 extended-description = """\
-Zalux Rush is a native GPU-accelerated Rust desktop client for Zalo built with GPUI, \
+Zelo is a high-density native GPU-accelerated Rust desktop workspace for Zalo built with GPUI, \
 supporting smooth native rendering, 1-1 & group audio/video calls, sync-v2 history, \
-ZStyle/RTF messages, interactive polls, and floating incoming call alerts."""
+ZStyle/RTF messages, interactive polls, and floating incoming call alerts. \
+Based on open-source Zalux (GPL-3.0-only)."""
 assets = [
-    ["target/release/zalux-r", "usr/bin/zalux-r", "755"],
-    ["packaging/linux/zalux-r.desktop", "usr/share/applications/zalux-r.desktop", "644"],
-    ["packaging/linux/io.zalux.ZaluxR.metainfo.xml", "usr/share/metainfo/io.zalux.ZaluxR.metainfo.xml", "644"],
-    ["packaging/linux/io.zalux.ZaluxR.policy", "usr/share/polkit-1/actions/io.zalux.ZaluxR.policy", "644"],
-    ["assets/zalux.png", "usr/share/icons/hicolor/256x256/apps/zalux-r.png", "644"],
+    ["target/release/zelo", "usr/bin/zelo", "755"],
+    ["packaging/linux/zelo.desktop", "usr/share/applications/zelo.desktop", "644"],
+    ["packaging/linux/io.zelo.desktop.metainfo.xml", "usr/share/metainfo/io.zelo.desktop.metainfo.xml", "644"],
+    ["packaging/linux/io.zelo.desktop.policy", "usr/share/polkit-1/actions/io.zelo.desktop.policy", "644"],
+    ["assets/zelo.png", "usr/share/icons/hicolor/256x256/apps/zelo.png", "644"],
 ]
 
 [package.metadata.generate-rpm]
 assets = [
-    { source = "target/release/zalux-r", dest = "/usr/bin/zalux-r", mode = "755" },
-    { source = "packaging/linux/zalux-r.desktop", dest = "/usr/share/applications/zalux-r.desktop", mode = "644" },
-    { source = "packaging/linux/io.zalux.ZaluxR.metainfo.xml", dest = "/usr/share/metainfo/io.zalux.ZaluxR.metainfo.xml", mode = "644" },
-    { source = "packaging/linux/io.zalux.ZaluxR.policy", dest = "/usr/share/polkit-1/actions/io.zalux.ZaluxR.policy", mode = "644" },
-    { source = "assets/zalux.png", dest = "/usr/share/icons/hicolor/256x256/apps/zalux-r.png", mode = "644" },
+    { source = "target/release/zelo", dest = "/usr/bin/zelo", mode = "755" },
+    { source = "packaging/linux/zelo.desktop", dest = "/usr/share/applications/zelo.desktop", mode = "644" },
+    { source = "packaging/linux/io.zelo.desktop.metainfo.xml", dest = "/usr/share/metainfo/io.zelo.desktop.metainfo.xml", mode = "644" },
+    { source = "packaging/linux/io.zelo.desktop.policy", dest = "/usr/share/polkit-1/actions/io.zelo.desktop.policy", mode = "644" },
+    { source = "assets/zelo.png", dest = "/usr/share/icons/hicolor/256x256/apps/zelo.png", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]

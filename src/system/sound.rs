@@ -21,37 +21,42 @@ use super::window_state::{self, sanitize_file_name, ShellSettings};
 
 pub const PLACEHOLDER_FILE: &str = "noti-default.wav";
 
-/// Thư mục âm thanh theo chuẩn dữ liệu XDG của ứng dụng (`zalux`, cho phép
-/// lại được; cho phép override bằng env cho test).
+/// Thư mục âm thanh theo chuẩn dữ liệu XDG của ứng dụng (ưu tiên `zelo/sounds`,
+/// tự tương thích ngược `zalux/sounds` nếu người dùng nâng cấp lên từ Zalux).
 pub fn sounds_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("ZALUX_SOUNDS_DIR") {
+    if let Ok(dir) = std::env::var("ZELO_SOUNDS_DIR").or_else(|_| std::env::var("ZALUX_SOUNDS_DIR")) {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
         }
     }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(p) = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("LOCALAPPDATA"))
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
+    let root = {
+        #[cfg(target_os = "windows")]
         {
-            return p.join("zalux").join("sounds");
+            std::env::var_os("APPDATA")
+                .or_else(|| std::env::var_os("LOCALAPPDATA"))
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| dirs_home().join(".local").join("share"))
         }
+        #[cfg(target_os = "macos")]
+        {
+            dirs_home().join("Library").join("Application Support")
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| dirs_home().join(".local").join("share"))
+        }
+    };
+    let zelo_dir = root.join("zelo").join("sounds");
+    let legacy_dir = root.join("zalux").join("sounds");
+    if !zelo_dir.is_dir() && legacy_dir.is_dir() {
+        legacy_dir
+    } else {
+        zelo_dir
     }
-    #[cfg(target_os = "macos")]
-    {
-        return dirs_home()
-            .join("Library")
-            .join("Application Support")
-            .join("zalux")
-            .join("sounds");
-    }
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| dirs_home().join(".local").join("share"));
-    base.join("zalux").join("sounds")
 }
 
 /// Thư mục cấu hình người dùng của ứng dụng (hỗ trợ ghi đè qua biến môi trường khi test).
@@ -70,7 +75,7 @@ pub fn call_engine_config_dir() -> PathBuf {
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs_home().join(".config"));
-    for name in ["ZaloData", "Zalo", "Zalux"] {
+    for name in ["ZaloData", "Zalo", "Zelo", "Zalux"] {
         let cand = base.join(name);
         if cand.is_dir() {
             return cand;
@@ -568,7 +573,7 @@ mod win_audio {
     /// Phát tệp MP3/WAV bằng Windows Multimedia MCI (`winmm.dll`) — 0 cửa sổ CMD, 0 công cụ ngoài.
     /// Chạy mở + phát + theo dõi + đóng trên cùng một luồng để bảo đảm an toàn MCI thread-affinity.
     pub fn play_blocking_until(file: &Path, should_continue: impl Fn() -> bool) -> bool {
-        let alias = format!("zalux_snd_{}", MCI_SEQ.fetch_add(1, Ordering::Relaxed));
+        let alias = format!("zelo_snd_{}", MCI_SEQ.fetch_add(1, Ordering::Relaxed));
         let path = sanitize_mci_path(file);
         let open_cmd = format!("open \"{path}\" type mpegvideo alias {alias}");
         if mci_send(&open_cmd).0 != 0 {
@@ -600,7 +605,7 @@ mod win_audio {
 
     pub fn play_oneshot_async(file: std::path::PathBuf) {
         let _ = std::thread::Builder::new()
-            .name("zalux-win-sound".into())
+            .name("zelo-win-sound".into())
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let _ = play_blocking_until(&file, || start.elapsed() < Duration::from_secs(12));
@@ -614,7 +619,7 @@ mod win_audio {
         cleanup_after: bool,
     ) -> bool {
         std::thread::Builder::new()
-            .name("zalux-win-preview".into())
+            .name("zelo-win-preview".into())
             .spawn(move || {
                 let ok = play_blocking_until(&file, || gen_cell.load(Ordering::SeqCst) == gen);
                 if !ok && !cleanup_after && gen_cell.load(Ordering::SeqCst) == gen {
@@ -1060,8 +1065,8 @@ pub fn prepare(dir: &Path) {
 }
 
 pub const PLACEHOLDER_README: &str = "\
-Zalux sounds
-============
+Zelo sounds
+===========
 Thả các file âm thanh vào thư mục này (tên không dấu cách đặc biệt, chỉ
 a-z 0-9 . _ - space, tối đa 128 ký tự):
 

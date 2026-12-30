@@ -91,10 +91,10 @@ impl HotkeyAction {
             Self::OpenSettings => t(lang, "Mở Thiết lập", "Open Settings"),
             Self::LockApp => t(lang, "Khoá ứng dụng", "Lock app"),
             Self::ScreenshotWithZalux => {
-                t(lang, "Chụp màn hình (kèm Zalux)", "Screenshot (with Zalux)")
+                t(lang, "Chụp màn hình (kèm Zelo)", "Screenshot (with Zelo)")
             }
             Self::ScreenshotHideZalux => {
-                t(lang, "Chụp màn hình (ẩn Zalux)", "Screenshot (hide Zalux)")
+                t(lang, "Chụp màn hình (ẩn Zelo)", "Screenshot (hide Zelo)")
             }
             Self::QuitApp => t(lang, "Thoát ứng dụng", "Quit app"),
         }
@@ -124,8 +124,8 @@ impl HotkeyAction {
             ),
             Self::OpenSettings => t(
                 lang,
-                "Bật hoặc tắt hộp thoại Thiết lập Zalux",
-                "Toggle the Zalux Settings dialog",
+                "Bật hoặc tắt hộp thoại Thiết lập Zelo",
+                "Toggle the Zelo Settings dialog",
             ),
             Self::LockApp => t(
                 lang,
@@ -134,18 +134,18 @@ impl HotkeyAction {
             ),
             Self::ScreenshotWithZalux => t(
                 lang,
-                "Chọn vùng chụp và giữ cửa sổ Zalux trong ảnh",
-                "Capture a region keeping the Zalux window",
+                "Chọn vùng chụp và giữ cửa sổ Zelo trong ảnh",
+                "Capture a region keeping the Zelo window",
             ),
             Self::ScreenshotHideZalux => t(
                 lang,
-                "Chọn vùng chụp và ẩn cửa sổ Zalux khỏi ảnh",
-                "Capture a region hiding the Zalux window",
+                "Chọn vùng chụp và ẩn cửa sổ Zelo khỏi ảnh",
+                "Capture a region hiding the Zelo window",
             ),
             Self::QuitApp => t(
                 lang,
-                "Thoát hẳn ứng dụng Zalux",
-                "Quit Zalux completely",
+                "Thoát hẳn ứng dụng Zelo",
+                "Quit Zelo completely",
             ),
         }
     }

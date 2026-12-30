@@ -1,7 +1,7 @@
 //! Sinh mã QR chuyển khoản ngân hàng chuẩn EMVCo / NAPAS 247 100% OFFLINE bằng Rust thuần:
 //! - Không gửi mã BIN, số tài khoản hay tên chủ thẻ ra bất kỳ máy chủ bên thứ ba nào.
-//! - Mã hoá mức sửa lỗi `QrCodeEcc::High` (khôi phục tới 30% dữ liệu) và ghép logo Zalux
-//!   (`assets/zalux.png`) gọn ở chính giữa (~19% cạnh QR, kèm viền trắng bo góc) nên mọi ứng dụng
+//! - Mã hoá mức sửa lỗi `QrCodeEcc::High` (khôi phục tới 30% dữ liệu) và ghép logo Zelo
+//!   (`assets/zelo.png`) gọn ở chính giữa (~19% cạnh QR, kèm viền trắng bo góc) nên mọi ứng dụng
 //!   ngân hàng Việt Nam quét nhạy tức thì mà vẫn giữ diện mạo đồng bộ.
 
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use image::imageops::FilterType;
 use image::{ImageBuffer, ImageFormat, Rgba, RgbaImage};
 use qrcodegen::{QrCode, QrCodeEcc};
 
-const ZALUX_LOGO_PNG: &[u8] = include_bytes!("../../assets/zalux.png");
+const ZELO_LOGO_PNG: &[u8] = include_bytes!("../../assets/zelo.png");
 
 fn tlv(tag: &str, value: &str) -> String {
     format!("{tag}{:02}{value}", value.len())
@@ -67,10 +67,10 @@ pub fn build_bank_qr_payload(bin: &str, account_no: &str) -> Option<String> {
     Some(format!("{body}{crc:04X}"))
 }
 
-fn decoded_zalux_logo() -> Option<&'static RgbaImage> {
+fn decoded_zelo_logo() -> Option<&'static RgbaImage> {
     static LOGO: OnceLock<Option<RgbaImage>> = OnceLock::new();
     LOGO.get_or_init(|| {
-        image::load_from_memory(ZALUX_LOGO_PNG)
+        image::load_from_memory(ZELO_LOGO_PNG)
             .ok()
             .map(|img| img.to_rgba8())
     })
@@ -131,8 +131,8 @@ pub fn render_bank_qr_png_bytes(bin: &str, account_no: &str, module_px: u32) -> 
         }
     });
 
-    // Ghép logo Zalux gọn (~19% chiều rộng ma trận QR, < 4% diện tích tổng, an toàn tuyệt đối dưới mức ECC High 30%).
-    if let Some(logo_src) = decoded_zalux_logo() {
+    // Ghép logo Zelo gọn (~19% chiều rộng ma trận QR, < 4% diện tích tổng, an toàn tuyệt đối dưới mức ECC High 30%).
+    if let Some(logo_src) = decoded_zelo_logo() {
         let qr_inner_px = (size as u32) * scale;
         let logo_px = ((qr_inner_px as f32) * 0.19).round().clamp(16.0, 96.0) as u32;
         let pad = (scale / 2).clamp(3, 8);
@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn bank_qr_png_data_uri_renders_offline_png_with_centered_zalux_logo() {
+    fn bank_qr_png_data_uri_renders_offline_png_with_centered_zelo_logo() {
         let uri = bank_qr_png_data_uri("970436", "0123456789");
         assert!(uri.starts_with("data:image/png;base64,"));
         let raw = base64::engine::general_purpose::STANDARD
@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(w, h);
         // Góc ngoài vùng đệm (quiet zone) phải là nền trắng.
         assert_eq!(*decoded.get_pixel(0, 0), Rgba([255, 255, 255, 255]));
-        // Vùng tâm có pixel màu từ logo Zalux (không chỉ thuần đen/trắng).
+        // Vùng tâm có pixel màu từ logo Zelo (không chỉ thuần đen/trắng).
         let cx = w / 2;
         let cy = h / 2;
         let has_colored_logo_pixel = ((cy - 12)..=(cy + 12)).any(|y| {
@@ -262,6 +262,6 @@ mod tests {
                 p[2] > p[0].saturating_add(25)
             })
         });
-        assert!(has_colored_logo_pixel, "Logo Zalux phải được ghép màu vào tâm mã QR");
+        assert!(has_colored_logo_pixel, "Logo Zelo phải được ghép màu vào tâm mã QR");
     }
 }

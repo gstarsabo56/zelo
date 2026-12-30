@@ -2651,17 +2651,17 @@ impl ComposerView {
         };
 
         let with_item = item(
-            "shot-mode-with-zalux",
+            "shot-mode-with-zelo",
             IconKind::Screenshot,
-            t(lang, "Chụp kèm cửa sổ Zalux", "Capture with Zalux"),
+            t(lang, "Chụp kèm cửa sổ Zelo", "Capture with Zelo"),
             hint_with,
             false,
             cx,
         );
         let hide_item = item(
-            "shot-mode-hide-zalux",
+            "shot-mode-hide-zelo",
             IconKind::EyeOff,
-            t(lang, "Chụp không gồm Zalux", "Capture without Zalux"),
+            t(lang, "Chụp không gồm Zelo", "Capture without Zelo"),
             hint_hide,
             true,
             cx,

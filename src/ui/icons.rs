@@ -677,10 +677,10 @@ fn icon_from_path(path: &str) -> Option<IconKind> {
     })
 }
 
-/// Nguồn tài nguyên tĩnh cho toàn bộ icon SVG Zalux — 0 cấp phát, 0 hash lại mỗi frame.
-pub struct ZaluxAssets;
+/// Nguồn tài nguyên tĩnh cho toàn bộ icon SVG Zelo — 0 cấp phát, 0 hash lại mỗi frame.
+pub struct ZeloAssets;
 
-impl AssetSource for ZaluxAssets {
+impl AssetSource for ZeloAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         Ok(icon_from_path(path).map(|kind| Cow::Borrowed(svg_bytes(kind))))
     }

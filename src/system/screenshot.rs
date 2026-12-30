@@ -62,18 +62,18 @@ impl CaptureError {
             CaptureError::PermissionDenied(detail) => {
                 #[cfg(target_os = "macos")]
                 let (guide_vi, guide_en) = (
-                    "Hãy cấp quyền tại System Settings → Privacy & Security → Screen Recording cho Zalux, rồi thử lại.",
-                    "Grant permission in System Settings → Privacy & Security → Screen Recording for Zalux, then try again.",
+                    "Hãy cấp quyền tại System Settings → Privacy & Security → Screen Recording cho Zelo, rồi thử lại.",
+                    "Grant permission in System Settings → Privacy & Security → Screen Recording for Zelo, then try again.",
                 );
                 #[cfg(target_os = "linux")]
                 let (guide_vi, guide_en) = (
-                    "Hãy cấp quyền chụp màn hình cho Zalux trong cài đặt cổng chụp màn hình (desktop portal) của hệ điều hành, rồi thử lại.",
-                    "Grant screenshot permission for Zalux in your OS desktop portal settings, then try again.",
+                    "Hãy cấp quyền chụp màn hình cho Zelo trong cài đặt cổng chụp màn hình (desktop portal) của hệ điều hành, rồi thử lại.",
+                    "Grant screenshot permission for Zelo in your OS desktop portal settings, then try again.",
                 );
                 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                 let (guide_vi, guide_en) = (
-                    "Hãy cấp quyền ghi hình màn hình cho Zalux trong cài đặt hệ điều hành, rồi thử lại.",
-                    "Grant screen recording permission for Zalux in your OS settings, then try again.",
+                    "Hãy cấp quyền ghi hình màn hình cho Zelo trong cài đặt hệ điều hành, rồi thử lại.",
+                    "Grant screen recording permission for Zelo in your OS settings, then try again.",
                 );
                 match lang {
                     Lang::Vi => {
@@ -136,7 +136,7 @@ fn next_temp_seq() -> u64 {
 
 fn unique_temp_png(prefix: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
-        "zalux-{prefix}-{}-{}.png",
+        "zelo-{prefix}-{}-{}.png",
         std::process::id(),
         next_temp_seq()
     ))
@@ -393,7 +393,7 @@ pub fn write_rgba_to_temp_png(rgba: &image::RgbaImage) -> Result<PathBuf, String
     let mut last_err = String::new();
     for _ in 0..16 {
         let seq = next_temp_seq();
-        let path = dir.join(format!("zalux_shot_{ms}_{seq}.png"));
+        let path = dir.join(format!("zelo_shot_{ms}_{seq}.png"));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -807,7 +807,7 @@ async fn capture_via_portal_linux(scale_hint: f32) -> Result<CapturedScreen, Cap
         .as_str()
         .trim_start_matches(':')
         .replace('.', "_");
-    let token = format!("zalux_shot_{}_{}", std::process::id(), next_temp_seq());
+    let token = format!("zelo_shot_{}_{}", std::process::id(), next_temp_seq());
     let req_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
     let req_obj = ObjectPath::try_from(req_path.as_str())
         .map_err(|e| CaptureError::Failed(format!("portal request path: {e}")))?;

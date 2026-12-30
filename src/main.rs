@@ -1,4 +1,4 @@
-//! Zalux Rush — Native 120Hz GPU-accelerated Zalo desktop client (GPUI + zalo-core/zalo-app).
+//! Zelo — High-density native GPU-accelerated desktop workspace for Zalo (GPUI + zalo-core/zalo-app).
 #![cfg_attr(
     all(target_os = "windows", not(debug_assertions)),
     windows_subsystem = "windows"
@@ -32,7 +32,7 @@ use gpui::{
 use gpui_component::Root;
 
 gpui::actions!(
-    zalux,
+    zelo,
     [
         AppQuit,
         QuitNow,
@@ -137,9 +137,9 @@ fn open_main_window(
     };
     let initial_title = if zalo_app::profile::is_default_profile() {
         if logged_in && !me_name.is_empty() {
-            format!("Zalux - {me_name}")
+            format!("Zelo - {me_name}")
         } else {
-            "Zalux".to_string()
+            "Zelo".to_string()
         }
     } else {
         let base = system::tray::window_title(0);
@@ -161,7 +161,7 @@ fn open_main_window(
         show: !selftest::is_headless_self_test(),
         is_resizable: true,
         is_minimizable: true,
-        app_id: Some("zalux-r".to_string()),
+        app_id: Some("zelo".to_string()),
         window_min_size: Some(ui::zoom::unscaled_window_size(boot_win.min_w, boot_win.min_h)),
         window_decorations: Some(WindowDecorations::Server),
         icon,
@@ -298,14 +298,14 @@ fn sync_lightbox_window(
         let opts = WindowOptions {
             window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
-                title: Some("Zalux".into()),
+                title: Some("Zelo".into()),
                 ..Default::default()
             }),
             focus: true,
             show: true,
             is_resizable: true,
             is_minimizable: true,
-            app_id: Some("zalux-r-lightbox".to_string()),
+            app_id: Some("zelo-lightbox".to_string()),
             window_min_size: Some(ui::zoom::unscaled_window_size(960.0, 640.0)),
             ..Default::default()
         };
@@ -430,7 +430,7 @@ fn sync_screenshot_window(
                 is_resizable: false,
                 is_minimizable: false,
                 display_id: session.target_display_id,
-                app_id: Some("zalux-r-screenshot".to_string()),
+                app_id: Some("zelo-screenshot".to_string()),
                 ..Default::default()
             };
             let store_entity = store.clone();
@@ -573,7 +573,7 @@ fn configure_vulkan_icd() {
     if std::env::args_os().any(|arg| arg == "--lavapipe") {
         let Some(path) = lavapipe_icd(&VULKAN_ICD_DIRS) else {
             eprintln!(
-                "Zalux: không tìm thấy Mesa Lavapipe (lvp_icd*.json). \
+                "Zelo: không tìm thấy Mesa Lavapipe (lvp_icd*.json). \
                  Hãy cài driver Vulkan của Mesa hoặc chạy lại không kèm --lavapipe."
             );
             std::process::exit(1);
@@ -659,7 +659,11 @@ fn configure_safe_stdio_log() {
         let _ = signal(SIGPIPE, SIG_IGN);
     }
 
-    if std::env::var("ZALUX_STDERR").ok().as_deref() == Some("1")
+    if std::env::var("ZELO_STDERR")
+        .or_else(|_| std::env::var("ZALUX_STDERR"))
+        .ok()
+        .as_deref()
+        == Some("1")
         || selftest::is_headless_self_test()
     {
         return;
@@ -690,7 +694,7 @@ fn configure_safe_stdio_log() {
         });
 
     if let Some(mut file) = target_file {
-        let _ = writeln!(file, "\n--- zalux-r start pid={} ---", std::process::id());
+        let _ = writeln!(file, "\n--- zelo start pid={} ---", std::process::id());
         let fd = file.as_raw_fd();
         unsafe {
             let _ = dup2(fd, 1);
@@ -707,7 +711,11 @@ fn configure_safe_stdio_log() {
 fn configure_safe_stdio_log_windows() {
     use std::os::windows::io::AsRawHandle;
 
-    if std::env::var("ZALUX_STDERR").ok().as_deref() == Some("1")
+    if std::env::var("ZELO_STDERR")
+        .or_else(|_| std::env::var("ZALUX_STDERR"))
+        .ok()
+        .as_deref()
+        == Some("1")
         || selftest::is_headless_self_test()
     {
         return;
@@ -778,7 +786,11 @@ fn main() {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,zbus=warn,ksni=warn"));
     #[cfg(target_os = "windows")]
     {
-        let use_file = std::env::var("ZALUX_STDERR").ok().as_deref() != Some("1")
+        let use_file = std::env::var("ZELO_STDERR")
+            .or_else(|_| std::env::var("ZALUX_STDERR"))
+            .ok()
+            .as_deref()
+            != Some("1")
             && !selftest::is_headless_self_test();
         let file_writer = if use_file {
             zalo_app::default_data_dir().ok().and_then(|dir| {
@@ -830,23 +842,23 @@ fn main() {
     let _tokio_guard = app::tokio_rt().enter();
     // Tránh thư viện notification hỏi macOS tìm ứng dụng không tồn tại "use_default".
     #[cfg(target_os = "macos")]
-    let _ = notify_rust::set_application("io.zalux.ZaluxR");
+    let _ = notify_rust::set_application("io.zelo.desktop");
     system::notification::install_delegate();
     system::SystemManager::install(api::events_tx());
 
     let boot_win = system::startup_window_plan();
     let custom_font = ui::theme::custom_font::startup_font();
-    let app_icon = image::load_from_memory(include_bytes!("../assets/zalux.png"))
+    let app_icon = image::load_from_memory(include_bytes!("../assets/zelo.png"))
         .ok()
         .map(|im| Arc::new(im.to_rgba8()));
 
     // `QuitMode::Explicit`: bắt buộc trên Linux để GPUI KHÔNG tự gọi `cx.quit()` khi bấm X đóng
-    // cửa sổ cuối cùng — Zalux mặc định thu gọn xuống khay hệ thống và chỉ thoát hẳn từ menu tray.
+    // cửa sổ cuối cùng — Zelo mặc định thu gọn xuống khay hệ thống và chỉ thoát hẳn từ menu tray.
     #[cfg(target_os = "macos")]
     let reopen_store: Rc<RefCell<Option<Entity<app::AppStore>>>> = Rc::new(RefCell::new(None));
     let application = gpui_platform::application()
         .with_quit_mode(QuitMode::Explicit)
-        .with_assets(ui::icons::ZaluxAssets);
+        .with_assets(ui::icons::ZeloAssets);
     #[cfg(target_os = "macos")]
     {
         let reopen_store = reopen_store.clone();
@@ -930,10 +942,10 @@ fn main() {
                 KeyBinding::new("ctrl-cmd-f", ToggleActiveWindowFullScreen, None),
             ]);
             cx.set_menus(vec![
-                Menu::new("Zalux").items([
+                Menu::new("Zelo").items([
                     MenuItem::action("Settings…", OpenSettings),
                     MenuItem::separator(),
-                    MenuItem::action("Quit Zalux", QuitNow),
+                    MenuItem::action("Quit Zelo", QuitNow),
                 ]),
                 Menu::new("Edit").items([
                     MenuItem::os_action("Undo", gpui_component::input::Undo, OsAction::Undo),
@@ -1675,15 +1687,15 @@ mod stdio_log_tests {
 #[cfg(test)]
 #[test]
 fn parse_cli_profile_arg_supports_both_forms() {
-    assert_eq!(parse_cli_profile_arg(["zalux-r"]), None);
+    assert_eq!(parse_cli_profile_arg(["zelo"]), None);
     assert_eq!(
-        parse_cli_profile_arg(["zalux-r", "--profile", "profile-2"]),
+        parse_cli_profile_arg(["zelo", "--profile", "profile-2"]),
         Some("profile-2".to_string())
     );
     assert_eq!(
-        parse_cli_profile_arg(["zalux-r", "--profile=Work_3"]),
+        parse_cli_profile_arg(["zelo", "--profile=Work_3"]),
         Some("Work_3".to_string())
     );
-    assert_eq!(parse_cli_profile_arg(["zalux-r", "--profile"]), None);
-    assert_eq!(parse_cli_profile_arg(["zalux-r", "--profile="]), None);
+    assert_eq!(parse_cli_profile_arg(["zelo", "--profile"]), None);
+    assert_eq!(parse_cli_profile_arg(["zelo", "--profile="]), None);
 }

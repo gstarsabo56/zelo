@@ -269,14 +269,14 @@ fn build_command_entries(ctx: &PaletteContextSnapshot) -> Vec<PaletteEntry> {
         }
     }
 
-    // 7b. Zero-Knowledge Encrypted Backup & Restore (.zalux-backup)
+    // 7b. Zero-Knowledge Encrypted Backup & Restore (.zelo-backup / .zalux-backup)
     cmds.push(PaletteEntry {
         id: "cmd-open-backup-modal".into(),
         category: PaletteCategory::Command,
         title: t(
             lang,
-            "Sao lưu & Khôi phục dữ liệu (.zalux-backup)",
-            "Encrypted Backup & Restore (.zalux-backup)",
+            "Sao lưu & Khôi phục dữ liệu (.zelo-backup)",
+            "Encrypted Backup & Restore (.zelo-backup)",
         )
         .into(),
         subtitle: t(
@@ -285,7 +285,7 @@ fn build_command_entries(ctx: &PaletteContextSnapshot) -> Vec<PaletteEntry> {
             "Create or restore an AES-256-GCM + Argon2id encrypted backup",
         )
         .into(),
-        keywords: "backup restore encrypted sao luu khoi phuc ma hoa zalux-backup archive".into(),
+        keywords: "backup restore encrypted sao luu khoi phuc ma hoa zelo-backup zalux-backup archive".into(),
         avatar: String::new(),
         unread: 0,
         is_group: false,

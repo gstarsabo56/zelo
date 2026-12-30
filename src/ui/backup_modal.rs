@@ -532,7 +532,7 @@ impl Render for BackupModalView {
                             .text_size(px(11.5))
                             .text_color(pal.muted)
                             .truncate()
-                            .child(format!(".zalux-backup · {account_label}")),
+                            .child(format!(".zelo-backup · {account_label}")),
                     ),
             )
             .child(
@@ -848,7 +848,7 @@ impl Render for BackupModalView {
                 let file_name = path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("backup.zalux-backup")
+                    .unwrap_or("backup.zelo-backup")
                     .to_string();
                 let size_str = fmt_size(info.file_size_bytes as i64);
                 let match_bg = if info.matches_owner {
@@ -1033,8 +1033,8 @@ impl Render for BackupModalView {
                             .text_color(pal.text)
                             .child(t(
                                 lang,
-                                "Chọn tệp .zalux-backup",
-                                "Select .zalux-backup file",
+                                "Chọn tệp .zelo-backup / .zalux-backup",
+                                "Select .zelo-backup / .zalux-backup file",
                             )),
                     )
                     .into_any_element()

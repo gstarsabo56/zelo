@@ -253,7 +253,7 @@ fn copy_text_via_clip_tool(text: &str) -> bool {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
         let slot_bg = std::sync::Arc::clone(&slot);
         let spawned = std::thread::Builder::new()
-            .name(format!("zalux-clip-{bin}"))
+            .name(format!("zelo-clip-{bin}"))
             .spawn(move || {
                 let mut child = slot_bg.lock().ok().and_then(|mut g| g.take());
                 if let Some(child) = child.as_mut() {
@@ -380,7 +380,7 @@ pub fn copy_image_to_clipboard(
             // Tool còn sống và giữ selection: thread nền nhẹ chỉ `wait()`
             // để tránh zombie, rồi báo thành công ngay.
             let spawned = std::thread::Builder::new()
-                .name(format!("zalux-clip-img-{bin}"))
+                .name(format!("zelo-clip-img-{bin}"))
                 .spawn(move || {
                     let _ = child.wait();
                 });
@@ -450,9 +450,9 @@ fn write_paste_file_with_ext(bytes: &[u8], ext: &str) -> Option<std::path::PathB
     let ts = crate::system::unix_ms();
     for n in 0..16u32 {
         let name = if n == 0 {
-            format!("zalux-paste-{ts}.{ext}")
+            format!("zelo-paste-{ts}.{ext}")
         } else {
-            format!("zalux-paste-{ts}-{n}.{ext}")
+            format!("zelo-paste-{ts}-{n}.{ext}")
         };
         let path = dir.join(name);
         let mut opts = std::fs::OpenOptions::new();

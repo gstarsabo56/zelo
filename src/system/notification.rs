@@ -432,13 +432,13 @@ fn show(req: &NotificationRequest) {
     let _ = fdo::show(&notice, fdo::Target::Thread(req.thread_id.clone()));
 }
 
-/// AppUserModelID cố định của Zalux trên Windows (dùng chung cho HKCU registry,
+/// AppUserModelID cố định của Zelo trên Windows (dùng chung cho HKCU registry,
 /// shortcut Start Menu Inno Setup và Windows Toast notifications).
 #[cfg(target_os = "windows")]
-pub const WINDOWS_AUMID: &str = "me.zalux.desktop";
+pub const WINDOWS_AUMID: &str = "io.zelo.desktop";
 
-/// Đăng ký AppUserModelID trong HKCU (`Software\Classes\AppUserModelId\me.zalux.desktop`)
-/// với `DisplayName = "Zalux"` + `IconUri` trỏ tới `zalux.png` và gọi
+/// Đăng ký AppUserModelID trong HKCU (`Software\Classes\AppUserModelId\io.zelo.desktop`)
+/// với `DisplayName = "Zelo"` + `IconUri` trỏ tới `zelo.png` và gọi
 /// `SetCurrentProcessExplicitAppUserModelID`. Không cần quyền quản trị, hoạt động cho cả
 /// bản cài đặt Setup lẫn bản Portable `.zip`.
 #[cfg(target_os = "windows")]
@@ -455,9 +455,14 @@ pub fn ensure_windows_aumid_registered() {
 
     let data_dir = super::window_state::shell_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
-    let icon_path = data_dir.join("zalux.png");
-    if !icon_path.is_file() {
-        let _ = std::fs::write(&icon_path, include_bytes!("../../assets/zalux.png"));
+    let icon_path = data_dir.join("zelo.png");
+    let icon_bytes = include_bytes!("../../assets/zelo.png");
+    let icon_up_to_date = icon_path
+        .metadata()
+        .map(|m| m.is_file() && m.len() == icon_bytes.len() as u64)
+        .unwrap_or(false);
+    if !icon_up_to_date {
+        let _ = std::fs::write(&icon_path, icon_bytes);
     }
 
     let subkey = to_wide(&format!(
@@ -492,7 +497,7 @@ pub fn ensure_windows_aumid_registered() {
                 );
             }
         };
-        set_sz("DisplayName", "Zalux");
+        set_sz("DisplayName", "Zelo");
         if let Some(icon_str) = icon_path.to_str() {
             set_sz("IconUri", icon_str);
         }
@@ -517,7 +522,7 @@ fn show(req: &NotificationRequest) {
 
     let mut n = Notification::new();
     n.app_id(WINDOWS_AUMID)
-        .appname("Zalux")
+        .appname("Zelo")
         .summary(&req.title)
         .body(&req.body);
 
@@ -536,7 +541,7 @@ fn show(req: &NotificationRequest) {
 }
 
 #[cfg(any(target_os = "macos", test))]
-const NOTIFICATION_ID_PREFIX: &str = "zalux:";
+const NOTIFICATION_ID_PREFIX: &str = "zelo:";
 #[cfg(any(target_os = "macos", test))]
 const NOTIFICATION_ID_SEPARATOR: char = ':';
 
@@ -727,7 +732,7 @@ fn show(req: &NotificationRequest) {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn show_legacy(title: &str, body: &str) {
     let _ = notify_rust::Notification::new()
-        .appname("Zalux")
+        .appname("Zelo")
         .summary(title)
         .body(body)
         .show();
@@ -802,7 +807,7 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
         // macOS: đi qua UNUserNotificationCenter như thông báo tin nhắn. Đường cũ dùng
         // notify-rust (legacy) bị usernoted từ chối và gây cảnh báo trộn modern/legacy
         // client, nên cuộc gọi đến cũng không hiện được (#99).
-        let identifier = format!("zalux:call:{call_id}");
+        let identifier = format!("zelo:call:{call_id}");
         if let Ok(mut g) = LAST_INCOMING_CALL_NOTIF_ID.lock() {
             *g = Some(identifier.clone());
         }
@@ -851,7 +856,7 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
             );
             let mut n = notify_rust::Notification::new();
             n.app_id(WINDOWS_AUMID);
-            n.appname("Zalux").summary(&title).body(body);
+            n.appname("Zelo").summary(&title).body(body);
             if let Ok(handle) = n.show() {
                 let _ = handle.wait_for_response(|resp: &notify_rust::NotificationResponse| {
                     if matches!(
@@ -888,7 +893,7 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
                 "Open the floating call window to answer or decline.",
             );
             let _ = notify_rust::Notification::new()
-                .appname("Zalux")
+                .appname("Zelo")
                 .summary(&title)
                 .body(body)
                 .show();
@@ -1269,9 +1274,9 @@ mod notification_identifier_tests {
     #[test]
     fn foreign_or_malformed_identifiers_are_ignored() {
         assert_eq!(thread_id_from_identifier("other:123:4"), None);
-        assert_eq!(thread_id_from_identifier("zalux:"), None);
-        assert_eq!(thread_id_from_identifier("zalux::5"), None);
+        assert_eq!(thread_id_from_identifier("zelo:"), None);
+        assert_eq!(thread_id_from_identifier("zelo::5"), None);
         // Identifier cuộc gọi đến không được hiểu thành thread_id "call".
-        assert_eq!(thread_id_from_identifier("zalux:call:123"), None);
+        assert_eq!(thread_id_from_identifier("zelo:call:123"), None);
     }
 }

@@ -13,11 +13,11 @@ use crate::api;
 use crate::app::{AppStore, chat_actions, outbox_actions, spawn_bg};
 use crate::i18n::t;
 
-/// Default suggested archive filename: `zalux-backup-YYYY-MM-DD.zalux-backup`.
+/// Default suggested archive filename: `zelo-backup-YYYY-MM-DD.zelo-backup`.
 pub fn default_backup_filename() -> String {
     let dt = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     format!(
-        "zalux-backup-{:04}-{:02}-{:02}.zalux-backup",
+        "zelo-backup-{:04}-{:02}-{:02}.zelo-backup",
         dt.year(),
         dt.month() as u8,
         dt.day()
@@ -82,8 +82,8 @@ pub fn run_backup_with_dialog(
     let suggested = default_backup_filename();
     let dlg_title = t(
         lang,
-        "Lưu bản sao lưu mã hoá (.zalux-backup)",
-        "Save encrypted backup (.zalux-backup)",
+        "Lưu bản sao lưu mã hoá (.zelo-backup)",
+        "Save encrypted backup (.zelo-backup)",
     )
     .to_string();
 
@@ -93,14 +93,14 @@ pub fn run_backup_with_dialog(
             let mut dlg = rfd::AsyncFileDialog::new()
                 .set_title(&dlg_title)
                 .set_file_name(&suggested)
-                .add_filter("Zalux Encrypted Backup", &["zalux-backup"]);
+                .add_filter("Zelo Encrypted Backup", &["zelo-backup", "zalux-backup"]);
             if default_dir.is_dir() {
                 dlg = dlg.set_directory(&default_dir);
             }
             dlg.save_file().await.map(|h| {
                 let mut p = h.path().to_path_buf();
                 if p.extension().is_none() {
-                    p.set_extension("zalux-backup");
+                    p.set_extension("zelo-backup");
                 }
                 p
             })
@@ -199,8 +199,8 @@ pub fn pick_restore_file_and_inspect(store: Entity<AppStore>, cx: &mut App) {
 
     let dlg_title = t(
         lang,
-        "Chọn tệp sao lưu (.zalux-backup)",
-        "Select backup archive (.zalux-backup)",
+        "Chọn tệp sao lưu (.zelo-backup / .zalux-backup)",
+        "Select backup archive (.zelo-backup / .zalux-backup)",
     )
     .to_string();
 
@@ -209,7 +209,7 @@ pub fn pick_restore_file_and_inspect(store: Entity<AppStore>, cx: &mut App) {
             let default_dir = crate::system::window_state::effective_download_dir();
             let mut dlg = rfd::AsyncFileDialog::new()
                 .set_title(&dlg_title)
-                .add_filter("Zalux Encrypted Backup", &["zalux-backup"]);
+                .add_filter("Zelo Encrypted Backup", &["zelo-backup", "zalux-backup"]);
             if default_dir.is_dir() {
                 dlg = dlg.set_directory(&default_dir);
             }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.zelo.desktop</id>
+  <name>Zelo</name>
+  <summary>High-density native Rust desktop workspace for Zalo</summary>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>
+      Zelo is a high-density native GPU-accelerated Rust desktop workspace for Zalo
+      built on GPUI, featuring 1-1 and group audio/video calls, full sync-v2
+      history synchronization, ZStyle/RTF rendering, interactive group polls, and
+      floating incoming call alerts. Based on open-source Zalux (GPL-3.0-only).
+    </p>
+  </description>
+  <launchable type="desktop-id">zelo.desktop</launchable>
+  <provides>
+    <binary>zelo</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
+</component>

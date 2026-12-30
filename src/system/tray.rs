@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-const TRAY_TITLE: &str = "Zalux";
+const TRAY_TITLE: &str = "Zelo";
 const ORDERING: Ordering = Ordering::SeqCst;
 
 static BADGE_TOTAL: AtomicI64 = AtomicI64::new(0);
@@ -410,7 +410,7 @@ pub const WINDOW_ICON_SIZE: usize = 64;
 pub const TRAY_ARTWORK_RATIO: f32 = 0.92;
 
 pub fn base_icon_rgba(size: usize) -> Option<(Vec<u8>, usize)> {
-    let img = image::load_from_memory(include_bytes!("../../assets/zalux.png"))
+    let img = image::load_from_memory(include_bytes!("../../assets/zelo.png"))
         .ok()?
         .to_rgba8();
     let resized = image::imageops::resize(
@@ -427,7 +427,7 @@ pub fn base_icon_rgba(size: usize) -> Option<(Vec<u8>, usize)> {
 /// chuẩn hình thể nhất quán với Dock macOS (#88).
 pub fn tray_icon_rgba(size: usize) -> Option<(Vec<u8>, usize)> {
     let art = ((size as f32 * TRAY_ARTWORK_RATIO).round() as usize).clamp(8, size);
-    let img = image::load_from_memory(include_bytes!("../../assets/zalux.png"))
+    let img = image::load_from_memory(include_bytes!("../../assets/zelo.png"))
         .ok()?
         .to_rgba8();
     let resized = image::imageops::resize(
@@ -488,14 +488,14 @@ mod platform {
         argb
     }
 
-    struct ZaluxTray {
+    struct ZeloTray {
         base_rgba: Vec<u8>,
         size: usize,
         unread: i64,
         event_tx: EventTx,
     }
 
-    impl ZaluxTray {
+    impl ZeloTray {
         fn emit(&self, payload: serde_json::Value) {
             if menu_event_is_echo(crate::system::unix_ms()) {
                 return;
@@ -506,13 +506,13 @@ mod platform {
         }
     }
 
-    impl ksni::Tray for ZaluxTray {
+    impl ksni::Tray for ZeloTray {
         fn id(&self) -> String {
             let pid = zalo_app::profile::active_profile_id();
             if pid == zalo_app::profile::DEFAULT_PROFILE_ID {
-                "zalux-r".to_string()
+                "zelo".to_string()
             } else {
-                format!("zalux-r-{pid}")
+                format!("zelo-{pid}")
             }
         }
 
@@ -591,7 +591,7 @@ mod platform {
 
             vec![
                 StandardItem {
-                    label: t(lang, "Mở Zalux", "Open Zalux").to_string(),
+                    label: t(lang, "Mở Zelo", "Open Zelo").to_string(),
                     activate: Box::new(|this: &mut Self| {
                         this.emit(json!({ "action": "show-main" }));
                     }),
@@ -637,7 +637,7 @@ mod platform {
         let Some((base_rgba, size)) = tray_icon_rgba(TRAY_ICON_SIZE) else {
             return;
         };
-        let tray = ZaluxTray {
+        let tray = ZeloTray {
             base_rgba,
             size,
             unread: unread_total(),
@@ -941,7 +941,7 @@ mod platform {
         if hmenu.is_null() {
             return;
         }
-        let lbl_open = wide_nul(t(lang, "Mở Zalux", "Open Zalux"));
+        let lbl_open = wide_nul(t(lang, "Mở Zelo", "Open Zelo"));
         let lbl_accounts = wide_nul(t(lang, "Tài khoản", "Accounts"));
         let lbl_settings = wide_nul(t(lang, "Cài đặt", "Settings"));
         let lbl_quit = wide_nul(t(lang, "Thoát", "Quit"));
@@ -1038,9 +1038,10 @@ mod platform {
             return;
         };
         let _ = std::thread::Builder::new()
-            .name("zalux-win32-tray".into())
+            .name("zelo-win32-tray".into())
             .spawn(move || unsafe {
-                let hinst = GetModuleHandleW(ptr::null());                let class_name = wide_nul("ZaluxTrayMessageWindow");
+                let hinst = GetModuleHandleW(ptr::null());
+                let class_name = wide_nul("ZeloTrayMessageWindow");
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wnd_proc),
                     hInstance: hinst,
@@ -1182,15 +1183,15 @@ mod tests {
 
     #[test]
     fn window_title_with_badge() {
-        assert_eq!(window_title(0), "Zalux");
-        assert_eq!(window_title(3), "(3) Zalux");
+        assert_eq!(window_title(0), "Zelo");
+        assert_eq!(window_title(3), "(3) Zelo");
         assert_eq!(
             window_title_for_profile(0, "profile-2", "Công việc"),
-            "Zalux — Công việc"
+            "Zelo — Công việc"
         );
         assert_eq!(
             window_title_for_profile(5, "profile-2", "Công việc"),
-            "(5) Zalux — Công việc"
+            "(5) Zelo — Công việc"
         );
     }
 
@@ -1342,7 +1343,7 @@ mod tests {
     #[test]
     fn base_icon_sizes_and_badge_bake() {
         for size in [TRAY_ICON_SIZE, WINDOW_ICON_SIZE, 128] {
-            let (rgba, s) = base_icon_rgba(size).expect("decode zalux.png");
+            let (rgba, s) = base_icon_rgba(size).expect("decode zelo.png");
             assert_eq!(s, size);
             assert_eq!(rgba.len(), size * size * 4);
             assert!(rgba.chunks_exact(4).any(|p| p[3] > 0));

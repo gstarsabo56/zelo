@@ -9,11 +9,15 @@ use crate::i18n::t;
 use crate::system::updater::{self, CheckOutcome, UpdatePhase};
 
 /// Khởi chạy kiểm tra cập nhật nền sau khi mở app (trễ 12 giây để không chặn khởi động)
-/// và lặp lại định kỳ mỗi 8 giờ nếu `auto_check_updates` đang bật.
+/// và lặp lại định kỳ mỗi 8 giờ nếu `auto_check_updates` đang bật và updater đã cấu hình.
 pub fn start_background_update_check(store: Entity<AppStore>, cx: &mut App) {
     spawn_bg(async {
         updater::cleanup_stale_update_files();
     });
+
+    if !updater::AUTO_UPDATE_CONFIGURED {
+        return;
+    }
 
     cx.spawn(async move |cx: &mut AsyncApp| {
         cx.background_executor()
@@ -48,6 +52,16 @@ pub fn start_background_update_check(store: Entity<AppStore>, cx: &mut App) {
 /// Kiểm tra bản cập nhật mới từ GitHub Releases (`manual = true` khi người dùng bấm nút).
 pub fn check_for_updates_now(store: Entity<AppStore>, manual: bool, cx: &mut App) {
     if store.read(cx).update_state.is_busy() {
+        return;
+    }
+    if !updater::AUTO_UPDATE_CONFIGURED && !updater::has_custom_manifest_override() {
+        let hm = updater::now_hhmm();
+        store.update(cx, |s, cx| {
+            s.update_state.last_checked_hm = Some(hm);
+            s.update_state.latest_known_version = Some(updater::CURRENT_VERSION.to_string());
+            s.update_state.phase = UpdatePhase::UpToDate;
+            cx.notify();
+        });
         return;
     }
     if manual {
@@ -128,6 +142,15 @@ pub fn check_for_updates_now(store: Entity<AppStore>, manual: bool, cx: &mut App
 /// Tải lịch sử các bản phát hành từ GitHub Releases trên luồng nền (Tokio)
 /// để xem Release Notes dạng diff ngay trong ứng dụng.
 pub fn load_releases_history(store: Entity<AppStore>, force: bool, cx: &mut App) {
+    if !updater::AUTO_UPDATE_CONFIGURED {
+        store.update(cx, |s, cx| {
+            s.update_state.releases_loading = false;
+            s.update_state.releases_error = None;
+            s.update_state.latest_known_version = Some(updater::CURRENT_VERSION.to_string());
+            cx.notify();
+        });
+        return;
+    }
     {
         let s = store.read(cx);
         if s.update_state.releases_loading {
@@ -178,6 +201,9 @@ pub fn load_releases_history(store: Entity<AppStore>, force: bool, cx: &mut App)
 
 /// Tải gói cập nhật mới và xác thực SHA-256 + Ed25519 (hoặc mở trang Release nếu cài hệ thống).
 pub fn start_download_update(store: Entity<AppStore>, cx: &mut App) {
+    if !updater::AUTO_UPDATE_CONFIGURED && !updater::has_custom_manifest_override() {
+        return;
+    }
     let (release, install_kind) = {
         let s = store.read(cx);
         let rel = match &s.update_state.phase {
@@ -248,7 +274,7 @@ pub fn start_download_update(store: Entity<AppStore>, cx: &mut App) {
                             staged_path,
                         };
                         let msg = if lang.is_en() {
-                            format!("Zalux v{ver} is ready — restart to apply")
+                            format!("Zelo v{ver} is ready — restart to apply")
                         } else {
                             format!("Đã tải xong v{ver} — bấm Khởi động lại để cập nhật")
                         };

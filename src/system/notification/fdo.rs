@@ -127,7 +127,7 @@ fn connection() -> Option<zbus::Connection> {
     .map_err(|e| debug!("[shell] không đăng ký được signal notification: {e}"))
     .ok()?;
     std::thread::Builder::new()
-        .name("zalux-notify-dbus".into())
+        .name("zelo-notify-dbus".into())
         .spawn(move || {
             zbus::block_on(listen(stream));
             if let Ok(mut slot) = CONN.lock() {
@@ -222,7 +222,7 @@ pub(super) fn show(notice: &Notice<'_>, target: Target) -> Option<u32> {
     let actions: Vec<&str> = notice.actions.iter().flat_map(|(k, l)| [*k, *l]).collect();
     let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
     hints.insert("category", Variant::from(notice.category));
-    hints.insert("desktop-entry", Variant::from("zalux-r"));
+    hints.insert("desktop-entry", Variant::from("zelo"));
     if notice.critical {
         hints.insert("urgency", Variant::U8(2));
     }
@@ -235,7 +235,7 @@ pub(super) fn show(notice: &Notice<'_>, target: Target) -> Option<u32> {
         Some(IFACE),
         "Notify",
         &(
-            "Zalux",
+            "Zelo",
             notice.replaces_id,
             "",
             notice.summary,

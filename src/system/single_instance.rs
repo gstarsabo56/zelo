@@ -1,15 +1,15 @@
 //! Cơ chế chống mở trùng ứng dụng theo từng hồ sơ (per-profile single-instance guard)
 //! và trình khởi chạy/chuyển đổi cửa sổ hồ sơ thuần Rust đa nền tảng:
 //! - **Linux / macOS:** Unix domain socket cục bộ:
-//!   - `"default"` -> `<runtime_or_base_data_dir>/zalux-r.sock` (tương thích ngược 100%).
-//!   - Hồ sơ khác -> `<runtime_or_base_data_dir>/zalux-r-<id>.sock`.
+//!   - `"default"` -> `<runtime_or_base_data_dir>/zelo.sock`.
+//!   - Hồ sơ khác -> `<runtime_or_base_data_dir>/zelo-<id>.sock`.
 //!   - Giao thức nhẹ: `PING\n` -> trả lời `PONG\n` (không kích hoạt cửa sổ);
 //!     kết nối rỗng / `SHOW\n` / `ACTIVATE\n` -> nổi cửa sổ hồ sơ đó lên trước.
 //! - **Windows:** Win32 Named Mutex + auto-reset Named Event theo từng hồ sơ:
-//!   - `"default"` -> `Local\ZaluxSingleInstanceMutex_v1` / `Local\ZaluxShowMainEvent_v1`.
-//!   - Hồ sơ khác -> `Local\ZaluxSingleInstanceMutex_v1_<id>` / `Local\ZaluxShowMainEvent_v1_<id>`.
+//!   - `"default"` -> `Local\ZeloSingleInstanceMutex_v1` / `Local\ZeloShowMainEvent_v1`.
+//!   - Hồ sơ khác -> `Local\ZeloSingleInstanceMutex_v1_<id>` / `Local\ZeloShowMainEvent_v1_<id>`.
 //!
-//! Có thể tắt khi test/debug nhiều bản song song bằng `ZALUX_ALLOW_MULTI_INSTANCE=1`.
+//! Có thể tắt khi test/debug nhiều bản song song bằng `ZELO_ALLOW_MULTI_INSTANCE=1`.
 
 use std::process::{Command, Stdio};
 
@@ -54,39 +54,40 @@ fn normalized_profile(profile_id: &str) -> String {
     sanitize_profile_id(profile_id).unwrap_or_else(|| DEFAULT_PROFILE_ID.to_string())
 }
 
-/// Tên tệp Unix socket theo mã hồ sơ (`zalux-r.sock` cho mặc định, `zalux-r-<id>.sock` cho hồ sơ phụ).
+/// Tên tệp Unix socket theo mã hồ sơ (`zelo.sock` cho mặc định, `zelo-<id>.sock` cho hồ sơ phụ).
 pub fn unix_socket_filename_for(profile_id: &str) -> String {
     let clean = normalized_profile(profile_id);
     if clean == DEFAULT_PROFILE_ID {
-        "zalux-r.sock".to_string()
+        "zelo.sock".to_string()
     } else {
-        format!("zalux-r-{clean}.sock")
+        format!("zelo-{clean}.sock")
     }
 }
 
-/// Tên Win32 Named Mutex và Named Event theo mã hồ sơ (giữ nguyên tên cũ cho `"default"`).
+/// Tên Win32 Named Mutex và Named Event theo mã hồ sơ.
 #[allow(dead_code)]
 pub fn windows_sync_names_for(profile_id: &str) -> (String, String) {
     let clean = normalized_profile(profile_id);
     if clean == DEFAULT_PROFILE_ID {
         (
-            "Local\\ZaluxSingleInstanceMutex_v1".to_string(),
-            "Local\\ZaluxShowMainEvent_v1".to_string(),
+            "Local\\ZeloSingleInstanceMutex_v1".to_string(),
+            "Local\\ZeloShowMainEvent_v1".to_string(),
         )
     } else {
         (
-            format!("Local\\ZaluxSingleInstanceMutex_v1_{clean}"),
-            format!("Local\\ZaluxShowMainEvent_v1_{clean}"),
+            format!("Local\\ZeloSingleInstanceMutex_v1_{clean}"),
+            format!("Local\\ZeloShowMainEvent_v1_{clean}"),
         )
     }
 }
 
 /// Thử chiếm quyền instance duy nhất cho hồ sơ hiện hành (`active_profile_id()`):
 /// - `Some(guard)`: đây là instance chính của hồ sơ — giữ `guard` sống đến khi app thoát.
-/// - `None`: đã có một instance Zalux của cùng hồ sơ đang chạy và đã được yêu cầu nổi cửa sổ lên;
+/// - `None`: đã có một instance Zelo của cùng hồ sơ đang chạy và đã được yêu cầu nổi cửa sổ lên;
 ///   caller nên thoát tiến trình hiện tại với mã 0.
 pub fn acquire_or_activate() -> Option<InstanceGuard> {
-    if std::env::var("ZALUX_ALLOW_MULTI_INSTANCE").ok().as_deref() == Some("1")
+    if std::env::var("ZELO_ALLOW_MULTI_INSTANCE").ok().as_deref() == Some("1")
+        || std::env::var("ZALUX_ALLOW_MULTI_INSTANCE").ok().as_deref() == Some("1")
         || crate::selftest::is_headless_self_test()
     {
         return Some(InstanceGuard {
@@ -264,7 +265,7 @@ fn acquire_unix(profile_id: &str) -> Option<InstanceGuard> {
     // 1) Nếu đã có instance của cùng hồ sơ đang lắng nghe -> gửi lệnh ACTIVATE và thoát gọn.
     if activate_unix_profile(profile_id) {
         info!(
-            "[single-instance] Đã gửi tín hiệu kích hoạt tới tiến trình Zalux đang chạy (profile={profile_id})"
+            "[single-instance] Đã gửi tín hiệu kích hoạt tới tiến trình Zelo đang chạy (profile={profile_id})"
         );
         return None;
     }
@@ -286,7 +287,7 @@ fn acquire_unix(profile_id: &str) -> Option<InstanceGuard> {
     let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
 
     std::thread::Builder::new()
-        .name(format!("zalux-single-instance-{profile_id}"))
+        .name(format!("zelo-single-instance-{profile_id}"))
         .spawn(move || {
             for incoming in listener.incoming() {
                 let Ok(mut stream) = incoming else {
@@ -388,7 +389,7 @@ fn acquire_windows(profile_id: &str) -> Option<InstanceGuard> {
             let _ = CloseHandle(mutex);
         }
         info!(
-            "[single-instance] Đã kích hoạt cửa sổ Zalux đang chạy sẵn (profile={profile_id})"
+            "[single-instance] Đã kích hoạt cửa sổ Zelo đang chạy sẵn (profile={profile_id})"
         );
         return None;
     }
@@ -397,7 +398,7 @@ fn acquire_windows(profile_id: &str) -> Option<InstanceGuard> {
     if !event.is_null() {
         let ev_raw = event as usize;
         let _ = std::thread::Builder::new()
-            .name(format!("zalux-single-instance-{profile_id}"))
+            .name(format!("zelo-single-instance-{profile_id}"))
             .spawn(move || loop {
                 let r = unsafe { WaitForSingleObject(ev_raw as _, INFINITE) };
                 if r == WAIT_OBJECT_0 {
@@ -420,17 +421,17 @@ mod tests {
 
     #[test]
     fn socket_and_windows_names_preserve_default_and_namespace_secondary() {
-        assert_eq!(unix_socket_filename_for("default"), "zalux-r.sock");
-        assert_eq!(unix_socket_filename_for("profile-2"), "zalux-r-profile-2.sock");
-        assert_eq!(unix_socket_filename_for("Work_3"), "zalux-r-work_3.sock");
+        assert_eq!(unix_socket_filename_for("default"), "zelo.sock");
+        assert_eq!(unix_socket_filename_for("profile-2"), "zelo-profile-2.sock");
+        assert_eq!(unix_socket_filename_for("Work_3"), "zelo-work_3.sock");
 
         let (m_def, e_def) = windows_sync_names_for("default");
-        assert_eq!(m_def, "Local\\ZaluxSingleInstanceMutex_v1");
-        assert_eq!(e_def, "Local\\ZaluxShowMainEvent_v1");
+        assert_eq!(m_def, "Local\\ZeloSingleInstanceMutex_v1");
+        assert_eq!(e_def, "Local\\ZeloShowMainEvent_v1");
 
         let (m2, e2) = windows_sync_names_for("profile-2");
-        assert_eq!(m2, "Local\\ZaluxSingleInstanceMutex_v1_profile-2");
-        assert_eq!(e2, "Local\\ZaluxShowMainEvent_v1_profile-2");
+        assert_eq!(m2, "Local\\ZeloSingleInstanceMutex_v1_profile-2");
+        assert_eq!(e2, "Local\\ZeloShowMainEvent_v1_profile-2");
     }
 
     #[test]

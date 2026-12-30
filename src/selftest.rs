@@ -6,7 +6,8 @@ use std::time::Duration;
 use crate::api;
 
 pub fn is_cli_self_test() -> bool {
-    std::env::var("ZALUX_SELF_TEST")
+    std::env::var("ZELO_SELF_TEST")
+        .or_else(|_| std::env::var("ZALUX_SELF_TEST"))
         .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
         .unwrap_or(false)
         || std::env::args().any(|a| a == "--self-test")
@@ -14,21 +15,23 @@ pub fn is_cli_self_test() -> bool {
 
 pub fn is_headless_self_test() -> bool {
     is_cli_self_test()
-        && (std::env::var("ZALUX_HEADLESS")
+        && (std::env::var("ZELO_HEADLESS")
+            .or_else(|_| std::env::var("ZALUX_HEADLESS"))
             .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
             .unwrap_or(false)
             || std::env::args().any(|a| a == "--headless"))
 }
 
 /// Phát hiện chế độ kiểm tra API headless:
-/// - `Some(0)` = chạy 1 lần (`--api-check` / `ZALUX_API_CHECK=1`)
-/// - `Some(n)` = chạy lặp liên tục mỗi `n` giây (`--api-watch [n]` / `ZALUX_API_WATCH=n`)
+/// - `Some(0)` = chạy 1 lần (`--api-check` / `ZELO_API_CHECK=1`)
+/// - `Some(n)` = chạy lặp liên tục mỗi `n` giây (`--api-watch [n]` / `ZELO_API_WATCH=n`)
 pub fn cli_api_check_mode() -> Option<u64> {
-    if let Ok(v) = std::env::var("ZALUX_API_WATCH") {
+    if let Ok(v) = std::env::var("ZELO_API_WATCH").or_else(|_| std::env::var("ZALUX_API_WATCH")) {
         let secs = v.trim().parse::<u64>().unwrap_or(60).max(5);
         return Some(secs);
     }
-    if std::env::var("ZALUX_API_CHECK")
+    if std::env::var("ZELO_API_CHECK")
+        .or_else(|_| std::env::var("ZALUX_API_CHECK"))
         .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
         .unwrap_or(false)
     {
@@ -68,7 +71,7 @@ pub fn run_headless_api_check(watch_secs: u64) -> i32 {
         loop {
             round += 1;
             let report = api::probe_all_apis().await;
-            println!("=== Zalux Live API Health Check (round #{round}) ===");
+            println!("=== Zelo Live API Health Check (round #{round}) ===");
             for c in report["checks"].as_array().into_iter().flatten() {
                 let ok = c["ok"].as_bool() == Some(true);
                 let tag = if ok { "OK  " } else { "FAIL" };

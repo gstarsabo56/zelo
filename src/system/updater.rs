@@ -28,6 +28,14 @@ use sha2::{Digest, Sha256};
 
 use crate::system::window_state;
 
+/// Bật tự cập nhật tự động.
+/// Bản phân nhánh Zelo tắt mặc định (`false`) để TUYỆT ĐỐI không tải hay ghi đè
+/// nhị phân Zelo bằng bản phát hành gốc từ `todo-laterx/zalux-r`.
+pub const AUTO_UPDATE_CONFIGURED: bool = false;
+
+/// Liên kết kho mã nguồn gốc Zalux để ghi nhận bản quyền GPL-3.0-only.
+pub const UPSTREAM_GITHUB_URL: &str = "https://github.com/todo-laterx/zalux-r";
+
 pub const GITHUB_REPO: &str = "todo-laterx/zalux-r";
 pub const GITHUB_URL: &str = "https://github.com/todo-laterx/zalux-r";
 pub const RELEASES_URL: &str = "https://github.com/todo-laterx/zalux-r/releases";
@@ -42,8 +50,8 @@ pub const RELEASES_API_URL: &str =
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Khoá công khai Ed25519 (32 byte, mã hoá Base64 chuẩn) được nhúng lúc CI build release
-/// thông qua biến môi trường biên dịch `ZALUX_UPDATER_PUBKEY`.
-pub const EMBEDDED_PUBKEY_B64: Option<&str> = option_env!("ZALUX_UPDATER_PUBKEY");
+/// thông qua biến môi trường biên dịch `ZELO_UPDATER_PUBKEY`.
+pub const EMBEDDED_PUBKEY_B64: Option<&str> = option_env!("ZELO_UPDATER_PUBKEY");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallKind {
@@ -313,7 +321,7 @@ fn is_parent_writable(target: &Path) -> bool {
     let Some(parent) = target.parent() else {
         return false;
     };
-    let probe = parent.join(format!(".zalux-write-probe-{}", std::process::id()));
+    let probe = parent.join(format!(".zelo-write-probe-{}", std::process::id()));
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -334,9 +342,13 @@ pub fn cleanup_stale_update_files() {
         if old.exists() {
             let _ = fs::remove_file(&old);
         }
-        let tmp = append_suffix(&exe, ".zalux-update.tmp");
+        let tmp = append_suffix(&exe, ".zelo-update.tmp");
         if tmp.exists() {
             let _ = fs::remove_file(&tmp);
+        }
+        let legacy_tmp = append_suffix(&exe, ".zalux-update.tmp");
+        if legacy_tmp.exists() {
+            let _ = fs::remove_file(&legacy_tmp);
         }
     }
     let updates_dir = updates_cache_dir();
@@ -524,7 +536,7 @@ fn compact_release_notes(raw: &str) -> String {
 
 fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(format!("zalux-r/{CURRENT_VERSION}"))
+        .user_agent(format!("zelo/{CURRENT_VERSION}"))
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(10))
         .build()
@@ -575,6 +587,9 @@ fn filter_and_sort_releases(items: Vec<GithubLatestRelease>) -> Vec<ReleaseEntry
 /// Tải danh sách tối đa 15 bản phát hành gần nhất từ GitHub Releases để hiển thị
 /// Release Notes dạng diff theo phiên bản ngay trong ứng dụng.
 pub async fn fetch_releases_history() -> Result<Vec<ReleaseEntry>, String> {
+    if !AUTO_UPDATE_CONFIGURED {
+        return Ok(Vec::new());
+    }
     let client = build_http_client(Duration::from_secs(15))?;
     let resp = client
         .get(RELEASES_API_URL)
@@ -623,10 +638,21 @@ pub fn format_release_date(iso: &str) -> String {
     }
 }
 
-/// Cho phép ghi đè URL manifest bằng `ZALUX_UPDATE_MANIFEST_URL` khi test bản build nội bộ
+/// Cho phép ghi đè URL manifest bằng `ZELO_UPDATE_MANIFEST_URL` khi test bản build nội bộ
 /// (chỉ chấp nhận `https://` hoặc `http://127.0.0.1` / `http://localhost`).
+pub fn has_custom_manifest_override() -> bool {
+    std::env::var("ZELO_UPDATE_MANIFEST_URL")
+        .ok()
+        .is_some_and(|custom| {
+            let u = custom.trim();
+            u.starts_with("https://")
+                || u.starts_with("http://127.0.0.1")
+                || u.starts_with("http://localhost")
+        })
+}
+
 fn effective_manifest_url() -> String {
-    if let Ok(custom) = std::env::var("ZALUX_UPDATE_MANIFEST_URL") {
+    if let Ok(custom) = std::env::var("ZELO_UPDATE_MANIFEST_URL") {
         let u = custom.trim();
         if u.starts_with("https://")
             || u.starts_with("http://127.0.0.1")
@@ -638,8 +664,12 @@ fn effective_manifest_url() -> String {
     LATEST_MANIFEST_URL.to_string()
 }
 
-/// Kiểm tra phiên bản mới từ `latest.json` (fallback nhẹ sang GitHub Releases API khi 404).
+/// Kiểm tra phiên bản mới từ `latest.json` (bản phân nhánh Zelo tắt tự cập nhật mặc định
+/// để không tải/ghi đè nhị phân bằng upstream `todo-laterx/zalux-r`).
 pub async fn check_for_updates() -> Result<CheckOutcome, String> {
+    if !AUTO_UPDATE_CONFIGURED && !has_custom_manifest_override() {
+        return Ok(CheckOutcome::UpToDate);
+    }
     let client = build_http_client(Duration::from_secs(15))?;
     let plat_key = current_platform_key();
     let manifest_url = effective_manifest_url();
@@ -720,6 +750,9 @@ pub async fn download_and_verify<F>(
 where
     F: Fn(u64, u64) + Send + Sync + 'static,
 {
+    if !AUTO_UPDATE_CONFIGURED && !has_custom_manifest_override() {
+        return Err("Tự động cập nhật đang tắt cho bản dựng Zelo này".into());
+    }
     let Some(url) = release.asset_url.as_deref() else {
         return Err("Bản phát hành chưa có gói tải tự động cho hệ điều hành này".into());
     };
@@ -749,8 +782,8 @@ where
     fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục tạm: {e}"))?;
 
     let ext = url_asset_extension(url);
-    let tmp_path = dir.join(format!("zalux-{}.part", release.version));
-    let final_path = dir.join(format!("zalux-{}{}", release.version, ext));
+    let tmp_path = dir.join(format!("zelo-{}.part", release.version));
+    let final_path = dir.join(format!("zelo-{}{}", release.version, ext));
     let _ = fs::remove_file(&tmp_path);
 
     let mut file =
@@ -872,10 +905,10 @@ fn apply_binary_swap_and_relaunch(target: &Path, staged_path: &Path) -> Result<(
     let parent = target
         .parent()
         .ok_or_else(|| "Không xác định được thư mục cài đặt hiện tại".to_string())?;
-    let incoming = append_suffix(target, ".zalux-update.tmp");
+    let incoming = append_suffix(target, ".zelo-update.tmp");
     let _ = fs::remove_file(&incoming);
 
-    // Nếu trên Windows tải về dạng .zip thì giải nén zalux-r.exe ra `incoming`.
+    // Nếu trên Windows tải về dạng .zip thì giải nén zelo.exe ra `incoming`.
     #[cfg(target_os = "windows")]
     if staged_path
         .extension()
@@ -929,13 +962,10 @@ fn apply_binary_swap_and_relaunch(target: &Path, staged_path: &Path) -> Result<(
 /// bỏ qua `$args[0]`/`$args[1]` và tránh lỗi escape đường dẫn có dấu cách / tiếng Việt).
 #[allow(dead_code)]
 const WINDOWS_EXPAND_ARCHIVE_CMD: &str =
-    "Expand-Archive -LiteralPath $env:ZALUX_UPDATE_ZIP -DestinationPath $env:ZALUX_UPDATE_DEST -Force";
+    "Expand-Archive -LiteralPath $env:ZELO_UPDATE_ZIP -DestinationPath $env:ZELO_UPDATE_DEST -Force";
 
 /// Đồng bộ các tài nguyên đi kèm gói Windows (`bin/ffmpeg.exe`, `bin/ffprobe.exe`,
-/// `bin/FFMPEG-LICENSE.txt`, `zalux.png`, `zalux.ico`) từ thư mục giải nén sang thư mục cài đặt.
-///
-/// Cho phép người dùng đang ở bản cũ (vd `v1.0.1`) tự cập nhật bằng `.zip` nhận luôn bộ giải mã
-/// video `bin/ffmpeg.exe` + `bin/ffprobe.exe` mà không cần cài lại `Setup.exe`.
+/// `bin/FFMPEG-LICENSE.txt`, `zelo.png`, `zelo.ico`) từ thư mục giải nén sang thư mục cài đặt.
 #[allow(dead_code)]
 fn sync_windows_bundle_dir(extract_dir: &Path, install_dir: &Path) -> Result<(), String> {
     let src_bin = extract_dir.join("bin");
@@ -949,7 +979,7 @@ fn sync_windows_bundle_dir(extract_dir: &Path, install_dir: &Path) -> Result<(),
                 continue;
             }
             let dst = dst_bin.join(name);
-            let tmp = append_suffix(&dst, ".zalux-update.tmp");
+            let tmp = append_suffix(&dst, ".zelo-update.tmp");
             let _ = fs::remove_file(&tmp);
             if let Err(e) = fs::copy(&src, &tmp) {
                 let _ = fs::remove_file(&tmp);
@@ -961,7 +991,7 @@ fn sync_windows_bundle_dir(extract_dir: &Path, install_dir: &Path) -> Result<(),
             if let Err(e) = fs::rename(&tmp, &dst) {
                 let _ = fs::remove_file(&tmp);
                 // Nếu `ffmpeg.exe` cũ đang bận chạy nhưng đã tồn tại trên đĩa, giữ nguyên bản cũ
-                // thay vì làm hỏng lượt cập nhật chính `zalux-r.exe`.
+                // thay vì làm hỏng lượt cập nhật chính `zelo.exe`.
                 if dst.is_file() {
                     continue;
                 }
@@ -969,7 +999,7 @@ fn sync_windows_bundle_dir(extract_dir: &Path, install_dir: &Path) -> Result<(),
             }
         }
     }
-    for asset in ["zalux.png", "zalux.ico"] {
+    for asset in ["zelo.png", "zelo.ico"] {
         let src = extract_dir.join(asset);
         let dst = install_dir.join(asset);
         if src.is_file() && !dst.is_file() {
@@ -995,8 +1025,8 @@ fn extract_windows_exe_from_zip(
         cmd.creation_flags(0x0800_0000);
     }
     let status = cmd
-        .env("ZALUX_UPDATE_ZIP", zip_path)
-        .env("ZALUX_UPDATE_DEST", &extract_dir)
+        .env("ZELO_UPDATE_ZIP", zip_path)
+        .env("ZELO_UPDATE_DEST", &extract_dir)
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -1009,7 +1039,7 @@ fn extract_windows_exe_from_zip(
         return Err("Giải nén gói cập nhật Windows thất bại".into());
     }
 
-    let candidate = extract_dir.join("zalux-r.exe");
+    let candidate = extract_dir.join("zelo.exe");
     let found = if candidate.exists() {
         Some(candidate)
     } else {
@@ -1020,7 +1050,7 @@ fn extract_windows_exe_from_zip(
         })
     };
     let Some(exe) = found else {
-        return Err("Không tìm thấy zalux-r.exe trong gói cập nhật".into());
+        return Err("Không tìm thấy zelo.exe trong gói cập nhật".into());
     };
     fs::copy(&exe, out_exe).map_err(|e| format!("Không thể chép tệp thực thi mới: {e}"))?;
     if let Err(err) = sync_windows_bundle_dir(&extract_dir, parent) {
@@ -1073,7 +1103,7 @@ fn apply_macos_bundle_swap_and_relaunch(
                 .map(|e| e.path())
                 .find(|p| p.extension().and_then(|x| x.to_str()) == Some("app"))
         })
-        .ok_or_else(|| "Không tìm thấy Zalux.app trong gói cập nhật".to_string())?;
+        .ok_or_else(|| "Không tìm thấy Zelo.app trong gói cập nhật".to_string())?;
 
     // Ưu tiên đổi chỗ Contents (giữ danh tính bundle); khác ổ đĩa (EXDEV) thì rơi về cách
     // rename cả bundle sang `.old` như trước. Backup chỉ xoá sau khi lên lịch mở lại xong,
@@ -1088,15 +1118,15 @@ fn apply_macos_bundle_swap_and_relaunch(
             let backup = append_suffix(bundle_path, ".old");
             let _ = fs::remove_dir_all(&backup);
             fs::rename(bundle_path, &backup)
-                .map_err(|e| format!("Không thể dự phòng Zalux.app cũ: {e}"))?;
+                .map_err(|e| format!("Không thể dự phòng Zelo.app cũ: {e}"))?;
             if let Err(err) = fs::rename(&new_bundle, bundle_path) {
                 let _ = fs::rename(&backup, bundle_path);
-                return Err(format!("Không thể thay thế Zalux.app mới: {err}"));
+                return Err(format!("Không thể thay thế Zelo.app mới: {err}"));
             }
             MacSwap::Renamed { backup }
         }
         Err(e) => {
-            return Err(format!("Không thể thay thế nội dung Zalux.app: {e}"));
+            return Err(format!("Không thể thay thế nội dung Zelo.app: {e}"));
         }
     };
 
@@ -1105,7 +1135,7 @@ fn apply_macos_bundle_swap_and_relaunch(
     let log_path = updates_cache_dir().join("mac-relaunch.log");
     const RELAUNCH_AFTER_EXIT: &str = "n=0; while kill -0 \"$1\" 2>/dev/null && [ \"$n\" -lt 150 ]; do /bin/sleep 0.2; n=$((n+1)); done; /usr/bin/open \"$2\" >>\"$3\" 2>&1 || echo \"open failed bundle=$2\" >>\"$3\"";
     match std::process::Command::new("/bin/sh")
-        .args(["-c", RELAUNCH_AFTER_EXIT, "zalux-relaunch"])
+        .args(["-c", RELAUNCH_AFTER_EXIT, "zelo-relaunch"])
         .arg(std::process::id().to_string())
         .arg(bundle_path)
         .arg(&log_path)
@@ -1131,9 +1161,9 @@ fn apply_macos_bundle_swap_and_relaunch(
             };
             let _ = fs::remove_dir_all(&extract_dir);
             match rollback {
-                Ok(()) => Err(format!("Không thể lên lịch mở lại Zalux: {err}")),
+                Ok(()) => Err(format!("Không thể lên lịch mở lại Zelo: {err}")),
                 Err(rb) => Err(format!(
-                    "Không thể lên lịch mở lại Zalux ({err}) hoặc khôi phục bản cũ ({rb})"
+                    "Không thể lên lịch mở lại Zelo ({err}) hoặc khôi phục bản cũ ({rb})"
                 )),
             }
         }
@@ -1293,9 +1323,14 @@ mod tests {
 
     #[test]
     fn windows_expand_command_uses_env_vars_not_broken_powershell_args() {
-        assert!(WINDOWS_EXPAND_ARCHIVE_CMD.contains("$env:ZALUX_UPDATE_ZIP"));
-        assert!(WINDOWS_EXPAND_ARCHIVE_CMD.contains("$env:ZALUX_UPDATE_DEST"));
+        assert!(WINDOWS_EXPAND_ARCHIVE_CMD.contains("$env:ZELO_UPDATE_ZIP"));
+        assert!(WINDOWS_EXPAND_ARCHIVE_CMD.contains("$env:ZELO_UPDATE_DEST"));
         assert!(!WINDOWS_EXPAND_ARCHIVE_CMD.contains("$args"));
+    }
+
+    #[test]
+    fn fork_updater_disabled_by_default_blocks_upstream_overwrite() {
+        assert!(!AUTO_UPDATE_CONFIGURED);
     }
 
     #[test]
@@ -1339,7 +1374,7 @@ mod tests {
     #[test]
     fn sync_windows_bundle_dir_copies_ffmpeg_tools_and_missing_assets() {
         let base = std::env::temp_dir().join(format!(
-            "zalux-updater-bundle-test-{}",
+            "zelo-updater-bundle-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -1351,7 +1386,7 @@ mod tests {
         fs::write(extract.join("bin/ffmpeg.exe"), b"fake-ffmpeg").unwrap();
         fs::write(extract.join("bin/ffprobe.exe"), b"fake-ffprobe").unwrap();
         fs::write(extract.join("bin/FFMPEG-LICENSE.txt"), b"GPL-3.0").unwrap();
-        fs::write(extract.join("zalux.png"), b"png-bytes").unwrap();
+        fs::write(extract.join("zelo.png"), b"png-bytes").unwrap();
 
         sync_windows_bundle_dir(&extract, &install).unwrap();
 
@@ -1367,7 +1402,7 @@ mod tests {
             fs::read(install.join("bin/FFMPEG-LICENSE.txt")).unwrap(),
             b"GPL-3.0"
         );
-        assert_eq!(fs::read(install.join("zalux.png")).unwrap(), b"png-bytes");
+        assert_eq!(fs::read(install.join("zelo.png")).unwrap(), b"png-bytes");
 
         let _ = fs::remove_dir_all(&base);
     }
