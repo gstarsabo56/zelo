@@ -1773,22 +1773,27 @@ impl ComposerView {
         };
 
         div()
+            .w_full()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .px(px(10.0))
+            .px(px(12.0))
             .py(px(7.0))
-            .rounded(px(10.0))
-            .bg(pal.panel2)
-            .border_1()
+            .bg(pal.surface)
+            .border_b_1()
             .border_color(pal.border)
             .child(
                 div()
-                    .w(px(3.0))
-                    .h(px(30.0))
-                    .rounded_full()
-                    .bg(pal.accent)
-                    .flex_shrink_0(),
+                    .size(px(22.0))
+                    .rounded(px(6.0))
+                    .bg(pal.accent_soft)
+                    .border_1()
+                    .border_color(pal.accent_border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon(IconKind::Reply, 12.5, pal.accent_fg)),
             )
             .child(
                 div()
@@ -1821,14 +1826,14 @@ impl ComposerView {
             .child(
                 div()
                     .id("reply-cancel")
-                    .size(px(26.0))
-                    .rounded(px(7.0))
+                    .size(px(24.0))
+                    .rounded(px(6.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.surface2))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         // Khung chính: X chỉ bỏ quote, giữ nháp. Lightbox: X bỏ luôn nháp.
@@ -1839,7 +1844,7 @@ impl ComposerView {
                         }
                         this.focus_draft(window, cx);
                     }))
-                    .child(icon(IconKind::Close, 14.0, pal.muted)),
+                    .child(icon(IconKind::Close, 13.5, pal.muted)),
             )
             .into_any_element()
     }
@@ -1968,14 +1973,14 @@ impl ComposerView {
         }
 
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .px(px(10.0))
+            .px(px(12.0))
             .py(px(8.0))
-            .rounded(px(10.0))
-            .bg(pal.panel2)
-            .border_1()
+            .bg(pal.surface)
+            .border_b_1()
             .border_color(pal.border)
             .child(
                 div()
@@ -1999,7 +2004,7 @@ impl ComposerView {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.danger)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hexa(0xf05d67, 0.14)))
+                            .hover(move |s| s.bg(pal.danger_soft))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 chat_actions::clear_pending_attachments(store_clear.clone(), cx);
@@ -3020,7 +3025,7 @@ impl ComposerView {
             .gap(px(3.0))
             .px(px(10.0))
             .py(px(5.0))
-            .bg(pal.panel2)
+            .bg(pal.surface)
             .border_b_1()
             .border_color(pal.border)
             // B / I / U / S (áp riêng lên vùng bôi đen hoặc chữ sắp gõ)
@@ -3278,15 +3283,17 @@ impl ComposerView {
         fmt_open: bool,
         snippet_active: bool,
         send_on_enter: bool,
+        can_send: bool,
         lang: Lang,
         pal: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        type ToolClickCb = Box<dyn Fn(&mut Window, &mut App)>;
         let tool_btn = |id: &'static str,
                         tooltip: &'static str,
                         kind: IconKind,
                         active: bool,
-                        on_click: Box<dyn Fn(&mut Window, &mut App)>|
+                        on_click: ToolClickCb|
          -> AnyElement {
             let bg = if active {
                 pal.accent_soft
@@ -3323,8 +3330,11 @@ impl ComposerView {
 
         let store_img = self.store.clone();
         let store_card = self.store.clone();
+        let store_send = self.store.clone();
+        let store_like = self.store.clone();
 
-        let kbd_hint = if send_on_enter {
+        let kbd_short = if send_on_enter { "Enter" } else { "Ctrl+Enter" };
+        let kbd_tip = if send_on_enter {
             t(
                 lang,
                 "Enter gửi · Shift+Enter xuống dòng",
@@ -3338,17 +3348,179 @@ impl ComposerView {
             )
         };
 
-        // Thanh công cụ khung soạn tin: Biểu cảm · Ảnh · Tệp · Chụp màn hình · Danh thiếp · Tin nhắn nhanh (/) · Định dạng Aa
-        div()
+        let divider = || {
+            div()
+                .w(px(1.0))
+                .h(px(16.0))
+                .mx(px(4.0))
+                .bg(pal.border)
+                .flex_shrink_0()
+        };
+
+        let left_cluster = div()
             .flex()
             .items_center()
             .gap(px(2.0))
-            .px(px(8.0))
-            .pt(px(5.0))
-            .pb(px(4.0))
-            .border_b_1()
-            .border_color(pal.border)
-            // 1. Nút biểu cảm gộp duy nhất (Emoji · Sticker · GIF)
+            .min_w_0()
+            // Nhóm 1: Định dạng Aa & Tin nhắn nhanh (/)
+            .child(
+                div()
+                    .id("tool-fmt-aa")
+                    .h(px(28.0))
+                    .min_w(px(28.0))
+                    .px(px(6.5))
+                    .rounded(px(7.0))
+                    .bg(if fmt_open {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(fmt_open, |el| {
+                        el.border_1().border_color(pal.accent_border)
+                    })
+                    .text_color(if fmt_open { pal.accent } else { pal.muted })
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if fmt_open {
+                            pal.accent_soft
+                        } else {
+                            pal.surface2
+                        })
+                    })
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Định dạng tin nhắn", "Format message"))
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let next = !this.store.read(cx).composer_fmt_open;
+                        if !next {
+                            this.show_symbols = false;
+                            this.store.update(cx, |s, cx| {
+                                s.composer_fmt.clear();
+                                s.rich_styles_json = None;
+                                s.composer_fmt_open = false;
+                                s.persist_composer_fmt_prefs();
+                                cx.notify();
+                            });
+                            sync_editor_decorations(
+                                &this.store.clone(),
+                                &this.draft_input.clone(),
+                                &mut this.last_emoji_spans,
+                                &this.had_editor_decorations,
+                                cx,
+                            );
+                        } else {
+                            this.store.update(cx, |s, cx| {
+                                s.composer_fmt_open = true;
+                                s.rich_styles_json = s.composer_fmt.to_zalo_styles_json(&s.draft);
+                                s.persist_composer_fmt_prefs();
+                                cx.notify();
+                            });
+                            sync_editor_decorations(
+                                &this.store.clone(),
+                                &this.draft_input.clone(),
+                                &mut this.last_emoji_spans,
+                                &this.had_editor_decorations,
+                                cx,
+                            );
+                        }
+                        this.focus_draft(window, cx);
+                    }))
+                    .child("Aa"),
+            )
+            .child(
+                div()
+                    .id("tool-snippet")
+                    .size(px(28.0))
+                    .rounded(px(7.0))
+                    .bg(if snippet_active {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(snippet_active, |el| {
+                        el.border_1().border_color(pal.accent_border)
+                    })
+                    .text_color(if snippet_active { pal.accent } else { pal.muted })
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if snippet_active {
+                            pal.accent_soft
+                        } else {
+                            pal.surface2
+                        })
+                    })
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Tin nhắn nhanh (gõ /)", "Quick snippets (type /)"))
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let cur_draft = this.store.read(cx).draft.clone();
+                        let cursor = this.draft_input.read(cx).selected_range().end;
+                        if let Some((slash_pos, end, q)) = snippet_query_at_cursor(&cur_draft, cursor) {
+                            if this.snippet_dismissed_at == Some(slash_pos) {
+                                this.snippet_dismissed_at = None;
+                                this.focus_draft(window, cx);
+                                cx.notify();
+                            } else if q.is_empty() && end == cur_draft.len() {
+                                let trimmed = cur_draft[..slash_pos]
+                                    .strip_suffix('\n')
+                                    .unwrap_or(&cur_draft[..slash_pos])
+                                    .to_string();
+                                this.snippet_dismissed_at = None;
+                                this.set_draft_and_focus(trimmed, window, cx);
+                            } else {
+                                this.snippet_dismissed_at = Some(slash_pos);
+                                cx.notify();
+                            }
+                        } else {
+                            let next = if cur_draft.is_empty() || cur_draft.ends_with('\n') {
+                                format!("{cur_draft}/")
+                            } else {
+                                format!("{cur_draft}\n/")
+                            };
+                            this.snippet_dismissed_at = None;
+                            this.set_draft_and_focus(next, window, cx);
+                        }
+                    }))
+                    .child("/"),
+            )
+            .child(divider())
+            // Nhóm 2: Hình ảnh · Tệp/Thư mục · Chụp màn hình/OCR · Danh thiếp · Sticker/Emoji
+            .child(tool_btn(
+                "tool-image",
+                t(lang, "Gửi hình ảnh", "Send images"),
+                IconKind::Image,
+                false,
+                Box::new(move |_, cx| {
+                    chat_actions::pick_image(store_img.clone(), cx);
+                }),
+            ))
+            .child(self.render_attach_button(lang, pal, cx))
+            .child(self.render_screenshot_button(lang, pal, cx))
+            .child(tool_btn(
+                "tool-contact-card",
+                t(lang, "Gửi danh thiếp", "Send contact card"),
+                IconKind::Contacts,
+                false,
+                Box::new(move |_, cx| {
+                    chat_actions::open_send_card(store_card.clone(), cx);
+                }),
+            ))
             .child(
                 div()
                     .id("tool-picker")
@@ -3418,177 +3590,110 @@ impl ComposerView {
                         15.5,
                         if picker_open { pal.accent } else { pal.muted },
                     )),
-            )
-            // 2. Gửi ảnh (chọn nhiều)
-            .child(tool_btn(
-                "tool-image",
-                t(lang, "Gửi hình ảnh", "Send images"),
-                IconKind::Image,
-                false,
-                Box::new(move |_, cx| {
-                    chat_actions::pick_image(store_img.clone(), cx);
-                }),
-            ))
-            // 3. Gửi tệp / thư mục (menu chọn)
-            .child(self.render_attach_button(lang, pal, cx))
-            // 3b. Chụp màn hình (popover 2 chế độ kèm/ẩn Zelo)
-            .child(self.render_screenshot_button(lang, pal, cx))
-            // 3c. Gửi danh thiếp
-            .child(tool_btn(
-                "tool-contact-card",
-                t(lang, "Gửi danh thiếp", "Send contact card"),
-                IconKind::Contacts,
-                false,
-                Box::new(move |_, cx| {
-                    chat_actions::open_send_card(store_card.clone(), cx);
-                }),
-            ))
-            // 3d. Tin nhắn nhanh (/) — giúp khám phá và mở bảng snippet bằng chuột lẫn bàn phím
+            );
+
+        let send_fg = if can_send {
+            gpui::hsla(0.0, 0.0, 1.0, 1.0)
+        } else {
+            pal.faint
+        };
+        let mut send_btn = div()
+            .id("composer-send-btn")
+            .h(px(28.0))
+            .px(px(11.0))
+            .rounded(px(8.0))
+            .bg(if can_send { pal.accent } else { pal.surface2 })
+            .border_1()
+            .border_color(if can_send {
+                pal.accent_border
+            } else {
+                pal.border
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(5.0))
+            .flex_shrink_0()
+            .tooltip(move |window, cx| Tooltip::new(kbd_tip).build(window, cx))
+            .child(icon(IconKind::Send, 13.5, send_fg))
             .child(
                 div()
-                    .id("tool-snippet")
-                    .size(px(28.0))
-                    .rounded(px(7.0))
-                    .bg(if snippet_active {
-                        pal.accent_soft
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(snippet_active, |el| {
-                        el.border_1().border_color(pal.accent_border)
-                    })
-                    .text_color(if snippet_active { pal.accent } else { pal.muted })
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        s.bg(if snippet_active {
-                            pal.accent_soft
-                        } else {
-                            pal.surface2
-                        })
-                    })
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Tin nhắn nhanh (gõ /)", "Quick snippets (type /)"))
-                            .build(window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        let cur_draft = this.store.read(cx).draft.clone();
-                        let cursor = this.draft_input.read(cx).selected_range().end;
-                        if let Some((slash_pos, end, q)) = snippet_query_at_cursor(&cur_draft, cursor) {
-                            if this.snippet_dismissed_at == Some(slash_pos) {
-                                this.snippet_dismissed_at = None;
-                                this.focus_draft(window, cx);
-                                cx.notify();
-                            } else if q.is_empty() && end == cur_draft.len() {
-                                let trimmed = cur_draft[..slash_pos]
-                                    .strip_suffix('\n')
-                                    .unwrap_or(&cur_draft[..slash_pos])
-                                    .to_string();
-                                this.snippet_dismissed_at = None;
-                                this.set_draft_and_focus(trimmed, window, cx);
-                            } else {
-                                this.snippet_dismissed_at = Some(slash_pos);
-                                cx.notify();
-                            }
-                        } else {
-                            let next = if cur_draft.is_empty() || cur_draft.ends_with('\n') {
-                                format!("{cur_draft}/")
-                            } else {
-                                format!("{cur_draft}\n/")
-                            };
-                            this.snippet_dismissed_at = None;
-                            this.set_draft_and_focus(next, window, cx);
-                        }
-                    }))
-                    .child("/"),
-            )
-            // 4. Định dạng tin nhắn Aa
-            .child(
-                div()
-                    .id("tool-fmt-aa")
-                    .h(px(28.0))
-                    .px(px(7.0))
-                    .rounded(px(7.0))
-                    .bg(if fmt_open {
-                        pal.accent_soft
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(fmt_open, |el| {
-                        el.border_1().border_color(pal.accent_border)
-                    })
-                    .text_color(if fmt_open { pal.accent } else { pal.muted })
                     .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        s.bg(if fmt_open {
-                            pal.accent_soft
-                        } else {
-                            pal.surface2
-                        })
+                    .font_weight(if can_send {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
                     })
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Định dạng tin nhắn", "Format message"))
-                            .build(window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        let next = !this.store.read(cx).composer_fmt_open;
-                        if !next {
-                            this.show_symbols = false;
-                            this.store.update(cx, |s, cx| {
-                                s.composer_fmt.clear();
-                                s.rich_styles_json = None;
-                                s.composer_fmt_open = false;
-                                s.persist_composer_fmt_prefs();
-                                cx.notify();
-                            });
-                            sync_editor_decorations(
-                                &this.store.clone(),
-                                &this.draft_input.clone(),
-                                &mut this.last_emoji_spans,
-                                &this.had_editor_decorations,
-                                cx,
-                            );
-                        } else {
-                            this.store.update(cx, |s, cx| {
-                                s.composer_fmt_open = true;
-                                s.rich_styles_json = s.composer_fmt.to_zalo_styles_json(&s.draft);
-                                s.persist_composer_fmt_prefs();
-                                cx.notify();
-                            });
-                            sync_editor_decorations(
-                                &this.store.clone(),
-                                &this.draft_input.clone(),
-                                &mut this.last_emoji_spans,
-                                &this.had_editor_decorations,
-                                cx,
-                            );
-                        }
-                        this.focus_draft(window, cx);
-                    }))
-                    .child("Aa"),
-            )
-            .child(div().flex_1())
+                    .text_color(send_fg)
+                    .child(t(lang, "Gửi", "Send")),
+            );
+        if can_send {
+            send_btn = send_btn
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.accent2))
+                .active(|s| s.opacity(0.88))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    chat_actions::send_text_now(store_send.clone(), cx);
+                });
+        }
+
+        let mut right_cluster = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .flex_shrink_0()
             .child(
                 div()
-                    .pr(px(4.0))
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(pal.faint)
                     .whitespace_nowrap()
-                    .child(kbd_hint),
-            )
+                    .child(kbd_short),
+            );
+
+        if !can_send {
+            right_cluster = right_cluster.child(
+                div()
+                    .id("composer-like-btn")
+                    .size(px(28.0))
+                    .rounded(px(7.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.surface3))
+                    .active(|s| s.opacity(0.84))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Gửi nhanh lượt thích", "Send quick like"))
+                            .build(window, cx)
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        chat_actions::send_quick_like(store_like.clone(), cx);
+                    })
+                    .child(icon(IconKind::Like, 14.5, pal.muted)),
+            );
+        }
+
+        right_cluster = right_cluster.child(send_btn);
+
+        div()
+            .w_full()
+            .bg(pal.surface)
+            .border_t_1()
+            .border_color(pal.border)
+            .px(px(8.0))
+            .py(px(5.5))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(left_cluster)
+            .child(right_cluster)
             .into_any_element()
     }
 }
@@ -3754,8 +3859,6 @@ impl Render for ComposerView {
         let store_paste = self.store.clone();
         let input_paste = self.draft_input.clone();
         let view_paste = cx.entity().downgrade();
-        let store_send = self.store.clone();
-        let store_like = self.store.clone();
 
         let is_focused = self.draft_input.focus_handle(cx).is_focused(window);
 
@@ -3894,17 +3997,7 @@ impl Render for ComposerView {
             ));
         }
 
-        // Thanh trả lời tin nhắn (`reply_to`).
-        if let Some(ref reply) = reply_to {
-            root = root.child(self.render_reply_bar(reply, lang, pal, cx));
-        }
-
-        // Thanh xem trước ảnh / tệp chờ gửi (`pending_attachments`).
-        if !pending_att.is_empty() {
-            root = root.child(self.render_attachments_strip(&pending_att, lang, pal, cx));
-        }
-
-        // Thẻ soạn tin nổi (anchored floating workspace card), viền mảnh 1px chuẩn xác.
+        // Thẻ soạn tin 2 tầng chuẩn Linear/Slack Pro (trên: quote/tệp/khung viết; dưới: footer toolbar + nút Gửi).
         let mut shell = div()
             .id("composer-shell")
             .w_full()
@@ -3950,18 +4043,16 @@ impl Render for ComposerView {
                     inset: false,
                 }]
             })
-            .overflow_hidden()
-            .child(self.render_action_row(
-                picker_open,
-                pick_tab,
-                fmt_open,
-                snippet_active,
-                send_on_enter,
-                lang,
-                pal,
-                cx,
-            ));
+            .overflow_hidden();
 
+        // Tầng trên: Thanh trả lời (`reply_to`), dải đính kèm (`pending_attachments`), thanh định dạng `Aa` (nếu bật)
+        // và khung soạn thảo toàn chiều rộng không bị chắn.
+        if let Some(ref reply) = reply_to {
+            shell = shell.child(self.render_reply_bar(reply, lang, pal, cx));
+        }
+        if !pending_att.is_empty() {
+            shell = shell.child(self.render_attachments_strip(&pending_att, lang, pal, cx));
+        }
         if fmt_open {
             shell = shell.child(self.render_fmt_toolbar(&draft, &fmt, lang, pal, cx));
         }
@@ -4106,71 +4197,26 @@ impl Render for ComposerView {
                 false
             });
 
-        let textarea_wrap = div().flex_1().min_w_0().px(px(2.0)).py(px(1.0)).child(ta);
+        let textarea_wrap = div()
+            .w_full()
+            .px(px(12.0))
+            .pt(px(9.0))
+            .pb(px(7.0))
+            .child(ta);
 
-        // Nút Gửi sắc nét (`pal.accent` khi có nội dung; `pal.surface2` khi khung trống).
-        let right_btn: AnyElement = if can_send {
-            div()
-                .id("composer-send-btn")
-                .size(px(32.0))
-                .rounded(px(8.0))
-                .bg(pal.accent)
-                .border_1()
-                .border_color(pal.accent_border)
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.accent2))
-                .active(|s| s.opacity(0.88))
-                .tooltip(move |window, cx| {
-                    Tooltip::new(t(lang, "Gửi tin nhắn", "Send message")).build(window, cx)
-                })
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    chat_actions::send_text_now(store_send.clone(), cx);
-                })
-                .child(icon(IconKind::Send, 15.5, pal.accent_ink))
-                .into_any_element()
-        } else {
-            div()
-                .id("composer-like-btn")
-                .size(px(32.0))
-                .rounded(px(8.0))
-                .bg(pal.surface2)
-                .border_1()
-                .border_color(pal.border)
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface3))
-                .tooltip(move |window, cx| {
-                    Tooltip::new(t(lang, "Gửi nhanh lượt thích", "Send quick like"))
-                        .build(window, cx)
-                })
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    chat_actions::send_quick_like(store_like.clone(), cx);
-                })
-                .child(icon(IconKind::Like, 15.5, pal.muted))
-                .into_any_element()
-        };
-
-        shell = shell.child(
-            div()
-                .flex()
-                .items_end()
-                .gap(px(6.0))
-                .pl(px(11.0))
-                .pr(px(7.0))
-                .pt(px(5.0))
-                .pb(px(6.0))
-                .child(textarea_wrap)
-                .child(right_btn),
-        );
+        shell = shell
+            .child(textarea_wrap)
+            .child(self.render_action_row(
+                picker_open,
+                pick_tab,
+                fmt_open,
+                snippet_active,
+                send_on_enter,
+                can_send,
+                lang,
+                pal,
+                cx,
+            ));
 
         root = root.child(shell);
 

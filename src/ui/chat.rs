@@ -36,8 +36,9 @@ use crate::app::{
 use crate::i18n::{Lang, t};
 use crate::ui::bubbles::active_upload;
 use crate::ui::common::{
-    fmt_rel_time, fmt_time, icon_btn, now_ms, presence_text, render_avatar, render_group_avatar,
-    render_inline_preview_text, render_picker_sticker_img, vertical_scrollbar,
+    avatar_squircle, fmt_rel_time, fmt_time, icon_btn, now_ms, presence_text, render_avatar,
+    render_group_avatar, render_group_avatar_squircle, render_inline_preview_text,
+    render_picker_sticker_img, vertical_scrollbar,
 };
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::rich::{ensure_greeting_stickers, extract_first_url};
@@ -1632,23 +1633,25 @@ impl ChatPaneView {
             }
         };
         let header_avatar_el = if is_group {
-            render_group_avatar(
+            render_group_avatar_squircle(
                 &self.store,
                 &avatar,
                 &title,
                 &header_member_avatars,
                 member_total,
                 avatar_sz,
+                9.0,
                 pal.bg2,
                 pal,
                 cx,
             )
         } else {
-            render_avatar(
+            avatar_squircle(
                 &self.store,
                 &avatar,
                 &title,
                 avatar_sz,
+                9.0,
                 is_online,
                 pal,
                 cx,

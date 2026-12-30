@@ -35,8 +35,9 @@ use crate::app::{
 };
 use crate::i18n::{Lang, t};
 use crate::ui::common::{
-    count_badge, fmt_rel_time, pill_badge, render_avatar, render_group_avatar,
-    render_inline_preview_text, vertical_scrollbar, vertical_scrollbar_auto,
+    avatar_squircle, count_badge, fmt_rel_time, pill_badge, render_avatar, render_group_avatar,
+    render_group_avatar_squircle, render_inline_preview_text, vertical_scrollbar,
+    vertical_scrollbar_auto,
 };
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::theme::{Palette, hex, hexa, palette};
@@ -396,6 +397,33 @@ pub fn build_sidebar_entries(
     }
 
     entries
+}
+
+/// Đếm số hội thoại đang được ghim trong danh sách hiển thị hiện tại.
+fn count_pinned_threads(entries: &[SidebarEntry]) -> usize {
+    entries
+        .iter()
+        .filter(|e| matches!(e, SidebarEntry::Thread(t) if t.pinned))
+        .count()
+}
+
+/// Trả về chỉ số hàng đầu tiên không được ghim khi có ít nhất 1 hội thoại ghim đứng trước nó.
+/// Dùng để vẽ đường ngăn hairline ngăn cách nhóm Đã ghim / Gần đây mà không phá vỡ chiều cao cố định của `uniform_list`.
+pub fn first_unpinned_thread_index(entries: &[SidebarEntry]) -> Option<usize> {
+    let mut saw_pinned = false;
+    for (idx, entry) in entries.iter().enumerate() {
+        match entry {
+            SidebarEntry::Thread(t) if t.pinned => {
+                saw_pinned = true;
+            }
+            _ => {
+                if saw_pinned {
+                    return Some(idx);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Ghim hàng Người lạ ngay dưới các hội thoại ghim thường, phía trên luồng chưa ghim (#97).
@@ -1727,89 +1755,64 @@ impl SidebarView {
             }
         } else {
             let total_unread_filter = unread_prior + unread_other;
-            let prior_active = !tab_other && !stranger_mode && !only_unread;
-            let other_active = tab_other && !stranger_mode;
-            let st_p = self.store.clone();
-            let tab_prior = div()
-                .id("side-tab-prior")
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .bg(if prior_active {
-                    pal.accent_soft
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if prior_active {
-                    pal.accent_border
-                } else {
-                    gpui::transparent_black()
-                })
-                .text_size(px(11.5))
-                .font_weight(if prior_active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if prior_active { pal.accent } else { pal.muted })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if prior_active {
-                        s
+            let prior_active = !tab_other && !stranger_mode && !only_unread && !only_groups;
+            let groups_active = only_groups && !stranger_mode;
+            let other_active = tab_other && !stranger_mode && !only_groups;
+
+            let seg_pill_style = |el: gpui::Stateful<gpui::Div>, active: bool| {
+                el.h(px(24.0))
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(5.0))
+                    .rounded(px(7.0))
+                    .bg(if active {
+                        pal.surface
                     } else {
-                        s.bg(pal.surface2).text_color(pal.text)
-                    }
-                })
+                        gpui::transparent_black()
+                    })
+                    .border_1()
+                    .border_color(if active {
+                        pal.border
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3.5))
+                    .text_size(px(11.0))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if active { pal.text } else { pal.muted })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if active {
+                            s
+                        } else {
+                            s.bg(pal.surface2).text_color(pal.text)
+                        }
+                    })
+            };
+
+            let st_p = self.store.clone();
+            let tab_prior = seg_pill_style(div().id("side-tab-prior"), prior_active)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     st_p.update(cx, |s, cx| {
                         s.side_tab = 0;
                         s.only_unread = false;
+                        s.only_groups = false;
                         s.stranger_filter = false;
                         cx.notify();
                     });
                 })
-                .child(t(lang, "Ưu tiên", "Focused"));
+                .child(div().truncate().child(t(lang, "Ưu tiên", "Focused")));
 
             let st_unread = self.store.clone();
-            let mut tab_unread = div()
-                .id("side-tab-unread")
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .bg(if only_unread {
-                    pal.accent_soft
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if only_unread {
-                    pal.accent_border
-                } else {
-                    gpui::transparent_black()
-                })
-                .text_size(px(11.5))
-                .font_weight(if only_unread {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if only_unread { pal.accent } else { pal.muted })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if only_unread {
-                        s
-                    } else {
-                        s.bg(pal.surface2).text_color(pal.text)
-                    }
-                })
+            let mut tab_unread = seg_pill_style(div().id("side-tab-unread"), only_unread)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     st_unread.update(cx, |s, cx| {
@@ -1819,19 +1822,20 @@ impl SidebarView {
                         cx.notify();
                     });
                 })
-                .child(t(lang, "Chưa đọc", "Unread"));
+                .child(div().truncate().child(t(lang, "Chưa đọc", "Unread")));
             if total_unread_filter > 0 {
                 tab_unread = tab_unread.child(
                     div()
-                        .h(px(16.0))
-                        .min_w(px(16.0))
-                        .px(px(4.5))
+                        .h(px(15.0))
+                        .min_w(px(15.0))
+                        .px(px(3.5))
                         .rounded_full()
+                        .flex_shrink_0()
                         .bg(if only_unread { pal.accent } else { pal.surface2 })
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(10.0))
+                        .text_size(px(9.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(if only_unread {
                             pal.accent_ink
@@ -1842,57 +1846,42 @@ impl SidebarView {
                 );
             }
 
+            let st_grp = self.store.clone();
+            let tab_groups = seg_pill_style(div().id("side-tab-groups"), groups_active)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    st_grp.update(cx, |s, cx| {
+                        s.only_groups = !s.only_groups;
+                        if s.only_groups {
+                            s.side_tab = 0;
+                        }
+                        s.stranger_filter = false;
+                        s.side_filter_open = false;
+                        cx.notify();
+                    });
+                })
+                .child(div().truncate().child(t(lang, "Nhóm", "Groups")));
+
             let st_o = self.store.clone();
-            let mut tab_other_btn = div()
-                .id("side-tab-other")
-                .h(px(26.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .bg(if other_active {
-                    pal.accent_soft
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if other_active {
-                    pal.accent_border
-                } else {
-                    gpui::transparent_black()
-                })
-                .text_size(px(11.5))
-                .font_weight(if other_active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if other_active { pal.accent } else { pal.muted })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if other_active {
-                        s
-                    } else {
-                        s.bg(pal.surface2).text_color(pal.text)
-                    }
-                })
+            let mut tab_other_btn = seg_pill_style(div().id("side-tab-other"), other_active)
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     st_o.update(cx, |s, cx| {
                         s.side_tab = 1;
+                        s.only_groups = false;
                         s.stranger_filter = false;
                         cx.notify();
                     });
                 })
-                .child(t(lang, "Khác", "Other"));
+                .child(div().truncate().child(t(lang, "Khác", "Other")));
             if unread_other > 0 {
                 tab_other_btn = tab_other_btn.child(
                     div()
                         .h(px(15.0))
                         .min_w(px(15.0))
-                        .px(px(4.0))
+                        .px(px(3.5))
                         .rounded_full()
+                        .flex_shrink_0()
                         .bg(pal.badge)
                         .flex()
                         .items_center()
@@ -1904,13 +1893,27 @@ impl SidebarView {
                 );
             }
 
-            let has_extra_filter = only_groups || active_label.is_some();
-            let filter_lit = filter_open || has_extra_filter;
+            let seg_tray = div()
+                .flex_1()
+                .min_w_0()
+                .bg(pal.bg)
+                .border_1()
+                .border_color(pal.border)
+                .rounded(px(9.0))
+                .p(px(2.0))
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(tab_prior)
+                .child(tab_unread)
+                .child(tab_groups)
+                .child(tab_other_btn);
+
             let active_label_obj = active_label.and_then(|lid| labels.iter().find(|l| l.id == lid));
+            let has_label_filter = active_label_obj.is_some();
+            let filter_lit = filter_open || has_label_filter;
             let (filter_btn_label, active_tint) = if let Some(lb) = active_label_obj {
                 (Some(lb.text.clone()), parse_hex_color(&lb.color, pal.accent))
-            } else if only_groups {
-                (Some(t(lang, "Nhóm", "Groups").to_string()), pal.accent)
             } else {
                 (None, pal.accent)
             };
@@ -1918,7 +1921,7 @@ impl SidebarView {
             active_bg.a = if pal.is_dark { 0.18 } else { 0.12 };
             let mut active_bd = active_tint;
             active_bd.a = 0.36;
-            let filter_fg = if has_extra_filter {
+            let filter_fg = if has_label_filter {
                 if pal.is_dark { pal.text } else { active_tint }
             } else if filter_open {
                 pal.accent
@@ -1927,9 +1930,9 @@ impl SidebarView {
             };
             let tooltip_text = if let Some(ref lbl) = filter_btn_label {
                 if lang.is_en() {
-                    format!("Filtering: {lbl} (click x to clear)")
+                    format!("Label filter: {lbl} (click x to clear)")
                 } else {
-                    format!("Đang lọc: {lbl} (bấm x để xoá lọc)")
+                    format!("Đang lọc nhãn: {lbl} (bấm x để xoá lọc)")
                 }
             } else {
                 t(lang, "Phân loại & nhãn hội thoại", "Filter & conversation labels").to_string()
@@ -1937,10 +1940,10 @@ impl SidebarView {
 
             let st_f = self.store.clone();
             let st_f_clear = self.store.clone();
-            let left_icon_slot: AnyElement = if has_extra_filter {
+            let left_icon_slot: AnyElement = if has_label_filter {
                 div()
                     .id("side-filter-quick-clear")
-                    .size(px(16.0))
+                    .size(px(15.0))
                     .rounded_full()
                     .bg(active_tint)
                     .flex()
@@ -1949,7 +1952,7 @@ impl SidebarView {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Xoá nhanh bộ lọc", "Clear active filter"))
+                        Tooltip::new(t(lang, "Xoá nhanh bộ lọc nhãn", "Clear label filter"))
                             .build(window, cx)
                     })
                     .hover(|s| s.opacity(0.82))
@@ -1957,14 +1960,12 @@ impl SidebarView {
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         st_f_clear.update(cx, |s, cx| {
-                            s.only_unread = false;
-                            s.only_groups = false;
                             s.label_filter = None;
                             s.side_filter_open = false;
                             cx.notify();
                         });
                     })
-                    .child(icon(IconKind::Close, 9.5, pal.badge_fg))
+                    .child(icon(IconKind::Close, 9.0, pal.badge_fg))
                     .into_any_element()
             } else {
                 div()
@@ -1974,7 +1975,7 @@ impl SidebarView {
                     .justify_center()
                     .flex_shrink_0()
                     .child(icon(
-                        IconKind::Filter,
+                        IconKind::Tag,
                         13.0,
                         if filter_open { pal.accent } else { pal.muted },
                     ))
@@ -1983,30 +1984,32 @@ impl SidebarView {
 
             let mut filter_btn = div()
                 .id("side-filter-toggle")
-                .h(px(26.0))
+                .h(px(28.0))
+                .min_w(px(28.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(4.0))
                 .px(px(6.0))
-                .rounded(px(7.0))
+                .rounded(px(8.0))
                 .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
-                .bg(if has_extra_filter {
+                .bg(if has_label_filter {
                     active_bg
                 } else if filter_open {
                     pal.accent_soft
                 } else {
-                    gpui::transparent_black()
+                    pal.surface2
                 })
                 .border_1()
-                .border_color(if has_extra_filter {
+                .border_color(if has_label_filter {
                     active_bd
                 } else if filter_open {
                     pal.accent_border
                 } else {
-                    gpui::transparent_black()
+                    pal.border
                 })
-                .text_size(px(11.5))
+                .text_size(px(11.0))
                 .font_weight(if filter_lit {
                     FontWeight::SEMIBOLD
                 } else {
@@ -2015,10 +2018,10 @@ impl SidebarView {
                 .text_color(filter_fg)
                 .cursor_pointer()
                 .hover(move |s| {
-                    if has_extra_filter {
+                    if has_label_filter {
                         s.opacity(0.92)
                     } else {
-                        s.bg(pal.surface2).text_color(pal.text)
+                        s.bg(pal.surface3).text_color(pal.text)
                     }
                 })
                 .on_click(move |_, _, cx| {
@@ -2031,7 +2034,7 @@ impl SidebarView {
                 .child(left_icon_slot);
 
             if let Some(lbl) = filter_btn_label {
-                filter_btn = filter_btn.max_w(px(88.0)).child(
+                filter_btn = filter_btn.max_w(px(76.0)).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -2040,47 +2043,50 @@ impl SidebarView {
                 );
             }
 
-            let mut tabs_row = div()
+            let tabs_row = div()
                 .w_full()
                 .flex()
                 .items_center()
-                .gap(px(3.0))
-                .child(tab_prior)
-                .child(tab_unread)
-                .child(tab_other_btn);
+                .gap(px(5.0))
+                .child(seg_tray)
+                .child(filter_btn);
+            head = head.child(tabs_row);
 
             if stranger_mode {
                 let st_back = self.store.clone();
-                tabs_row = tabs_row.child(
+                head = head.child(
                     div()
-                        .id("side-stranger-pill")
-                        .h(px(26.0))
+                        .w_full()
                         .flex()
                         .items_center()
-                        .gap(px(3.0))
-                        .px(px(7.0))
-                        .rounded(px(7.0))
-                        .bg(pal.amber_soft)
-                        .border_1()
-                        .border_color(pal.amber_border)
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.amber)
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            st_back.update(cx, |s, cx| {
-                                s.stranger_filter = false;
-                                cx.notify();
-                            });
-                        })
-                        .child(t(lang, "Người lạ", "Strangers"))
-                        .child("×"),
+                        .child(
+                            div()
+                                .id("side-stranger-pill")
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(8.0))
+                                .rounded(px(7.0))
+                                .bg(pal.amber_soft)
+                                .border_1()
+                                .border_color(pal.amber_border)
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.amber)
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    st_back.update(cx, |s, cx| {
+                                        s.stranger_filter = false;
+                                        cx.notify();
+                                    });
+                                })
+                                .child(t(lang, "Người lạ", "Strangers"))
+                                .child("×"),
+                        ),
                 );
             }
-
-            tabs_row = tabs_row.child(div().flex_1()).child(filter_btn);
-            head = head.child(tabs_row);
         }
 
         // --- Thân danh sách: Search Mode HOẶC danh sách hội thoại ảo hoá ---
@@ -2183,6 +2189,52 @@ impl SidebarView {
                 let mobile_pad = self.store.read(cx).mobile_layout;
                 let real_count = entries.len();
                 let item_count = real_count + usize::from(mobile_pad);
+                let pinned_count = if stranger_mode {
+                    0
+                } else {
+                    count_pinned_threads(&entries)
+                };
+                let first_unpinned_idx = if pinned_count > 0 {
+                    first_unpinned_thread_index(&entries)
+                } else {
+                    None
+                };
+
+                if pinned_count > 0 {
+                    list_col = list_col.child(
+                        div()
+                            .w_full()
+                            .flex_shrink_0()
+                            .px(px(14.0))
+                            .pt(px(6.0))
+                            .pb(px(3.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.5))
+                                    .child(icon(IconKind::Pin, 10.0, pal.faint))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.faint)
+                                            .child(t(lang, "ĐÃ GHIM", "PINNED")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.faint)
+                                    .child(pinned_count.to_string()),
+                            ),
+                    );
+                }
+
                 let entries_rc = Rc::new(entries);
                 let labels_rc = Rc::new(label_color_map);
                 let store_for_list = self.store.clone();
@@ -2201,13 +2253,13 @@ impl SidebarView {
                             let Some(entry) = entries_rc.get(idx) else {
                                 continue;
                             };
-                            match entry {
+                            let row_el = match entry {
                                 SidebarEntry::Thread(th) => {
                                     let is_active =
                                         active_for_list.as_deref() == Some(th.id.as_str());
                                     let t_labels =
                                         resolve_label_colors(&th.label_ids, &labels_rc);
-                                    out.push(render_thread_row(
+                                    render_thread_row(
                                         &store_for_list,
                                         th,
                                         is_active,
@@ -2217,23 +2269,43 @@ impl SidebarView {
                                         pal,
                                         lang,
                                         cx,
-                                    ));
+                                    )
                                 }
                                 SidebarEntry::StrangersGroup {
                                     count,
                                     unread,
                                     last_ts,
-                                } => {
-                                    out.push(render_strangers_group_row(
-                                        &store_for_list,
-                                        *count,
-                                        *unread,
-                                        *last_ts,
-                                        strangers_pinned,
-                                        pal,
-                                        lang,
-                                    ));
-                                }
+                                } => render_strangers_group_row(
+                                    &store_for_list,
+                                    *count,
+                                    *unread,
+                                    *last_ts,
+                                    strangers_pinned,
+                                    pal,
+                                    lang,
+                                ),
+                            };
+                            if first_unpinned_idx == Some(idx) {
+                                out.push(
+                                    div()
+                                        .relative()
+                                        .w_full()
+                                        .h(px(THREAD_ROW_HEIGHT_PX))
+                                        .flex_shrink_0()
+                                        .child(row_el)
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top(px(0.0))
+                                                .left(px(14.0))
+                                                .right(px(14.0))
+                                                .h(px(1.0))
+                                                .bg(pal.border),
+                                        )
+                                        .into_any_element(),
+                                );
+                            } else {
+                                out.push(row_el);
                             }
                         }
                         out
@@ -6039,8 +6111,15 @@ fn render_thread_row(
         name_row = name_row.child(
             div()
                 .flex_shrink_0()
+                .min_w(px(30.0))
+                .text_right()
                 .text_size(px(11.0))
-                .text_color(if has_unread { pal.accent } else { pal.faint })
+                .font_weight(if has_unread {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if has_unread { pal.accent_fg } else { pal.faint })
                 .child(time),
         );
     }
@@ -6226,7 +6305,7 @@ fn render_thread_row(
     }
 
     let row_bg = if active {
-        pal.accent_soft
+        pal.surface
     } else {
         gpui::transparent_black()
     };
@@ -6236,7 +6315,7 @@ fn render_thread_row(
         gpui::transparent_black()
     };
     let hover_bg = if active {
-        pal.accent_soft
+        pal.surface
     } else {
         pal.surface2
     };
@@ -6322,7 +6401,7 @@ fn render_thread_avatar(
     let core_el: AnyElement = if thread.cloud && avatar_src.is_empty() {
         div()
             .size(px(38.0))
-            .rounded_full()
+            .rounded(px(9.0))
             .bg(pal.accent)
             .flex()
             .items_center()
@@ -6330,19 +6409,20 @@ fn render_thread_avatar(
             .child(icon(IconKind::Cloud, 19.0, pal.accent_ink))
             .into_any_element()
     } else if has_group_stack {
-        render_group_avatar(
+        render_group_avatar_squircle(
             store,
             avatar_src,
             &thread.name,
             &thread.member_avatars,
             thread.member,
             38.0,
+            9.0,
             pal.bg2,
             pal,
             cx,
         )
     } else {
-        render_avatar(
+        avatar_squircle(
             store,
             avatar_src,
             if thread.oa && avatar_src.is_empty() {
@@ -6351,6 +6431,7 @@ fn render_thread_avatar(
                 &thread.name
             },
             38.0,
+            9.0,
             is_online,
             pal,
             cx,
@@ -6494,7 +6575,7 @@ fn render_strangers_group_row(
                 .child(
                     div()
                         .size(px(38.0))
-                        .rounded_full()
+                        .rounded(px(9.0))
                         .bg(pal.amber_soft)
                         .border_1()
                         .border_color(pal.amber_border)
@@ -7698,5 +7779,56 @@ mod tests {
         assert!(fold_vi_search("Anh Tú Atus").contains(&fold_vi_search("tú")));
         assert!(fold_vi_search("Anh Tú Atus").contains(&fold_vi_search("tu\u{0301}")));
         assert!(fold_vi_search("Đô La").contains(&fold_vi_search("đô")));
+    }
+
+    #[test]
+    fn first_unpinned_thread_index_detects_pinned_recent_boundary() {
+        let mut p1 = api::Thread::default();
+        p1.id = "p1".into();
+        p1.pinned = true;
+        let mut p2 = api::Thread::default();
+        p2.id = "p2".into();
+        p2.pinned = true;
+        let mut r1 = api::Thread::default();
+        r1.id = "r1".into();
+        let mut r2 = api::Thread::default();
+        r2.id = "r2".into();
+
+        assert_eq!(first_unpinned_thread_index(&[]), None);
+        assert_eq!(
+            first_unpinned_thread_index(&[
+                SidebarEntry::Thread(r1.clone()),
+                SidebarEntry::Thread(r2.clone()),
+            ]),
+            None
+        );
+        assert_eq!(
+            first_unpinned_thread_index(&[
+                SidebarEntry::Thread(p1.clone()),
+                SidebarEntry::Thread(p2.clone()),
+            ]),
+            None
+        );
+        assert_eq!(
+            first_unpinned_thread_index(&[
+                SidebarEntry::Thread(p1.clone()),
+                SidebarEntry::Thread(p2.clone()),
+                SidebarEntry::Thread(r1.clone()),
+                SidebarEntry::Thread(r2.clone()),
+            ]),
+            Some(2)
+        );
+        assert_eq!(
+            first_unpinned_thread_index(&[
+                SidebarEntry::Thread(p1),
+                SidebarEntry::StrangersGroup {
+                    count: 2,
+                    unread: 1,
+                    last_ts: 100,
+                },
+                SidebarEntry::Thread(r1),
+            ]),
+            Some(1)
+        );
     }
 }

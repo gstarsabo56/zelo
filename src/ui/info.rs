@@ -16,7 +16,7 @@ use crate::ui::zoom::{logical, px};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AsyncApp, Context, Entity, FontWeight, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Subscription, Window,
-    div, ease_out_quint, linear_color_stop, linear_gradient,
+    div, ease_out_quint, linear_color_stop, linear_gradient, point,
 };
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -29,8 +29,9 @@ use crate::app::{
 };
 use crate::i18n::{Lang, t};
 use crate::ui::common::{
-    action_btn, fmt_rel_time, fmt_size, fmt_time, modal_backdrop, pill_badge,
-    render_async_img, render_avatar, render_group_avatar, vertical_scrollbar_auto,
+    action_btn, avatar_squircle, fmt_rel_time, fmt_size, fmt_time, modal_backdrop, pill_badge,
+    presence_text, render_async_img, render_avatar, render_group_avatar,
+    render_group_avatar_squircle, vertical_scrollbar_auto,
 };
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::media as m;
@@ -336,14 +337,43 @@ fn render_checkbox(checked: bool, enabled: bool, pal: Palette) -> AnyElement {
 }
 
 // ---------------------------------------------------------------------------
-// InfoPanelView (300px right collapsible panel)
+// InfoPanelView (300px right collapsible workspace inspector — 4 focused tabs)
 // ---------------------------------------------------------------------------
+
+/// 4 thẻ chuyên biệt của bảng thông tin hội thoại bên phải (Workspace Inspector).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum InfoInspectorTab {
+    #[default]
+    Overview,
+    Media,
+    PinsTasks,
+    Manage,
+}
+
+impl InfoInspectorTab {
+    pub const ALL: [Self; 4] = [Self::Overview, Self::Media, Self::PinsTasks, Self::Manage];
+
+    pub fn all() -> &'static [Self] {
+        &Self::ALL
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Overview => t(lang, "Tổng quan", "Overview"),
+            Self::Media => t(lang, "Media", "Media"),
+            Self::PinsTasks => t(lang, "Ghim", "Pins"),
+            Self::Manage => t(lang, "Quản lý", "Manage"),
+        }
+    }
+}
 
 pub struct InfoPanelView {
     store: Entity<AppStore>,
     alias_input: Entity<InputState>,
     group_name_input: Entity<InputState>,
     archive_search_input: Entity<InputState>,
+    info_tab: InfoInspectorTab,
+    last_store_info_tab: usize,
     archive_tab: Option<usize>,
     archive_photo_limit: usize,
     archive_file_limit: usize,
@@ -353,7 +383,6 @@ pub struct InfoPanelView {
     cached_polls_tid: String,
     cached_polls_rev: u64,
     cached_polls: Vec<api::PollHistoryEntry>,
-    collapsed: HashSet<&'static str>,
     editing_name: bool,
     auto_del_ttl: i64,
     auto_del_open: bool,
@@ -391,15 +420,18 @@ impl InfoPanelView {
             s.show_info && s.active.is_some()
         };
         subs.push(cx.observe(&store, move |this, store, cx| {
-            let (is_active, cur_tid) = {
+            let (is_active, cur_tid, cur_store_tab) = {
                 let s = store.read(cx);
                 (
                     s.show_info && s.active.is_some(),
                     s.active.clone().unwrap_or_default(),
+                    s.info_tab,
                 )
             };
             if this.last_tid != cur_tid {
                 this.last_tid = cur_tid;
+                this.info_tab = InfoInspectorTab::Overview;
+                this.last_store_info_tab = 0;
                 this.archive_tab = None;
                 this.archive_photo_limit = 48;
                 this.archive_file_limit = 50;
@@ -413,6 +445,13 @@ impl InfoPanelView {
                 this.auto_del_open = false;
                 this.group_link.clear();
                 this.group_link_tid.clear();
+            }
+            if cur_store_tab != this.last_store_info_tab {
+                this.last_store_info_tab = cur_store_tab;
+                if cur_store_tab == 1 || cur_store_tab == 2 {
+                    this.info_tab = InfoInspectorTab::PinsTasks;
+                    this.archive_tab = None;
+                }
             }
             if crate::ui::common::should_notify_gated(is_active, &mut was_active) {
                 cx.notify();
@@ -466,15 +505,13 @@ impl InfoPanelView {
             }));
         }
 
-        let mut collapsed = HashSet::new();
-        collapsed.insert("reminders");
-        collapsed.insert("todos");
-
         Self {
             store,
             alias_input,
             group_name_input,
             archive_search_input,
+            info_tab: InfoInspectorTab::Overview,
+            last_store_info_tab: 0,
             archive_tab: None,
             archive_photo_limit: 48,
             archive_file_limit: 50,
@@ -484,7 +521,6 @@ impl InfoPanelView {
             cached_polls_tid: String::new(),
             cached_polls_rev: 0,
             cached_polls: Vec::new(),
-            collapsed,
             editing_name: false,
             auto_del_ttl: 0,
             auto_del_open: false,
@@ -1491,11 +1527,11 @@ impl Render for InfoPanelView {
             files_total,
             group,
             group_member_count,
+            group_preview_members,
             pinned,
             reminders,
             todos,
             todo_loading,
-            info_tab,
             poll_cache,
             saved_files,
             downloading_files,
@@ -1547,6 +1583,19 @@ impl Render for InfoPanelView {
                 s.media.files.iter().take(3).cloned().collect()
             };
             let group_member_count = s.group_info.members.len();
+            let group_preview_members: Vec<api::GroupMember> = if same_group_id(&s.group_info.id, &tid)
+            {
+                let mut preview: Vec<api::GroupMember> =
+                    s.group_info.members.iter().take(4).cloned().collect();
+                for m in &mut preview {
+                    if let Some(al) = s.alias_of(&m.uid, &m.global) {
+                        m.name = al.to_string();
+                    }
+                }
+                preview
+            } else {
+                Vec::new()
+            };
             let group = api::GroupInfo {
                 id: s.group_info.id.clone(),
                 name: s.group_info.name.clone(),
@@ -1571,11 +1620,11 @@ impl Render for InfoPanelView {
                 files_total,
                 group,
                 group_member_count,
+                group_preview_members,
                 s.pinned.clone(),
                 s.reminders.clone(),
                 s.todos.clone(),
                 s.todo_loading,
-                s.info_tab,
                 s.poll_cache.clone(),
                 s.saved_files.clone(),
                 s.downloading_files.clone(),
@@ -1642,13 +1691,13 @@ impl Render for InfoPanelView {
         };
         let can_edit_group = !group_matched || is_admin || !group.settings.block_name;
 
-        // --- Header trên cùng (58px khớp chiều cao Chat header) ---
+        // --- Header trên cùng (52px đồng bộ chiều cao Chat header) ---
         let st_close = self.store.clone();
         let top_header = div()
             .w_full()
-            .h(px(58.0))
+            .h(px(52.0))
             .flex_shrink_0()
-            .px(px(14.0))
+            .px(px(12.0))
             .border_b_1()
             .border_color(pal.border)
             .flex()
@@ -1656,7 +1705,7 @@ impl Render for InfoPanelView {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(13.5))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text)
                     .child(if is_group {
@@ -1674,17 +1723,18 @@ impl Render for InfoPanelView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.surface2))
                     .on_click(move |_, _, cx| {
                         st_close.update(cx, |s, cx| {
                             s.show_info = false;
                             cx.notify();
                         });
                     })
-                    .child(icon(IconKind::Close, 15.0, pal.muted)),
+                    .child(icon(IconKind::Close, 14.5, pal.muted)),
             );
 
-        // --- Khối nhận diện (Avatar 58px căn giữa + Tên + Đổi biệt danh / Đổi tên nhóm inline) ---
+        // --- Khối nhận diện gọn gàng (Squircle avatar 44px + Tên + Phụ đề trạng thái/vai trò + 3 nút ngang) ---
+        let is_online = !is_oa && !is_group && matches!(thread.presence.as_str(), "online" | "1");
         let hero_av: AnyElement = if is_group {
             let mavs = if group.id == tid && !group.member_avatars.is_empty() {
                 group.member_avatars.as_slice()
@@ -1692,29 +1742,31 @@ impl Render for InfoPanelView {
                 thread.member_avatars.as_slice()
             };
             let mcnt = group.total.max(thread.member);
-            render_group_avatar(
+            render_group_avatar_squircle(
                 &self.store,
                 &avatar_url,
                 &thread.name,
                 mavs,
                 mcnt,
-                58.0,
+                44.0,
+                11.0,
                 pal.bg2,
                 pal,
                 cx,
             )
         } else {
-            render_avatar(
+            avatar_squircle(
                 &self.store,
                 &avatar_url,
                 &thread.name,
-                58.0,
-                !is_oa && thread.presence == "online",
+                44.0,
+                11.0,
+                is_online,
                 pal,
                 cx,
             )
         };
-        let mut av_box = div().relative().child(hero_av);
+        let mut av_box = div().relative().flex_shrink_0().child(hero_av);
         if is_group && can_edit_group {
             let st_up = self.store.clone();
             let gid_up = tid.clone();
@@ -1724,7 +1776,7 @@ impl Render for InfoPanelView {
                     .absolute()
                     .bottom(px(-2.0))
                     .right(px(-2.0))
-                    .size(px(22.0))
+                    .size(px(19.0))
                     .rounded_full()
                     .bg(pal.accent)
                     .border_2()
@@ -1733,6 +1785,10 @@ impl Render for InfoPanelView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Đổi ảnh đại diện nhóm", "Change group avatar"))
+                            .build(window, cx)
+                    })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         social_actions::pick_and_upload_group_avatar(
@@ -1741,31 +1797,106 @@ impl Render for InfoPanelView {
                             cx,
                         );
                     })
-                    .child(icon(IconKind::Camera, 11.0, pal.accent_ink)),
+                    .child(icon(IconKind::Camera, 9.5, pal.accent_ink)),
             );
         }
 
-        let name_block: AnyElement = if self.editing_name {
-            let input_el = if is_group {
-                Input::new(&self.group_name_input).w_full()
+        let user_bio: Option<String> = if !is_group && !is_oa && !is_cloud {
+            let extra_p = ensure_person_extra(&self.store, &tid, tid == my_uid, cx);
+            extra_p
+                .detail
+                .as_ref()
+                .map(|d| d.status.trim().to_string())
+                .filter(|st| !st.is_empty())
+                .or_else(|| {
+                    self.store
+                        .read(cx)
+                        .friends
+                        .iter()
+                        .find(|f| f.uid == tid)
+                        .map(|f| f.status.trim().to_string())
+                        .filter(|st| {
+                            !st.is_empty()
+                                && !matches!(
+                                    st.to_ascii_lowercase().as_str(),
+                                    "online" | "offline" | "1" | "0"
+                                )
+                        })
+                })
+        } else {
+            None
+        };
+
+        let role_badge_text: Option<&'static str> = if is_group {
+            if is_leader {
+                Some(t(lang, "Trưởng nhóm", "Owner"))
+            } else if is_admin {
+                Some(t(lang, "Phó nhóm", "Admin"))
             } else {
-                Input::new(&self.alias_input).w_full()
+                None
+            }
+        } else {
+            None
+        };
+
+        let identity_sub: String = if is_group {
+            let base = if group_total > 0 {
+                if lang.is_en() {
+                    if group_total == 1 {
+                        "1 member".to_string()
+                    } else {
+                        format!("{group_total} members")
+                    }
+                } else {
+                    format!("{group_total} thành viên")
+                }
+            } else {
+                t(lang, "Nhóm trò chuyện", "Group chat").to_string()
+            };
+            if let Some(role) = role_badge_text {
+                format!("{base} · {role}")
+            } else {
+                base
+            }
+        } else if is_oa {
+            t(lang, "Tài khoản OA", "Official Account").to_string()
+        } else if is_cloud {
+            t(lang, "Lưu trữ cá nhân", "Personal Cloud").to_string()
+        } else if is_online {
+            t(lang, "Đang hoạt động", "Online").to_string()
+        } else {
+            let mapped = presence_text(thread.presence.as_str(), lang);
+            if !mapped.is_empty() {
+                mapped.to_string()
+            } else if let Some(ref b) = user_bio {
+                b.clone()
+            } else {
+                t(lang, "Hội thoại cá nhân", "Direct message").to_string()
+            }
+        };
+
+        let can_edit_name = (is_group && can_edit_group) || (!is_group && !is_oa && !is_cloud);
+        let identity_text: AnyElement = if self.editing_name {
+            let input_el = if is_group {
+                Input::new(&self.group_name_input).w_full().small()
+            } else {
+                Input::new(&self.alias_input).w_full().small()
             };
             let st_save = self.store.clone();
             let view_save = cx.entity().clone();
             let view_cancel = cx.entity().clone();
             div()
-                .w_full()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(5.0))
                 .child(input_el)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .gap(px(6.0))
+                        .gap(px(5.0))
                         .child(action_btn(
                             "info-name-cancel",
                             t(lang, "Huỷ", "Cancel"),
@@ -1800,344 +1931,360 @@ impl Render for InfoPanelView {
                 )
                 .into_any_element()
         } else {
-            let can_edit_name = (is_group && can_edit_group) || (!is_group && !is_oa && !is_cloud);
             let cur_name = thread.name.clone();
             let view_ed = cx.entity().clone();
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0))
-                .max_w_full()
+                .flex_col()
+                .gap(px(2.0))
                 .child(
                     div()
-                        .text_size(px(15.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.text)
-                        .truncate()
-                        .child(thread.name.clone()),
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.text)
+                                .truncate()
+                                .child(thread.name.clone()),
+                        )
+                        .when(can_edit_name, |el| {
+                            el.child(
+                                div()
+                                    .id("info-edit-name-btn")
+                                    .size(px(22.0))
+                                    .rounded(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.surface2))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(if is_group {
+                                            t(lang, "Đổi tên nhóm", "Rename group")
+                                        } else {
+                                            t(lang, "Đặt biệt danh", "Set alias")
+                                        })
+                                        .build(window, cx)
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        let nm = cur_name.clone();
+                                        view_ed.update(cx, |this, cx| {
+                                            if is_group {
+                                                this.group_name_input.update(cx, |inp, cx| {
+                                                    inp.set_value(nm.clone(), window, cx);
+                                                });
+                                                this.store.update(cx, |s, _| {
+                                                    s.group_name_draft = nm
+                                                });
+                                            } else {
+                                                this.alias_input.update(cx, |inp, cx| {
+                                                    inp.set_value(nm.clone(), window, cx);
+                                                });
+                                                this.store.update(cx, |s, _| s.alias = nm);
+                                            }
+                                            this.editing_name = true;
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(icon(IconKind::Edit, 12.0, pal.muted)),
+                            )
+                        }),
                 )
-                .when(can_edit_name, |el| {
-                    el.child(
-                        div()
-                            .id("info-edit-name-btn")
-                            .size(px(24.0))
-                            .rounded(px(6.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
-                            .on_click(move |_, window, cx| {
-                                let nm = cur_name.clone();
-                                view_ed.update(cx, |this, cx| {
-                                    if is_group {
-                                        this.group_name_input.update(cx, |inp, cx| {
-                                            inp.set_value(nm.clone(), window, cx);
-                                        });
-                                        this.store.update(cx, |s, _| s.group_name_draft = nm);
-                                    } else {
-                                        this.alias_input.update(cx, |inp, cx| {
-                                            inp.set_value(nm.clone(), window, cx);
-                                        });
-                                        this.store.update(cx, |s, _| s.alias = nm);
-                                    }
-                                    this.editing_name = true;
-                                    cx.notify();
-                                });
-                            })
-                            .child(icon(IconKind::Edit, 13.0, pal.muted)),
-                    )
-                })
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(if is_online { pal.green } else { pal.muted })
+                        .truncate()
+                        .child(identity_sub),
+                )
                 .into_any_element()
         };
 
-        let mut identity = div()
-            .w_full()
-            .px(px(14.0))
-            .pt(px(14.0))
-            .pb(px(10.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(6.0))
-            .child(av_box)
-            .child(name_block);
-
-        if is_group {
-            if group_total > 0 {
-                identity = identity.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(pal.muted)
-                        .child(format!(
-                            "{group_total} {}",
-                            t(lang, "thành viên", "members")
-                        )),
-                );
-            }
-        } else if !is_oa && !is_cloud {
-            let extra_p = ensure_person_extra(&self.store, &tid, tid == my_uid, cx);
-            let user_bio = extra_p
-                .detail
-                .as_ref()
-                .map(|d| d.status.trim().to_string())
-                .filter(|st| !st.is_empty())
-                .or_else(|| {
-                    self.store
-                        .read(cx)
-                        .friends
-                        .iter()
-                        .find(|f| f.uid == tid)
-                        .map(|f| f.status.trim().to_string())
-                        .filter(|st| {
-                            !st.is_empty()
-                                && !matches!(
-                                    st.to_ascii_lowercase().as_str(),
-                                    "online" | "offline" | "1" | "0"
-                                )
-                        })
-                });
-            if let Some(bio_txt) = user_bio {
-                identity = identity.child(
-                    div()
-                        .max_w_full()
-                        .px(px(6.0))
-                        .text_size(px(12.0))
-                        .text_color(pal.text2)
-                        .text_center()
-                        .child(bio_txt),
-                );
-            }
-        }
-
-        // --- Hàng 4 nút nhanh tròn 38px chuẩn Zalo: Tắt thông báo, Ghim, Ẩn trò chuyện, Tạo nhóm / Quản lý nhóm ---
-        let quick_btn = |id: &'static str,
-                         kind: IconKind,
-                         label: &'static str,
-                         active: bool,
-                         on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>|
+        type ClickCb = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+        // --- Thanh 3 nút ngang tinh gọn: Tìm · Tắt tiếng · Ghim ---
+        let quick_action_pill = |id: &'static str,
+                                 kind: IconKind,
+                                 label: &'static str,
+                                 active: bool,
+                                 on_click: ClickCb|
          -> AnyElement {
             div()
                 .id(id)
                 .flex_1()
-                .py(px(4.0))
-                .px(px(2.0))
-                .rounded(px(9.0))
+                .min_w_0()
+                .h(px(30.0))
+                .px(px(6.0))
+                .rounded(px(8.0))
+                .bg(if active { pal.accent_soft } else { pal.surface2 })
+                .border_1()
+                .border_color(if active {
+                    pal.accent_border
+                } else {
+                    pal.border
+                })
                 .flex()
-                .flex_col()
                 .items_center()
-                .gap(px(6.0))
+                .justify_center()
+                .gap(px(5.0))
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface2))
+                .hover(move |s| {
+                    if active {
+                        s.border_color(pal.accent)
+                    } else {
+                        s.bg(pal.surface3)
+                    }
+                })
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_click(window, cx);
                 })
+                .child(icon(
+                    kind,
+                    13.0,
+                    if active { pal.accent_fg } else { pal.text2 },
+                ))
                 .child(
                     div()
-                        .size(px(38.0))
-                        .rounded_full()
-                        .bg(if active { pal.accent_soft } else { pal.surface2 })
-                        .border_1()
-                        .border_color(if active { pal.accent } else { pal.border })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(
-                            kind,
-                            16.0,
-                            if active { pal.accent_fg } else { pal.text2 },
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .line_height(px(13.0))
-                        .text_color(if active { pal.accent_fg } else { pal.muted })
-                        .text_center()
-                        .max_w(px(68.0))
+                        .text_size(px(11.5))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active { pal.accent_fg } else { pal.text })
+                        .truncate()
                         .child(label),
                 )
                 .into_any_element()
         };
 
+        let st_search = self.store.clone();
         let st_mute = self.store.clone();
         let muted = thread.muted;
         let st_pin = self.store.clone();
         let pinned_t = thread.pinned;
-        let st_hide = self.store.clone();
-        let hidden_t = thread.hidden;
-        let tid_hide = tid.clone();
-        let name_hide = thread.name.clone();
-        let st_fourth = self.store.clone();
-        let tid_fourth = tid.clone();
 
-        let quick_row = div()
+        let identity = div()
             .w_full()
             .flex_shrink_0()
-            .px(px(10.0))
-            .pt(px(4.0))
-            .pb(px(12.0))
-            .border_b_1()
-            .border_color(pal.border)
+            .px(px(12.0))
+            .pt(px(11.0))
+            .pb(px(10.0))
             .flex()
-            .items_start()
-            .gap(px(4.0))
-            .child(quick_btn(
-                "info-q-mute",
-                if muted { IconKind::Unmute } else { IconKind::Mute },
-                if muted {
-                    t(lang, "Bật thông báo", "Unmute")
-                } else {
-                    t(lang, "Tắt thông báo", "Mute")
-                },
-                muted,
-                Box::new(move |_, cx| {
-                    social_actions::conv_now(st_mute.clone(), "mute", !muted, cx);
-                }),
-            ))
-            .child(quick_btn(
-                "info-q-pin",
-                if pinned_t {
-                    IconKind::PinOff
-                } else {
-                    IconKind::Pin
-                },
-                if pinned_t {
-                    t(lang, "Bỏ ghim", "Unpin")
-                } else {
-                    t(lang, "Ghim", "Pin")
-                },
-                pinned_t,
-                Box::new(move |_, cx| {
-                    social_actions::conv_now(st_pin.clone(), "pin", !pinned_t, cx);
-                }),
-            ))
-            .child(quick_btn(
-                "info-q-hide",
-                if hidden_t {
-                    IconKind::Eye
-                } else {
-                    IconKind::EyeOff
-                },
-                if hidden_t {
-                    t(lang, "Bỏ ẩn", "Unhide")
-                } else {
-                    t(lang, "Ẩn trò chuyện", "Hide")
-                },
-                hidden_t,
-                Box::new(move |_, cx| {
-                    if hidden_t {
-                        social_actions::unhide_conv_now(st_hide.clone(), tid_hide.clone(), cx);
-                    } else {
-                        st_hide.update(cx, |s, cx| {
-                            s.hide_conv_for = Some((tid_hide.clone(), name_hide.clone()));
-                            cx.notify();
-                        });
-                    }
-                }),
-            ))
-            .child(if is_group {
-                quick_btn(
-                    "info-q-gset",
-                    IconKind::Settings,
-                    t(lang, "Quản lý nhóm", "Manage group"),
-                    false,
-                    Box::new(move |_, cx| {
-                        social_actions::open_group_settings_popup(
-                            st_fourth.clone(),
-                            tid_fourth.clone(),
-                            cx,
-                        );
-                    }),
-                )
-            } else {
-                quick_btn(
-                    "info-q-mkgrp",
-                    IconKind::UserPlus,
-                    t(lang, "Tạo nhóm", "New group"),
-                    false,
-                    Box::new(move |_, cx| {
-                        if st_fourth.read(cx).friends.is_empty() {
-                            social_actions::load_contacts_now(st_fourth.clone(), cx);
-                        }
-                        st_fourth.update(cx, |s, cx| {
-                            s.create_group_open = true;
-                            cx.notify();
-                        });
-                    }),
-                )
-            });
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(av_box)
+                    .child(identity_text),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(quick_action_pill(
+                        "info-q-search",
+                        IconKind::Search,
+                        t(lang, "Tìm", "Search"),
+                        false,
+                        Box::new(move |_, cx| {
+                            st_search.update(cx, |s, cx| {
+                                s.close_popovers();
+                                s.chat_search_open = true;
+                                cx.notify();
+                            });
+                        }),
+                    ))
+                    .child(quick_action_pill(
+                        "info-q-mute",
+                        if muted { IconKind::Unmute } else { IconKind::Mute },
+                        if muted {
+                            t(lang, "Bật tiếng", "Unmute")
+                        } else {
+                            t(lang, "Tắt tiếng", "Mute")
+                        },
+                        muted,
+                        Box::new(move |_, cx| {
+                            social_actions::conv_now(st_mute.clone(), "mute", !muted, cx);
+                        }),
+                    ))
+                    .child(quick_action_pill(
+                        "info-q-pin",
+                        if pinned_t {
+                            IconKind::PinOff
+                        } else {
+                            IconKind::Pin
+                        },
+                        if pinned_t {
+                            t(lang, "Bỏ ghim", "Unpin")
+                        } else {
+                            t(lang, "Ghim", "Pin")
+                        },
+                        pinned_t,
+                        Box::new(move |_, cx| {
+                            social_actions::conv_now(st_pin.clone(), "pin", !pinned_t, cx);
+                        }),
+                    )),
+            );
 
-        // Mở sẵn mục Nhắc hẹn nếu `info_tab == 2` (từ phím tắt hoặc nút nhắc hẹn ở header chat).
-        if info_tab == 2 {
-            self.collapsed.remove("reminders");
-        } else if info_tab == 1 {
-            self.collapsed.remove("pinned");
+        // --- Thanh chuyển 4 thẻ Segmented Control (Tổng quan · Media · Ghim · Quản lý) ---
+        let active_tab = self.info_tab;
+        let mut tab_bar = div()
+            .mx(px(12.0))
+            .mb(px(8.0))
+            .flex_shrink_0()
+            .bg(pal.bg)
+            .border_1()
+            .border_color(pal.border)
+            .rounded(px(9.0))
+            .p(px(2.0))
+            .flex()
+            .items_center()
+            .gap(px(2.0));
+
+        for (tab_idx, tab) in InfoInspectorTab::all().iter().copied().enumerate() {
+            let is_cur = active_tab == tab;
+            let view_tab = cx.entity().clone();
+            let st_tab_todos = self.store.clone();
+            tab_bar = tab_bar.child(
+                div()
+                    .id(SharedString::from(format!("info-tab-{tab_idx}")))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(26.0))
+                    .px(px(4.0))
+                    .rounded(px(7.0))
+                    .bg(if is_cur {
+                        pal.surface
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .border_1()
+                    .border_color(if is_cur {
+                        pal.border
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .font_weight(if is_cur {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_cur { pal.text } else { pal.muted })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if is_cur {
+                            s
+                        } else {
+                            s.bg(pal.surface2).text_color(pal.text)
+                        }
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        view_tab.update(cx, |this, cx| {
+                            this.info_tab = tab;
+                            this.last_store_info_tab = 0;
+                            this.store.update(cx, |s, _| {
+                                if s.info_tab != 0 {
+                                    s.info_tab = 0;
+                                }
+                            });
+                            this.body_scroll.set_offset(point(px(0.0), px(0.0)));
+                            cx.notify();
+                        });
+                        if tab == InfoInspectorTab::PinsTasks
+                            && st_tab_todos.read(cx).todos.is_empty()
+                        {
+                            social_actions::load_todos_now(st_tab_todos.clone(), cx);
+                        }
+                    })
+                    .child(div().truncate().child(tab.label(lang))),
+            );
         }
 
-        let is_closed = |k: &'static str| self.collapsed.contains(k);
-        let make_sec_head = |key: &'static str,
-                             title: String,
-                             right_el: Option<AnyElement>,
-                             load_todos_on_open: bool,
-                             cx: &mut Context<Self>|
-         -> AnyElement {
-            let closed = self.collapsed.contains(key);
-            let view_tog = cx.entity().clone();
-            let st_td = self.store.clone();
-            div()
-                .id(SharedString::from(format!("info-sec-hd-{key}")))
+        let make_card = |title: String,
+                         count_opt: Option<usize>,
+                         right_el: Option<AnyElement>,
+                         danger_border: bool|
+         -> gpui::Div {
+            let mut hd = div()
                 .w_full()
-                .py(px(4.0))
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    let mut opened = false;
-                    view_tog.update(cx, |this, cx| {
-                        if !this.collapsed.remove(key) {
-                            this.collapsed.insert(key);
-                        } else {
-                            opened = true;
-                        }
-                        cx.notify();
-                    });
-                    if opened && load_todos_on_open {
-                        social_actions::load_todos_now(st_td.clone(), cx);
-                    }
-                })
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.text)
-                        .child(title),
-                )
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
-                        .when_some(right_el, |el, r| el.child(r))
-                        .child(icon(
-                            if closed {
-                                IconKind::ChevronRight
-                            } else {
-                                IconKind::ChevronDown
-                            },
-                            12.0,
-                            pal.muted,
-                        )),
-                )
-                .into_any_element()
+                        .gap(px(5.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if danger_border { pal.danger } else { pal.text })
+                                .truncate()
+                                .child(title),
+                        )
+                        .when_some(count_opt, |el, cnt| {
+                            el.child(
+                                div()
+                                    .h(px(16.0))
+                                    .min_w(px(18.0))
+                                    .px(px(5.0))
+                                    .rounded_full()
+                                    .bg(pal.surface2)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.muted)
+                                    .child(cnt.to_string()),
+                            )
+                        }),
+                );
+            if let Some(r) = right_el {
+                hd = hd.child(r);
+            }
+            div()
+                .w_full()
+                .p(px(10.0))
+                .rounded(px(10.0))
+                .bg(pal.surface)
+                .border_1()
+                .border_color(if danger_border {
+                    pal.danger_border
+                } else {
+                    pal.border
+                })
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(hd)
         };
 
-        // --- Thân cuộn thống nhất dạng các mục đóng/mở (accordion) ---
+        // --- Thân cuộn theo đúng thẻ đang chọn (1 trong 4 thẻ gọn gàng, sạch sẽ) ---
         let mut body = div()
             .id("info-body-scroll")
             .flex_1()
@@ -2146,52 +2293,28 @@ impl Render for InfoPanelView {
             .overflow_y_scroll()
             .track_scroll(&self.body_scroll)
             .px(px(12.0))
-            .py(px(10.0))
+            .pt(px(2.0))
+            .pb(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(12.0));
+            .gap(px(10.0));
 
-        // 1) THÀNH VIÊN NHÓM + QUẢN LÝ NHÓM + LINK THAM GIA (Group only)
-        if is_group {
-            let st_open_m = self.store.clone();
-            let st_open_s = self.store.clone();
-            let tid_s = tid.clone();
-            let st_inv = self.store.clone();
-            let view_l1 = cx.entity().clone();
-            let view_l2 = cx.entity().clone();
-            let view_l3 = cx.entity().clone();
-            let gid_l1 = tid.clone();
-            let gid_l2 = tid.clone();
-            let gid_l3 = tid.clone();
-            let st_ltog = self.store.clone();
-            let gid_ltog = tid.clone();
-            let link_enabled = group.settings.enable_link;
-            let cur_link = self.group_link.clone();
-            let st_copy = self.store.clone();
-            let copy_link = cur_link.clone();
-
-            let mut grp_sec = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .id("info-members-entry")
-                        .w_full()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(9.0))
-                        .bg(pal.surface2)
-                        .border_1()
-                        .border_color(pal.border)
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
+        match active_tab {
+            InfoInspectorTab::Overview => {
+                // 1) THÀNH VIÊN NHÓM + LINK THAM GIA (Group) HOẶC TỔNG QUAN LIÊN HỆ (1:1)
+                if is_group {
+                    let st_open_m = self.store.clone();
+                    let st_inv = self.store.clone();
+                    let see_members_btn = div()
+                        .id("info-members-see-all")
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.accent_fg)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.surface3))
+                        .hover(move |s| s.bg(pal.surface2))
                         .on_click(move |_, _, cx| {
                             st_open_m.update(cx, |s, cx| {
                                 s.group_popup_settings = false;
@@ -2200,1161 +2323,1510 @@ impl Render for InfoPanelView {
                                 cx.notify();
                             });
                         })
-                        .child(icon(IconKind::Users, 15.0, pal.accent_fg))
-                        .child(
+                        .child(t(lang, "Xem tất cả", "View all"))
+                        .into_any_element();
+
+                    let mut mem_card = make_card(
+                        t(lang, "Thành viên nhóm", "Group members").to_string(),
+                        Some(group_total.max(0) as usize),
+                        Some(see_members_btn),
+                        false,
+                    );
+
+                    if !group_preview_members.is_empty() {
+                        let mut list_box = div().w_full().flex().flex_col().gap(px(4.0));
+                        for (mi, mem) in group_preview_members.iter().enumerate() {
+                            let is_m_leader = !group.creator_id.is_empty() && mem.uid == group.creator_id;
+                            let is_m_admin = !is_m_leader
+                                && (mem.admin || group.admin_ids.iter().any(|a| a == &mem.uid));
+                            let role_lbl = if is_m_leader {
+                                Some(t(lang, "Trưởng nhóm", "Owner"))
+                            } else if is_m_admin {
+                                Some(t(lang, "Phó nhóm", "Admin"))
+                            } else {
+                                None
+                            };
+                            let st_mp = self.store.clone();
+                            let mem_uid = mem.uid.clone();
+                            list_box = list_box.child(
+                                div()
+                                    .id(SharedString::from(format!("info-ov-mem-{mi}")))
+                                    .w_full()
+                                    .px(px(6.0))
+                                    .py(px(4.5))
+                                    .rounded(px(7.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.surface2))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        social_actions::open_thread_profile(
+                                            st_mp.clone(),
+                                            mem_uid.clone(),
+                                            cx,
+                                        );
+                                    })
+                                    .child(avatar_squircle(
+                                        &self.store,
+                                        &mem.avatar,
+                                        &mem.name,
+                                        26.0,
+                                        7.0,
+                                        false,
+                                        pal,
+                                        cx,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(12.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(pal.text)
+                                            .truncate()
+                                            .child(mem.name.clone()),
+                                    )
+                                    .when_some(role_lbl, |el, r| {
+                                        el.child(
+                                            div()
+                                                .px(px(5.0))
+                                                .py(px(1.5))
+                                                .rounded(px(5.0))
+                                                .bg(pal.surface2)
+                                                .border_1()
+                                                .border_color(pal.border)
+                                                .text_size(px(10.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(pal.muted)
+                                                .flex_shrink_0()
+                                                .child(r),
+                                        )
+                                    }),
+                            );
+                        }
+                        mem_card = mem_card.child(list_box);
+                    } else {
+                        let st_open_m2 = self.store.clone();
+                        mem_card = mem_card.child(
                             div()
-                                .flex_1()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.text)
-                                .child(t(lang, "Thành viên nhóm", "Group members")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.muted)
-                                .child(group_total.to_string()),
-                        )
-                        .child(icon(IconKind::ChevronRight, 12.0, pal.muted)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .id("info-grp-invite-inline")
-                                .flex_1()
-                                .py(px(6.0))
-                                .px(px(8.0))
-                                .rounded(px(8.0))
-                                .bg(pal.accent_soft)
-                                .border_1()
-                                .border_color(pal.accent)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(5.0))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.accent_fg)
-                                .cursor_pointer()
-                                .on_click(move |_, _, cx| {
-                                    if st_inv.read(cx).friends.is_empty() {
-                                        social_actions::load_contacts_now(st_inv.clone(), cx);
-                                    }
-                                    st_inv.update(cx, |s, cx| {
-                                        s.invite_group_open = true;
-                                        cx.notify();
-                                    });
-                                })
-                                .child(icon(IconKind::UserPlus, 12.0, pal.accent_fg))
-                                .child(t(lang, "Thêm thành viên", "Add members")),
-                        )
-                        .child(
-                            div()
-                                .id("info-grp-settings-inline")
-                                .flex_1()
-                                .py(px(6.0))
-                                .px(px(8.0))
+                                .id("info-members-entry")
+                                .w_full()
+                                .px(px(9.0))
+                                .py(px(7.0))
                                 .rounded(px(8.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
                                 .flex()
                                 .items_center()
-                                .justify_center()
-                                .gap(px(5.0))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.text2)
+                                .justify_between()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(pal.surface3))
                                 .on_click(move |_, _, cx| {
-                                    social_actions::open_group_settings_popup(
-                                        st_open_s.clone(),
-                                        tid_s.clone(),
-                                        cx,
-                                    );
-                                })
-                                .child(icon(IconKind::Settings, 12.0, pal.muted))
-                                .child(t(lang, "Quản lý nhóm", "Manage group")),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("info-grp-link-toggle")
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .when(is_admin, |el| {
-                            el.cursor_pointer().on_click(move |_, _, cx| {
-                                social_actions::toggle_group_link_now(
-                                    st_ltog.clone(),
-                                    gid_ltog.clone(),
-                                    !link_enabled,
-                                    cx,
-                                );
-                            })
-                        })
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(pal.muted)
-                                .child(t(lang, "Link tham gia nhóm", "Group invite link")),
-                        )
-                        .child(render_toggle_switch(link_enabled, is_admin, pal)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(action_btn(
-                            "info-glink-view",
-                            t(lang, "Xem link", "View link"),
-                            false,
-                            false,
-                            pal,
-                            move |_, cx| {
-                                view_l1.update(cx, |this, cx| {
-                                    this.run_group_link_action(gid_l1.clone(), "detail", cx);
-                                });
-                            },
-                        ))
-                        .child(action_btn(
-                            "info-glink-new",
-                            t(lang, "Tạo mới", "Reset"),
-                            false,
-                            false,
-                            pal,
-                            move |_, cx| {
-                                view_l2.update(cx, |this, cx| {
-                                    this.run_group_link_action(gid_l2.clone(), "new", cx);
-                                });
-                            },
-                        ))
-                        .when(!cur_link.is_empty(), |el| {
-                            el.child(action_btn(
-                                "info-glink-off",
-                                t(lang, "Tắt", "Disable"),
-                                false,
-                                true,
-                                pal,
-                                move |_, cx| {
-                                    view_l3.update(cx, |this, cx| {
-                                        this.run_group_link_action(
-                                            gid_l3.clone(),
-                                            "disable",
-                                            cx,
-                                        );
-                                    });
-                                },
-                            ))
-                        }),
-                );
-
-            if !cur_link.is_empty() {
-                grp_sec = grp_sec.child(
-                    div()
-                        .p(px(7.0))
-                        .rounded(px(8.0))
-                        .bg(pal.surface2)
-                        .border_1()
-                        .border_color(pal.border)
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_size(px(11.5))
-                                .text_color(pal.accent_fg)
-                                .truncate()
-                                .child(cur_link),
-                        )
-                        .child(action_btn(
-                            "info-glink-copy",
-                            t(lang, "Sao chép", "Copy"),
-                            true,
-                            false,
-                            pal,
-                            move |_, cx| {
-                                chat_actions::copy_text(st_copy.clone(), copy_link.clone(), cx);
-                            },
-                        )),
-                );
-            }
-            body = body.child(grp_sec);
-        }
-
-        // 2) ẢNH / VIDEO (lưới 3 cột + nút "Xem tất cả" mở kho lưu trữ)
-        {
-            let mut sec_media = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(make_sec_head(
-                    "media",
-                    t(lang, "Ảnh/Video", "Photos/Videos").to_string(),
-                    None,
-                    false,
-                    cx,
-                ));
-
-            if !is_closed("media") {
-                if photos_total == 0 {
-                    sec_media = sec_media.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(
-                                lang,
-                                "Chưa có ảnh/video được chia sẻ trong hội thoại này",
-                                "No photos/videos shared in this conversation",
-                            )),
-                    );
-                } else {
-                    let view_all_ph = cx.entity().clone();
-                    sec_media = sec_media
-                        .child(self.render_photo_grid_3col(&photos, 6, pal, cx))
-                        .child(
-                            div()
-                                .id("info-see-all-ph")
-                                .w_full()
-                                .h(px(30.0))
-                                .rounded(px(7.0))
-                                .bg(pal.surface2)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.text)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(pal.surface3))
-                                .on_click(move |_, _, cx| {
-                                    view_all_ph.update(cx, |this, cx| {
-                                        this.archive_tab = Some(0);
+                                    st_open_m2.update(cx, |s, cx| {
+                                        s.group_popup_settings = false;
+                                        s.group_popup_members = true;
+                                        s.group_popup_open = true;
                                         cx.notify();
                                     });
                                 })
-                                .child(if photos_total > 6 {
-                                    format!(
-                                        "{} ({})",
-                                        t(lang, "Xem tất cả", "View all"),
-                                        photos_total
-                                    )
-                                } else {
-                                    t(lang, "Xem tất cả", "View all").to_string()
-                                }),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(icon(IconKind::Users, 14.0, pal.muted))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .text_color(pal.text)
+                                                .child(format!(
+                                                    "{group_total} {}",
+                                                    t(lang, "thành viên", "members")
+                                                )),
+                                        ),
+                                )
+                                .child(icon(IconKind::ChevronRight, 12.0, pal.muted)),
                         );
-                }
-            }
-            body = body.child(sec_media);
-        }
-
-        // 3) TỆP (FILE)
-        {
-            let mut sec_files = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(7.0))
-                .child(make_sec_head(
-                    "files",
-                    t(lang, "File", "Files").to_string(),
-                    None,
-                    false,
-                    cx,
-                ));
-
-            if !is_closed("files") {
-                if files_total == 0 {
-                    sec_files = sec_files.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(
-                                lang,
-                                "Chưa có file được chia sẻ trong hội thoại này",
-                                "No files shared in this conversation",
-                            )),
-                    );
-                } else {
-                    for (i, f) in files.iter().take(3).enumerate() {
-                        sec_files = sec_files.child(self.render_file_row(
-                            i,
-                            f,
-                            &saved_files,
-                            &downloading_files,
-                            lang,
-                            pal,
-                        ));
                     }
-                    let view_all_fi = cx.entity().clone();
-                    sec_files = sec_files.child(
+
+                    mem_card = mem_card.child(
                         div()
-                            .id("info-see-all-fi")
+                            .id("info-grp-invite-inline")
                             .w_full()
                             .h(px(30.0))
-                            .rounded(px(7.0))
+                            .px(px(10.0))
+                            .rounded(px(8.0))
                             .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
                             .flex()
                             .items_center()
                             .justify_center()
+                            .gap(px(6.0))
                             .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .cursor_pointer()
                             .hover(move |s| s.bg(pal.surface3))
+                            .on_click(move |_, _, cx| {
+                                if st_inv.read(cx).friends.is_empty() {
+                                    social_actions::load_contacts_now(st_inv.clone(), cx);
+                                }
+                                st_inv.update(cx, |s, cx| {
+                                    s.invite_group_open = true;
+                                    cx.notify();
+                                });
+                            })
+                            .child(icon(IconKind::UserPlus, 13.0, pal.text2))
+                            .child(t(lang, "Thêm thành viên", "Add members")),
+                    );
+                    body = body.child(mem_card);
+
+                    // Thẻ Link tham gia nhóm
+                    let view_l1 = cx.entity().clone();
+                    let view_l2 = cx.entity().clone();
+                    let view_l3 = cx.entity().clone();
+                    let gid_l1 = tid.clone();
+                    let gid_l2 = tid.clone();
+                    let gid_l3 = tid.clone();
+                    let st_ltog = self.store.clone();
+                    let gid_ltog = tid.clone();
+                    let link_enabled = group.settings.enable_link;
+                    let cur_link = self.group_link.clone();
+                    let st_copy = self.store.clone();
+                    let copy_link = cur_link.clone();
+
+                    let mut link_card = make_card(
+                        t(lang, "Link tham gia nhóm", "Group invite link").to_string(),
+                        None,
+                        Some(
+                            div()
+                                .id("info-grp-link-toggle")
+                                .when(is_admin, |el| {
+                                    el.cursor_pointer().on_click(move |_, _, cx| {
+                                        social_actions::toggle_group_link_now(
+                                            st_ltog.clone(),
+                                            gid_ltog.clone(),
+                                            !link_enabled,
+                                            cx,
+                                        );
+                                    })
+                                })
+                                .child(render_toggle_switch(link_enabled, is_admin, pal))
+                                .into_any_element(),
+                        ),
+                        false,
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(action_btn(
+                                "info-glink-view",
+                                t(lang, "Xem link", "View link"),
+                                false,
+                                false,
+                                pal,
+                                move |_, cx| {
+                                    view_l1.update(cx, |this, cx| {
+                                        this.run_group_link_action(gid_l1.clone(), "detail", cx);
+                                    });
+                                },
+                            ))
+                            .child(action_btn(
+                                "info-glink-new",
+                                t(lang, "Tạo mới", "Reset"),
+                                false,
+                                false,
+                                pal,
+                                move |_, cx| {
+                                    view_l2.update(cx, |this, cx| {
+                                        this.run_group_link_action(gid_l2.clone(), "new", cx);
+                                    });
+                                },
+                            ))
+                            .when(!cur_link.is_empty(), |el| {
+                                el.child(action_btn(
+                                    "info-glink-off",
+                                    t(lang, "Tắt", "Disable"),
+                                    false,
+                                    true,
+                                    pal,
+                                    move |_, cx| {
+                                        view_l3.update(cx, |this, cx| {
+                                            this.run_group_link_action(
+                                                gid_l3.clone(),
+                                                "disable",
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                ))
+                            }),
+                    );
+                    if !cur_link.is_empty() {
+                        link_card = link_card.child(
+                            div()
+                                .p(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_size(px(11.5))
+                                        .text_color(pal.accent_fg)
+                                        .truncate()
+                                        .child(cur_link),
+                                )
+                                .child(action_btn(
+                                    "info-glink-copy",
+                                    t(lang, "Sao chép", "Copy"),
+                                    true,
+                                    false,
+                                    pal,
+                                    move |_, cx| {
+                                        chat_actions::copy_text(
+                                            st_copy.clone(),
+                                            copy_link.clone(),
+                                            cx,
+                                        );
+                                    },
+                                )),
+                        );
+                    }
+                    body = body.child(link_card);
+                } else {
+                    // Tổng quan liên hệ 1:1 / OA / Cloud
+                    let mut contact_card = make_card(
+                        t(lang, "Tổng quan liên hệ", "Contact overview").to_string(),
+                        None,
+                        None,
+                        false,
+                    );
+                    if let Some(bio_txt) = user_bio {
+                        contact_card = contact_card.child(
+                            div()
+                                .w_full()
+                                .px(px(9.0))
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .text_size(px(12.0))
+                                .text_color(pal.text2)
+                                .child(bio_txt),
+                        );
+                    } else {
+                        contact_card = contact_card.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(if is_oa {
+                                    t(
+                                        lang,
+                                        "Tài khoản chính thức đã xác thực.",
+                                        "Verified Official Account.",
+                                    )
+                                } else if is_cloud {
+                                    t(
+                                        lang,
+                                        "Không gian lưu trữ tin nhắn, ảnh và tệp cá nhân của bạn.",
+                                        "Personal space for your saved messages, photos, and files.",
+                                    )
+                                } else {
+                                    t(
+                                        lang,
+                                        "Hội thoại trực tiếp 1-1.",
+                                        "Direct 1-on-1 conversation.",
+                                    )
+                                }),
+                        );
+                    }
+
+                    if !is_oa && !is_cloud {
+                        let st_prof = self.store.clone();
+                        let tid_prof = tid.clone();
+                        let st_mkgrp = self.store.clone();
+                        contact_card = contact_card.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .id("info-ov-profile")
+                                        .flex_1()
+                                        .h(px(30.0))
+                                        .px(px(8.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.surface2)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(5.0))
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pal.surface3))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            social_actions::open_thread_profile(
+                                                st_prof.clone(),
+                                                tid_prof.clone(),
+                                                cx,
+                                            );
+                                        })
+                                        .child(icon(IconKind::Contacts, 12.5, pal.text2))
+                                        .child(t(lang, "Xem hồ sơ", "Profile")),
+                                )
+                                .child(
+                                    div()
+                                        .id("info-q-mkgrp")
+                                        .flex_1()
+                                        .h(px(30.0))
+                                        .px(px(8.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.surface2)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(5.0))
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pal.surface3))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            if st_mkgrp.read(cx).friends.is_empty() {
+                                                social_actions::load_contacts_now(
+                                                    st_mkgrp.clone(),
+                                                    cx,
+                                                );
+                                            }
+                                            st_mkgrp.update(cx, |s, cx| {
+                                                s.create_group_open = true;
+                                                cx.notify();
+                                            });
+                                        })
+                                        .child(icon(IconKind::UserPlus, 12.5, pal.text2))
+                                        .child(t(lang, "Tạo nhóm", "New group")),
+                                ),
+                        );
+                    }
+                    body = body.child(contact_card);
+                }
+
+                // 2) TÓM TẮT BẢO MẬT & TIN NHẮN TỰ XÓA
+                {
+                    let view_to_manage = cx.entity().clone();
+                    let cfg_btn = div()
+                        .id("info-ov-sec-manage")
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.accent_fg)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface2))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            view_to_manage.update(cx, |this, cx| {
+                                this.info_tab = InfoInspectorTab::Manage;
+                                this.body_scroll.set_offset(point(px(0.0), px(0.0)));
+                                cx.notify();
+                            });
+                        })
+                        .child(t(lang, "Cài đặt", "Configure"))
+                        .into_any_element();
+
+                    let mut sec_sum = make_card(
+                        t(lang, "Bảo mật & Tự xóa", "Security & Auto-delete").to_string(),
+                        None,
+                        Some(cfg_btn),
+                        false,
+                    );
+                    if !is_oa && !is_cloud {
+                        sec_sum = sec_sum.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(icon(IconKind::Clock, 13.5, pal.muted))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .text_color(pal.text2)
+                                                .child(t(
+                                                    lang,
+                                                    "Tin nhắn tự xóa",
+                                                    "Disappearing",
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text)
+                                        .child(ttl_label(self.auto_del_ttl, lang)),
+                                ),
+                        );
+                    }
+                    sec_sum = sec_sum.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.0))
+                                    .child(icon(IconKind::EyeOff, 13.5, pal.muted))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(pal.text2)
+                                            .child(t(lang, "Ẩn trò chuyện", "Hidden chat")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if thread.hidden {
+                                        pal.accent_fg
+                                    } else {
+                                        pal.muted
+                                    })
+                                    .child(if thread.hidden {
+                                        t(lang, "Đang ẩn", "Hidden")
+                                    } else {
+                                        t(lang, "Đang hiện", "Visible")
+                                    }),
+                            ),
+                    );
+                    body = body.child(sec_sum);
+                }
+
+                // 3) XUẤT LỊCH SỬ CHAT (TXT / JSON / HTML)
+                {
+                    let mut pills = div().w_full().flex().items_center().gap(px(6.0));
+                    for (pill_id, fmt) in [
+                        ("info-export-txt", zalo_app::export::ExportFormat::Txt),
+                        ("info-export-json", zalo_app::export::ExportFormat::Json),
+                        ("info-export-html", zalo_app::export::ExportFormat::Html),
+                    ] {
+                        let st_exp = self.store.clone();
+                        pills = pills.child(
+                            div()
+                                .id(pill_id)
+                                .flex_1()
+                                .h(px(28.0))
+                                .rounded(px(7.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal.text)
+                                .cursor_pointer()
+                                .hover(move |s| {
+                                    s.bg(pal.accent_soft)
+                                        .border_color(pal.accent_border)
+                                        .text_color(pal.accent_fg)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    chat_actions::export_active_thread_now(
+                                        st_exp.clone(),
+                                        fmt,
+                                        cx,
+                                    );
+                                })
+                                .child(fmt.label()),
+                        );
+                    }
+                    let export_card = make_card(
+                        t(lang, "Xuất lịch sử chat", "Export chat history").to_string(),
+                        None,
+                        Some(icon(IconKind::Download, 13.5, pal.muted).into_any_element()),
+                        false,
+                    )
+                    .id("info-export-row")
+                    .child(pills);
+                    body = body.child(export_card);
+                }
+            }
+
+            InfoInspectorTab::Media => {
+                // 1) ẢNH / VIDEO (mở sẵn mặc định)
+                {
+                    let view_all_ph_hd = cx.entity().clone();
+                    let ph_right = (photos_total > 0).then(|| {
+                        div()
+                            .id("info-see-all-ph")
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.accent_fg)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface2))
+                            .on_click(move |_, _, cx| {
+                                view_all_ph_hd.update(cx, |this, cx| {
+                                    this.archive_tab = Some(0);
+                                    cx.notify();
+                                });
+                            })
+                            .child(t(lang, "Xem tất cả", "View all"))
+                            .into_any_element()
+                    });
+
+                    let mut sec_media = make_card(
+                        t(lang, "Ảnh/Video", "Photos/Videos").to_string(),
+                        Some(photos_total),
+                        ph_right,
+                        false,
+                    );
+                    if photos_total == 0 {
+                        sec_media = sec_media.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(
+                                    lang,
+                                    "Chưa có ảnh/video được chia sẻ trong hội thoại này",
+                                    "No photos/videos shared in this conversation",
+                                )),
+                        );
+                    } else {
+                        sec_media =
+                            sec_media.child(self.render_photo_grid_3col(&photos, 6, pal, cx));
+                    }
+                    body = body.child(sec_media);
+                }
+
+                // 2) TỆP (FILE) (mở sẵn mặc định)
+                {
+                    let view_all_fi = cx.entity().clone();
+                    let fi_right = (files_total > 0).then(|| {
+                        div()
+                            .id("info-see-all-fi")
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.accent_fg)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface2))
                             .on_click(move |_, _, cx| {
                                 view_all_fi.update(cx, |this, cx| {
                                     this.archive_tab = Some(1);
                                     cx.notify();
                                 });
                             })
-                            .child(if files_total > 3 {
-                                format!(
-                                    "{} ({})",
-                                    t(lang, "Xem tất cả", "View all"),
-                                    files_total
-                                )
-                            } else {
-                                t(lang, "Xem tất cả", "View all").to_string()
-                            }),
+                            .child(t(lang, "Xem tất cả", "View all"))
+                            .into_any_element()
+                    });
+
+                    let mut sec_files = make_card(
+                        t(lang, "Tệp tin", "Files").to_string(),
+                        Some(files_total),
+                        fi_right,
+                        false,
                     );
-                }
-            }
-            body = body.child(sec_files);
-        }
-
-        // 4) LINK
-        {
-            let mut sec_links = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(7.0))
-                .child(make_sec_head(
-                    "links",
-                    t(lang, "Link", "Links").to_string(),
-                    None,
-                    false,
-                    cx,
-                ));
-
-            if !is_closed("links") {
-                if all_links.is_empty() {
-                    sec_links = sec_links.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(
+                    if files_total == 0 {
+                        sec_files = sec_files.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(
+                                    lang,
+                                    "Chưa có tệp được chia sẻ trong hội thoại này",
+                                    "No files shared in this conversation",
+                                )),
+                        );
+                    } else {
+                        for (i, f) in files.iter().take(3).enumerate() {
+                            sec_files = sec_files.child(self.render_file_row(
+                                i,
+                                f,
+                                &saved_files,
+                                &downloading_files,
                                 lang,
-                                "Chưa có liên kết được chia sẻ trong hội thoại này",
-                                "No links shared in this conversation",
-                            )),
-                    );
-                } else {
-                    for (i, l) in all_links.iter().take(3).enumerate() {
-                        sec_links = sec_links.child(self.render_link_row(i, l, lang, pal, cx));
+                                pal,
+                            ));
+                        }
                     }
+                    body = body.child(sec_files);
+                }
+
+                // 3) LIÊN KẾT CHIA SẺ (mở sẵn mặc định)
+                {
                     let view_all_lk = cx.entity().clone();
-                    sec_links = sec_links.child(
+                    let lk_right = (!all_links.is_empty()).then(|| {
                         div()
                             .id("info-see-all-lk")
-                            .w_full()
-                            .h(px(30.0))
-                            .rounded(px(7.0))
-                            .bg(pal.surface2)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.text)
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.accent_fg)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
+                            .hover(move |s| s.bg(pal.surface2))
                             .on_click(move |_, _, cx| {
                                 view_all_lk.update(cx, |this, cx| {
                                     this.archive_tab = Some(2);
                                     cx.notify();
                                 });
                             })
-                            .child(if all_links.len() > 3 {
-                                format!(
-                                    "{} ({})",
-                                    t(lang, "Xem tất cả", "View all"),
-                                    all_links.len()
-                                )
-                            } else {
-                                t(lang, "Xem tất cả", "View all").to_string()
-                            }),
+                            .child(t(lang, "Xem tất cả", "View all"))
+                            .into_any_element()
+                    });
+
+                    let mut sec_links = make_card(
+                        t(lang, "Liên kết", "Links").to_string(),
+                        Some(all_links.len()),
+                        lk_right,
+                        false,
                     );
+                    if all_links.is_empty() {
+                        sec_links = sec_links.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(
+                                    lang,
+                                    "Chưa có liên kết được chia sẻ trong hội thoại này",
+                                    "No links shared in this conversation",
+                                )),
+                        );
+                    } else {
+                        for (i, l) in all_links.iter().take(3).enumerate() {
+                            sec_links =
+                                sec_links.child(self.render_link_row(i, l, lang, pal, cx));
+                        }
+                    }
+                    body = body.child(sec_links);
                 }
             }
-            body = body.child(sec_links);
-        }
 
-        // 5) TIN GHIM
-        {
-            let mut pin_sec = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(7.0))
-                .child(make_sec_head(
-                    "pinned",
-                    format!(
-                        "{} ({})",
-                        t(lang, "Tin nhắn đã ghim", "Pinned messages"),
-                        pinned.len()
-                    ),
-                    None,
-                    false,
-                    cx,
-                ));
-
-            if !is_closed("pinned") {
-                if pinned.is_empty() {
-                    pin_sec = pin_sec.child(
+            InfoInspectorTab::PinsTasks => {
+                // Thanh tạo nhanh ở đỉnh thẻ Ghim: Bình chọn (nhóm) · Nhắc hẹn · To-Do
+                {
+                    let make_create_pill = |id: &'static str,
+                                            kind: IconKind,
+                                            lbl: &'static str,
+                                            on_click: ClickCb|
+                     -> AnyElement {
                         div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(lang, "Chưa có tin nhắn ghim", "No pinned messages")),
-                    );
-                } else {
-                    for (pi, pin_it) in pinned.iter().enumerate() {
-                        let st_jump = self.store.clone();
-                        let st_ctx = self.store.clone();
-                        let st_unpin = self.store.clone();
-                        let p_jump = pin_it.clone();
-                        let p_ctx = pin_it.clone();
-                        let pin_id = pin_it.id.clone();
+                            .id(id)
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(28.0))
+                            .px(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.5))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface3))
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_click(window, cx);
+                            })
+                            .child(icon(kind, 12.0, pal.text2))
+                            .child(div().truncate().child(lbl))
+                            .into_any_element()
+                    };
 
+                    let mut quick_create_bar =
+                        div().w_full().flex().items_center().gap(px(5.0));
+                    if is_group {
+                        let st_qp = self.store.clone();
+                        quick_create_bar = quick_create_bar.child(make_create_pill(
+                            "info-quick-create-poll",
+                            IconKind::Poll,
+                            t(lang, "+ Bình chọn", "+ Poll"),
+                            Box::new(move |_, cx| {
+                                st_qp.update(cx, |s, cx| {
+                                    s.poll_prefill = None;
+                                    s.poll_modal_open = true;
+                                    cx.notify();
+                                });
+                            }),
+                        ));
+                    }
+                    let st_qr = self.store.clone();
+                    let st_qt = self.store.clone();
+                    quick_create_bar = quick_create_bar
+                        .child(make_create_pill(
+                            "info-quick-create-rem",
+                            IconKind::Clock,
+                            t(lang, "+ Nhắc hẹn", "+ Remind"),
+                            Box::new(move |_, cx| {
+                                st_qr.update(cx, |s, cx| {
+                                    s.reminder_modal_open = true;
+                                    cx.notify();
+                                });
+                            }),
+                        ))
+                        .child(make_create_pill(
+                            "info-quick-create-todo",
+                            IconKind::CheckSquare,
+                            t(lang, "+ To-Do", "+ Task"),
+                            Box::new(move |_, cx| {
+                                st_qt.update(cx, |s, cx| {
+                                    s.todo_modal_open = true;
+                                    cx.notify();
+                                });
+                            }),
+                        ));
+                    body = body.child(quick_create_bar);
+                }
+
+                // 1) TIN NHẮN ĐÃ GHIM
+                {
+                    let mut pin_sec = make_card(
+                        t(lang, "Tin nhắn đã ghim", "Pinned messages").to_string(),
+                        Some(pinned.len()),
+                        None,
+                        false,
+                    );
+                    if pinned.is_empty() {
                         pin_sec = pin_sec.child(
                             div()
-                                .id(SharedString::from(format!("info-pin-{pi}")))
-                                .w_full()
-                                .px(px(9.0))
-                                .py(px(7.0))
-                                .rounded(px(9.0))
-                                .bg(pal.surface2)
-                                .border_1()
-                                .border_color(pal.border)
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(pal.surface3))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    move |ev: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        st_ctx.update(cx, |s, cx| {
-                                            s.close_popovers();
-                                            s.side_ctx = Some(SideCtxMenu {
-                                                target: SideCtxTarget::Pinned {
-                                                    id: p_ctx.id.clone(),
-                                                    msg_id: p_ctx.msg_id.clone(),
-                                                    cli_id: p_ctx.cli_id.clone(),
-                                                    ts: p_ctx.ts,
-                                                    sender: p_ctx.sender.clone(),
-                                                    title: p_ctx.title.clone(),
-                                                },
-                                                x: logical(ev.position.x) as f64,
-                                                y: logical(ev.position.y) as f64,
-                                            });
-                                            cx.notify();
-                                        });
-                                    },
-                                )
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let url_fb = p_jump
-                                        .title
-                                        .split_whitespace()
-                                        .find(|w| {
-                                            w.starts_with("http://") || w.starts_with("https://")
-                                        })
-                                        .unwrap_or("")
-                                        .to_string();
-                                    let fb = MsgPreviewModalState {
-                                        title: t(lang, "Tin nhắn đã ghim", "Pinned message")
-                                            .to_string(),
-                                        sender: p_jump.sender.clone(),
-                                        body: p_jump.title.clone(),
-                                        url: url_fb,
-                                        ts: p_jump.ts,
-                                        hint: t(
-                                            lang,
-                                            "Tin ghim nằm trước mốc lịch sử đã đồng bộ trên máy",
-                                            "Pinned message is older than locally synced history",
-                                        )
-                                        .to_string(),
-                                        restore_item: None,
-                                    };
-                                    chat_actions::jump_to_with_preview(
-                                        st_jump.clone(),
-                                        p_jump.msg_id.clone(),
-                                        p_jump.cli_id.clone(),
-                                        p_jump.ts,
-                                        Some(fb),
-                                        cx,
-                                    );
-                                })
-                                .child(icon(IconKind::Pin, 14.0, pal.accent_fg))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .text_size(px(12.0))
-                                                .text_color(pal.text)
-                                                .truncate()
-                                                .child(pin_it.title.clone()),
-                                        )
-                                        .when(!pin_it.sender.is_empty(), |el| {
-                                            el.child(
-                                                div()
-                                                    .text_size(px(10.5))
-                                                    .text_color(pal.muted)
-                                                    .truncate()
-                                                    .child(pin_it.sender.clone()),
-                                            )
-                                        }),
-                                )
-                                .when(!pin_id.is_empty(), |el| {
-                                    el.child(
-                                        div()
-                                            .id(SharedString::from(format!("info-unpin-{pi}")))
-                                            .size(px(22.0))
-                                            .rounded(px(6.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(hexa(0xf05d67, 0.18)))
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation();
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                social_actions::unpin_msg_now(
-                                                    st_unpin.clone(),
-                                                    pin_id.clone(),
-                                                    cx,
-                                                );
-                                            })
-                                            .child(icon(IconKind::PinOff, 12.0, pal.danger)),
-                                    )
-                                }),
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(lang, "Chưa có tin nhắn ghim", "No pinned messages")),
                         );
-                    }
-                }
-            }
-            body = body.child(pin_sec);
-        }
-
-        // 6) BÌNH CHỌN (Group only) — đọc từ cache nạp nền, không bao giờ chặn luồng UI bằng SQLite.
-        if is_group {
-            let mut need_hyd = Vec::new();
-            let polls: Vec<(api::PollInfo, i64)> = self
-                .cached_polls
-                .iter()
-                .map(|e| {
-                    let p = if let Some(cached) = poll_cache.get(&e.poll.poll_id) {
-                        let mut merged = cached.clone();
-                        if merged.question.trim().is_empty() {
-                            merged.question = e.poll.question.clone();
-                        }
-                        let opt_sum: i64 = merged.options.iter().map(|o| o.votes).sum();
-                        merged.total_votes = merged.total_votes.max(opt_sum);
-                        merged
                     } else {
-                        if e.poll.poll_id > 0
-                            && (e.poll.question.trim().is_empty()
-                                || e.poll.options.is_empty()
-                                || e.poll.total_votes == 0)
-                        {
-                            need_hyd.push(e.poll.poll_id);
-                        }
-                        e.poll.clone()
-                    };
-                    (p, e.ts)
-                })
-                .collect();
+                        for (pi, pin_it) in pinned.iter().enumerate() {
+                            let st_jump = self.store.clone();
+                            let st_ctx = self.store.clone();
+                            let st_unpin = self.store.clone();
+                            let p_jump = pin_it.clone();
+                            let p_ctx = pin_it.clone();
+                            let pin_id = pin_it.id.clone();
 
-            if !need_hyd.is_empty() {
-                let hkey = format!("{tid}:{}", need_hyd.len());
-                if self.poll_hyd_key != hkey {
-                    self.poll_hyd_key = hkey;
-                    let st_hyd = self.store.clone();
-                    cx.spawn(async move |_, cx| {
-                        let fresh_list = spawn_bg(async move {
-                            let mut out = Vec::new();
-                            for pid in need_hyd.into_iter().take(12) {
-                                if let Ok(fresh) = api::poll_detail(pid).await {
-                                    out.push((pid, fresh));
-                                }
-                            }
-                            out
-                        })
-                        .await
-                        .unwrap_or_default();
-                        if !fresh_list.is_empty() {
-                            st_hyd.update(cx, |s, cx| {
-                                for (pid, p) in fresh_list {
-                                    s.poll_cache.insert(pid, p);
-                                }
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .detach();
-                }
-            }
-
-            let st_cpoll = self.store.clone();
-            let create_poll_btn = div()
-                .id("info-create-poll-btn")
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .bg(pal.accent_soft)
-                .border_1()
-                .border_color(pal.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(pal.accent_fg)
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.accent).text_color(pal.accent_ink))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    st_cpoll.update(cx, |s, cx| {
-                        s.poll_prefill = None;
-                        s.poll_modal_open = true;
-                        cx.notify();
-                    });
-                })
-                .child(t(lang, "+ Tạo", "+ New"))
-                .into_any_element();
-
-            let mut poll_sec = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(7.0))
-                .child(make_sec_head(
-                    "polls",
-                    format!("{} ({})", t(lang, "Bình chọn", "Polls"), polls.len()),
-                    Some(create_poll_btn),
-                    false,
-                    cx,
-                ));
-
-            if !is_closed("polls") {
-                if polls.is_empty() {
-                    poll_sec = poll_sec.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(
-                                lang,
-                                "Chưa có bình chọn nào trong nhóm.",
-                                "No polls in this group yet.",
-                            )),
-                    );
-                } else {
-                    for (pi, (p, p_ts)) in polls.iter().enumerate() {
-                        let st_open = self.store.clone();
-                        let st_ctx = self.store.clone();
-                        let p_click = p.clone();
-                        let p_ctx = p.clone();
-                        let ts_v = *p_ts;
-                        let votes = p
-                            .total_votes
-                            .max(p.options.iter().map(|o| o.votes).sum::<i64>());
-                        let q_disp = if p.question.trim().is_empty() {
-                            format!("{} #{}", t(lang, "Bình chọn", "Poll"), p.poll_id)
-                        } else {
-                            p.question.clone()
-                        };
-
-                        poll_sec = poll_sec.child(
-                            div()
-                                .id(SharedString::from(format!("info-poll-{pi}")))
-                                .w_full()
-                                .px(px(9.0))
-                                .py(px(7.0))
-                                .rounded(px(9.0))
-                                .bg(pal.surface2)
-                                .border_1()
-                                .border_color(pal.border)
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(pal.surface3))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    move |ev: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        st_ctx.update(cx, |s, cx| {
-                                            s.close_popovers();
-                                            s.side_ctx = Some(SideCtxMenu {
-                                                target: SideCtxTarget::Poll {
-                                                    poll: p_ctx.clone(),
-                                                    ts: ts_v,
-                                                },
-                                                x: logical(ev.position.x) as f64,
-                                                y: logical(ev.position.y) as f64,
+                            pin_sec = pin_sec.child(
+                                div()
+                                    .id(SharedString::from(format!("info-pin-{pi}")))
+                                    .w_full()
+                                    .px(px(9.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(pal.surface2)
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.surface3))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        move |ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            st_ctx.update(cx, |s, cx| {
+                                                s.close_popovers();
+                                                s.side_ctx = Some(SideCtxMenu {
+                                                    target: SideCtxTarget::Pinned {
+                                                        id: p_ctx.id.clone(),
+                                                        msg_id: p_ctx.msg_id.clone(),
+                                                        cli_id: p_ctx.cli_id.clone(),
+                                                        ts: p_ctx.ts,
+                                                        sender: p_ctx.sender.clone(),
+                                                        title: p_ctx.title.clone(),
+                                                    },
+                                                    x: logical(ev.position.x) as f64,
+                                                    y: logical(ev.position.y) as f64,
+                                                });
+                                                cx.notify();
                                             });
-                                            cx.notify();
-                                        });
-                                    },
-                                )
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    social_actions::open_poll_detail(
-                                        st_open.clone(),
-                                        api::PollModalState {
-                                            poll: p_click.clone(),
-                                            msg: api::Message::default(),
-                                            creator: String::new(),
                                         },
-                                        cx,
-                                    );
-                                })
-                                .child(icon(IconKind::Poll, 15.0, pal.accent_fg))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .child(
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        let url_fb = p_jump
+                                            .title
+                                            .split_whitespace()
+                                            .find(|w| {
+                                                w.starts_with("http://")
+                                                    || w.starts_with("https://")
+                                            })
+                                            .unwrap_or("")
+                                            .to_string();
+                                        let fb = MsgPreviewModalState {
+                                            title: t(lang, "Tin nhắn đã ghim", "Pinned message")
+                                                .to_string(),
+                                            sender: p_jump.sender.clone(),
+                                            body: p_jump.title.clone(),
+                                            url: url_fb,
+                                            ts: p_jump.ts,
+                                            hint: t(
+                                                lang,
+                                                "Tin ghim nằm trước mốc lịch sử đã đồng bộ trên máy",
+                                                "Pinned message is older than locally synced history",
+                                            )
+                                            .to_string(),
+                                            restore_item: None,
+                                        };
+                                        chat_actions::jump_to_with_preview(
+                                            st_jump.clone(),
+                                            p_jump.msg_id.clone(),
+                                            p_jump.cli_id.clone(),
+                                            p_jump.ts,
+                                            Some(fb),
+                                            cx,
+                                        );
+                                    })
+                                    .child(icon(IconKind::Pin, 13.5, pal.accent_fg))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.0))
+                                                    .text_color(pal.text)
+                                                    .truncate()
+                                                    .child(pin_it.title.clone()),
+                                            )
+                                            .when(!pin_it.sender.is_empty(), |el| {
+                                                el.child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(pal.muted)
+                                                        .truncate()
+                                                        .child(pin_it.sender.clone()),
+                                                )
+                                            }),
+                                    )
+                                    .when(!pin_id.is_empty(), |el| {
+                                        el.child(
                                             div()
-                                                .text_size(px(12.0))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(pal.text)
-                                                .truncate()
-                                                .child(q_disp),
-                                        )
-                                        .child(
-                                            div()
+                                                .id(SharedString::from(format!("info-unpin-{pi}")))
+                                                .size(px(22.0))
+                                                .rounded(px(6.0))
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(6.0))
-                                                .text_size(px(10.5))
-                                                .text_color(pal.muted)
-                                                .child(format!(
-                                                    "{votes} {}",
-                                                    t(lang, "phiếu", "votes")
-                                                ))
-                                                .when(p.closed, |el| {
-                                                    el.child(
-                                                        div()
-                                                            .text_color(pal.danger)
-                                                            .child(t(lang, "Đã khoá", "Closed")),
-                                                    )
-                                                }),
-                                        ),
-                                )
-                                .child(icon(IconKind::ChevronRight, 12.0, pal.muted)),
-                        );
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .hover(move |s| s.bg(pal.danger_soft))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    social_actions::unpin_msg_now(
+                                                        st_unpin.clone(),
+                                                        pin_id.clone(),
+                                                        cx,
+                                                    );
+                                                })
+                                                .child(icon(IconKind::PinOff, 12.0, pal.danger)),
+                                        )
+                                    }),
+                            );
+                        }
                     }
+                    body = body.child(pin_sec);
                 }
-            }
-            body = body.child(poll_sec);
-        }
 
-        // 7) NHẮC HẸN (Collapsible — đồng bộ nút `+ Tạo` mở popup riêng giống Bình chọn)
-        {
-            let st_crem = self.store.clone();
-            let create_rem_btn = div()
-                .id("info-create-rem-btn")
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .bg(pal.accent_soft)
-                .border_1()
-                .border_color(pal.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(pal.accent_fg)
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.accent).text_color(pal.accent_ink))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    st_crem.update(cx, |s, cx| {
-                        s.reminder_modal_open = true;
-                        cx.notify();
-                    });
-                })
-                .child(t(lang, "+ Tạo", "+ New"))
-                .into_any_element();
+                // 2) BÌNH CHỌN (Group only) — đọc từ cache nạp nền, không bao giờ chặn luồng UI.
+                if is_group {
+                    let mut need_hyd = Vec::new();
+                    let polls: Vec<(api::PollInfo, i64)> = self
+                        .cached_polls
+                        .iter()
+                        .map(|e| {
+                            let p = if let Some(cached) = poll_cache.get(&e.poll.poll_id) {
+                                let mut merged = cached.clone();
+                                if merged.question.trim().is_empty() {
+                                    merged.question = e.poll.question.clone();
+                                }
+                                let opt_sum: i64 = merged.options.iter().map(|o| o.votes).sum();
+                                merged.total_votes = merged.total_votes.max(opt_sum);
+                                merged
+                            } else {
+                                if e.poll.poll_id > 0
+                                    && (e.poll.question.trim().is_empty()
+                                        || e.poll.options.is_empty()
+                                        || e.poll.total_votes == 0)
+                                {
+                                    need_hyd.push(e.poll.poll_id);
+                                }
+                                e.poll.clone()
+                            };
+                            (p, e.ts)
+                        })
+                        .collect();
 
-            let mut rem_sec = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(make_sec_head(
-                    "reminders",
-                    format!(
-                        "{} ({})",
-                        t(lang, "Danh sách nhắc hẹn", "Reminders"),
-                        reminders.len()
-                    ),
-                    Some(create_rem_btn),
-                    false,
-                    cx,
-                ));
-
-            if !is_closed("reminders") {
-                if reminders.is_empty() {
-                    rem_sec = rem_sec.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(lang, "Chưa có nhắc hẹn", "No reminders yet")),
-                    );
-                } else {
-                    for (ri, r) in reminders.iter().enumerate() {
-                        let st_open = self.store.clone();
-                        let st_ctx = self.store.clone();
-                        let st_del = self.store.clone();
-                        let r_open = r.clone();
-                        let r_ctx = r.clone();
-                        let rid_del = r.id.clone();
-                        let creator_nm = thread.name.clone();
-                        let creator_ctx = thread.name.clone();
-
-                        rem_sec = rem_sec.child(
-                            div()
-                                .id(SharedString::from(format!("info-rem-{ri}")))
-                                .w_full()
-                                .px(px(9.0))
-                                .py(px(7.0))
-                                .rounded(px(9.0))
-                                .bg(pal.surface2)
-                                .border_1()
-                                .border_color(pal.border)
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(pal.surface3))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    move |ev: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        st_ctx.update(cx, |s, cx| {
-                                            s.close_popovers();
-                                            s.side_ctx = Some(SideCtxMenu {
-                                                target: SideCtxTarget::Reminder {
-                                                    id: r_ctx.id.clone(),
-                                                    title: r_ctx.title.clone(),
-                                                    ts: r_ctx.ts,
-                                                    creator: creator_ctx.clone(),
-                                                },
-                                                x: logical(ev.position.x) as f64,
-                                                y: logical(ev.position.y) as f64,
-                                            });
-                                            cx.notify();
-                                        });
-                                    },
-                                )
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    st_open.update(cx, |s, cx| {
-                                        let l = s.lang();
-                                        s.reminder_detail = Some(ReminderDetailState {
-                                            id: r_open.id.clone(),
-                                            title: r_open.title.clone(),
-                                            creator: creator_nm.clone(),
-                                            created_ts: r_open.ts,
-                                            due_text: fmt_time(r_open.ts),
-                                            due_ts: r_open.ts,
-                                            repeat_label: t(
-                                                l,
-                                                "Không lặp lại",
-                                                "Does not repeat",
-                                            )
-                                            .to_string(),
-                                        });
+                    if !need_hyd.is_empty() {
+                        let hkey = format!("{tid}:{}", need_hyd.len());
+                        if self.poll_hyd_key != hkey {
+                            self.poll_hyd_key = hkey;
+                            let st_hyd = self.store.clone();
+                            cx.spawn(async move |_, cx| {
+                                let fresh_list = spawn_bg(async move {
+                                    let mut out = Vec::new();
+                                    for pid in need_hyd.into_iter().take(12) {
+                                        if let Ok(fresh) = api::poll_detail(pid).await {
+                                            out.push((pid, fresh));
+                                        }
+                                    }
+                                    out
+                                })
+                                .await
+                                .unwrap_or_default();
+                                if !fresh_list.is_empty() {
+                                    st_hyd.update(cx, |s, cx| {
+                                        for (pid, p) in fresh_list {
+                                            s.poll_cache.insert(pid, p);
+                                        }
                                         cx.notify();
                                     });
-                                })
-                                .child(icon(IconKind::Clock, 15.0, pal.amber))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .text_size(px(12.0))
-                                                .text_color(pal.text)
-                                                .truncate()
-                                                .child(r.title.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .text_color(pal.muted)
-                                                .child(fmt_time(r.ts)),
-                                        ),
-                                )
-                                .when(!rid_del.is_empty(), |el| {
-                                    el.child(
-                                        div()
-                                            .id(SharedString::from(format!("info-rem-del-{ri}")))
-                                            .size(px(22.0))
-                                            .rounded(px(6.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(hexa(0xf05d67, 0.18)))
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation();
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                social_actions::reminder_remove_now(
-                                                    st_del.clone(),
-                                                    rid_del.clone(),
-                                                    cx,
-                                                );
-                                            })
-                                            .child(icon(IconKind::Trash, 12.0, pal.danger)),
-                                    )
-                                }),
-                        );
+                                }
+                            })
+                            .detach();
+                        }
                     }
-                }
-            }
-            body = body.child(rem_sec);
-        }
 
-        // 8) TO-DO (Giao việc — đồng bộ nút `+ Tạo` mở popup riêng giống Bình chọn & Nhắc hẹn)
-        {
-            let st_td_ref = self.store.clone();
-            let st_ctodo = self.store.clone();
-            let td_header_actions = div()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .id("info-todo-refresh")
-                        .size(px(24.0))
+                    let st_cpoll = self.store.clone();
+                    let create_poll_btn = div()
+                        .id("info-create-poll-btn")
+                        .h(px(22.0))
+                        .px(px(7.0))
                         .rounded(px(6.0))
+                        .bg(pal.surface2)
+                        .border_1()
+                        .border_color(pal.border)
                         .flex()
                         .items_center()
                         .justify_center()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text)
                         .cursor_pointer()
                         .hover(move |s| s.bg(pal.surface3))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            social_actions::load_todos_now(st_td_ref.clone(), cx);
-                        })
-                        .child(icon(IconKind::Refresh, 12.0, pal.muted)),
-                )
-                .child(
-                    div()
-                        .id("info-create-todo-btn")
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .bg(pal.accent_soft)
-                        .border_1()
-                        .border_color(pal.accent)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.accent_fg)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(pal.accent).text_color(pal.accent_ink))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            st_ctodo.update(cx, |s, cx| {
-                                s.todo_modal_open = true;
+                            st_cpoll.update(cx, |s, cx| {
+                                s.poll_prefill = None;
+                                s.poll_modal_open = true;
                                 cx.notify();
                             });
                         })
-                        .child(t(lang, "+ Tạo", "+ New")),
-                )
-                .into_any_element();
+                        .child(t(lang, "+ Tạo", "+ New"))
+                        .into_any_element();
 
-            let mut todo_sec = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(make_sec_head(
-                    "todos",
-                    format!(
-                        "{} ({})",
-                        t(lang, "Giao việc (To-Do)", "To-Do"),
-                        todos.len()
-                    ),
-                    Some(td_header_actions),
-                    true,
-                    cx,
-                ));
-
-            if !is_closed("todos") {
-                if todo_loading && todos.is_empty() {
-                    todo_sec = todo_sec.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(lang, "Đang tải công việc…", "Loading tasks…")),
+                    let mut poll_sec = make_card(
+                        t(lang, "Bình chọn", "Polls").to_string(),
+                        Some(polls.len()),
+                        Some(create_poll_btn),
+                        false,
                     );
-                } else if todos.is_empty() {
-                    todo_sec = todo_sec.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(pal.muted)
-                            .child(t(lang, "Chưa có công việc nào", "No tasks yet")),
-                    );
-                } else {
-                    for (ti, td) in todos.iter().take(20).enumerate() {
-                        let st_tog = self.store.clone();
-                        let st_del = self.store.clone();
-                        let td_id = td.id.clone();
-                        let td_del_id = td.id.clone();
-                        let done = td.done;
-
-                        todo_sec = todo_sec.child(
+                    if polls.is_empty() {
+                        poll_sec = poll_sec.child(
                             div()
-                                .id(SharedString::from(format!("info-td-{ti}")))
-                                .w_full()
-                                .px(px(8.0))
-                                .py(px(7.0))
-                                .rounded(px(9.0))
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(
+                                    lang,
+                                    "Chưa có bình chọn nào trong nhóm.",
+                                    "No polls in this group yet.",
+                                )),
+                        );
+                    } else {
+                        for (pi, (p, p_ts)) in polls.iter().enumerate() {
+                            let st_open = self.store.clone();
+                            let st_ctx = self.store.clone();
+                            let p_click = p.clone();
+                            let p_ctx = p.clone();
+                            let ts_v = *p_ts;
+                            let votes = p
+                                .total_votes
+                                .max(p.options.iter().map(|o| o.votes).sum::<i64>());
+                            let q_disp = if p.question.trim().is_empty() {
+                                format!("{} #{}", t(lang, "Bình chọn", "Poll"), p.poll_id)
+                            } else {
+                                p.question.clone()
+                            };
+
+                            poll_sec = poll_sec.child(
+                                div()
+                                    .id(SharedString::from(format!("info-poll-{pi}")))
+                                    .w_full()
+                                    .px(px(9.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(pal.surface2)
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.surface3))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        move |ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            st_ctx.update(cx, |s, cx| {
+                                                s.close_popovers();
+                                                s.side_ctx = Some(SideCtxMenu {
+                                                    target: SideCtxTarget::Poll {
+                                                        poll: p_ctx.clone(),
+                                                        ts: ts_v,
+                                                    },
+                                                    x: logical(ev.position.x) as f64,
+                                                    y: logical(ev.position.y) as f64,
+                                                });
+                                                cx.notify();
+                                            });
+                                        },
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        social_actions::open_poll_detail(
+                                            st_open.clone(),
+                                            api::PollModalState {
+                                                poll: p_click.clone(),
+                                                msg: api::Message::default(),
+                                                creator: String::new(),
+                                            },
+                                            cx,
+                                        );
+                                    })
+                                    .child(icon(IconKind::Poll, 14.5, pal.accent_fg))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(pal.text)
+                                                    .truncate()
+                                                    .child(q_disp),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(6.0))
+                                                    .text_size(px(10.5))
+                                                    .text_color(pal.muted)
+                                                    .child(format!(
+                                                        "{votes} {}",
+                                                        t(lang, "phiếu", "votes")
+                                                    ))
+                                                    .when(p.closed, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .text_color(pal.danger)
+                                                                .child(t(lang, "Đã khoá", "Closed")),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                    .child(icon(IconKind::ChevronRight, 12.0, pal.muted)),
+                            );
+                        }
+                    }
+                    body = body.child(poll_sec);
+                }
+
+                // 3) NHẮC HẸN
+                {
+                    let st_crem = self.store.clone();
+                    let create_rem_btn = div()
+                        .id("info-create-rem-btn")
+                        .h(px(22.0))
+                        .px(px(7.0))
+                        .rounded(px(6.0))
+                        .bg(pal.surface2)
+                        .border_1()
+                        .border_color(pal.border)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface3))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            st_crem.update(cx, |s, cx| {
+                                s.reminder_modal_open = true;
+                                cx.notify();
+                            });
+                        })
+                        .child(t(lang, "+ Tạo", "+ New"))
+                        .into_any_element();
+
+                    let mut rem_sec = make_card(
+                        t(lang, "Nhắc hẹn", "Reminders").to_string(),
+                        Some(reminders.len()),
+                        Some(create_rem_btn),
+                        false,
+                    );
+                    if reminders.is_empty() {
+                        rem_sec = rem_sec.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(lang, "Chưa có nhắc hẹn", "No reminders yet")),
+                        );
+                    } else {
+                        for (ri, r) in reminders.iter().enumerate() {
+                            let st_open = self.store.clone();
+                            let st_ctx = self.store.clone();
+                            let st_del = self.store.clone();
+                            let r_open = r.clone();
+                            let r_ctx = r.clone();
+                            let rid_del = r.id.clone();
+                            let creator_nm = thread.name.clone();
+                            let creator_ctx = thread.name.clone();
+
+                            rem_sec = rem_sec.child(
+                                div()
+                                    .id(SharedString::from(format!("info-rem-{ri}")))
+                                    .w_full()
+                                    .px(px(9.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(pal.surface2)
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pal.surface3))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        move |ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            st_ctx.update(cx, |s, cx| {
+                                                s.close_popovers();
+                                                s.side_ctx = Some(SideCtxMenu {
+                                                    target: SideCtxTarget::Reminder {
+                                                        id: r_ctx.id.clone(),
+                                                        title: r_ctx.title.clone(),
+                                                        ts: r_ctx.ts,
+                                                        creator: creator_ctx.clone(),
+                                                    },
+                                                    x: logical(ev.position.x) as f64,
+                                                    y: logical(ev.position.y) as f64,
+                                                });
+                                                cx.notify();
+                                            });
+                                        },
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        st_open.update(cx, |s, cx| {
+                                            let l = s.lang();
+                                            s.reminder_detail = Some(ReminderDetailState {
+                                                id: r_open.id.clone(),
+                                                title: r_open.title.clone(),
+                                                creator: creator_nm.clone(),
+                                                created_ts: r_open.ts,
+                                                due_text: fmt_time(r_open.ts),
+                                                due_ts: r_open.ts,
+                                                repeat_label: t(
+                                                    l,
+                                                    "Không lặp lại",
+                                                    "Does not repeat",
+                                                )
+                                                .to_string(),
+                                            });
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(icon(IconKind::Clock, 14.5, pal.amber))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.0))
+                                                    .text_color(pal.text)
+                                                    .truncate()
+                                                    .child(r.title.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(pal.muted)
+                                                    .child(fmt_time(r.ts)),
+                                            ),
+                                    )
+                                    .when(!rid_del.is_empty(), |el| {
+                                        el.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "info-rem-del-{ri}"
+                                                )))
+                                                .size(px(22.0))
+                                                .rounded(px(6.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .hover(move |s| s.bg(pal.danger_soft))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    social_actions::reminder_remove_now(
+                                                        st_del.clone(),
+                                                        rid_del.clone(),
+                                                        cx,
+                                                    );
+                                                })
+                                                .child(icon(IconKind::Trash, 12.0, pal.danger)),
+                                        )
+                                    }),
+                            );
+                        }
+                    }
+                    body = body.child(rem_sec);
+                }
+
+                // 4) TO-DO (GIAO VIỆC CỤC BỘ)
+                {
+                    let st_td_ref = self.store.clone();
+                    let st_ctodo = self.store.clone();
+                    let td_header_actions = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .id("info-todo-refresh")
+                                .size(px(22.0))
+                                .rounded(px(6.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.surface2))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    social_actions::load_todos_now(st_td_ref.clone(), cx);
+                                })
+                                .child(icon(IconKind::Refresh, 11.5, pal.muted)),
+                        )
+                        .child(
+                            div()
+                                .id("info-create-todo-btn")
+                                .h(px(22.0))
+                                .px(px(7.0))
+                                .rounded(px(6.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .justify_center()
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(pal.text)
                                 .cursor_pointer()
+                                .hover(move |s| s.bg(pal.surface3))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, _, cx| {
-                                    social_actions::todo_toggle_now(
-                                        st_tog.clone(),
-                                        td_id.clone(),
-                                        !done,
-                                        cx,
-                                    );
+                                    cx.stop_propagation();
+                                    st_ctodo.update(cx, |s, cx| {
+                                        s.todo_modal_open = true;
+                                        cx.notify();
+                                    });
                                 })
-                                .child(render_checkbox(done, true, pal))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_size(px(12.0))
-                                        .text_color(if done { pal.muted } else { pal.text })
-                                        .when(done, |el| el.line_through())
-                                        .truncate()
-                                        .child(td.content.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("info-td-del-{ti}")))
-                                        .size(px(22.0))
-                                        .rounded(px(6.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(hexa(0xf05d67, 0.18)))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            social_actions::todo_delete_now(
-                                                st_del.clone(),
-                                                td_del_id.clone(),
-                                                cx,
-                                            );
-                                        })
-                                        .child(icon(IconKind::Trash, 12.0, pal.danger)),
-                                ),
+                                .child(t(lang, "+ Tạo", "+ New")),
+                        )
+                        .into_any_element();
+
+                    let mut todo_sec = make_card(
+                        t(lang, "Giao việc (To-Do)", "To-Do").to_string(),
+                        Some(todos.len()),
+                        Some(td_header_actions),
+                        false,
+                    );
+                    if todo_loading && todos.is_empty() {
+                        todo_sec = todo_sec.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(lang, "Đang tải công việc…", "Loading tasks…")),
                         );
+                    } else if todos.is_empty() {
+                        todo_sec = todo_sec.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .child(t(lang, "Chưa có công việc nào", "No tasks yet")),
+                        );
+                    } else {
+                        for (ti, td) in todos.iter().take(20).enumerate() {
+                            let st_tog = self.store.clone();
+                            let st_del = self.store.clone();
+                            let td_id = td.id.clone();
+                            let td_del_id = td.id.clone();
+                            let done = td.done;
+
+                            todo_sec = todo_sec.child(
+                                div()
+                                    .id(SharedString::from(format!("info-td-{ti}")))
+                                    .w_full()
+                                    .px(px(8.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(pal.surface2)
+                                    .border_1()
+                                    .border_color(pal.border)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        social_actions::todo_toggle_now(
+                                            st_tog.clone(),
+                                            td_id.clone(),
+                                            !done,
+                                            cx,
+                                        );
+                                    })
+                                    .child(render_checkbox(done, true, pal))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .text_size(px(12.0))
+                                            .text_color(if done { pal.muted } else { pal.text })
+                                            .when(done, |el| el.line_through())
+                                            .truncate()
+                                            .child(td.content.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("info-td-del-{ti}")))
+                                            .size(px(22.0))
+                                            .rounded(px(6.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(pal.danger_soft))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                social_actions::todo_delete_now(
+                                                    st_del.clone(),
+                                                    td_del_id.clone(),
+                                                    cx,
+                                                );
+                                            })
+                                            .child(icon(IconKind::Trash, 12.0, pal.danger)),
+                                    ),
+                            );
+                        }
                     }
+                    body = body.child(todo_sec);
                 }
             }
-            body = body.child(todo_sec);
-        }
 
-        // 9) THIẾT LẬP BẢO MẬT (Tin nhắn tự xoá + Ẩn trò chuyện)
-        {
-            let mut sec_security = div()
-                .pb(px(10.0))
-                .border_b_1()
-                .border_color(pal.border)
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(make_sec_head(
-                    "security",
-                    t(lang, "Thiết lập bảo mật", "Security settings").to_string(),
-                    None,
-                    false,
-                    cx,
-                ));
+            InfoInspectorTab::Manage => {
+                // 1) QUẢN LÝ NHÓM (dành cho nhóm / quản trị viên)
+                if is_group {
+                    let st_open_s = self.store.clone();
+                    let tid_s = tid.clone();
+                    let st_open_m = self.store.clone();
+                    let role_pill = div()
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(5.0))
+                        .bg(pal.surface2)
+                        .border_1()
+                        .border_color(pal.border)
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.muted)
+                        .child(role_badge_text.unwrap_or_else(|| t(lang, "Thành viên", "Member")))
+                        .into_any_element();
 
-            if !is_closed("security") {
-                if !is_oa && !is_cloud {
-                    let cur_ttl = self.auto_del_ttl;
-                    let ttl_open = self.auto_del_open;
-                    let view_ttl = cx.entity().clone();
-                    sec_security = sec_security.child(
+                    let grp_mgr_card = make_card(
+                        t(lang, "Quản lý nhóm", "Group management").to_string(),
+                        None,
+                        Some(role_pill),
+                        false,
+                    )
+                    .child(
                         div()
-                            .id("info-ttl-row")
+                            .id("info-grp-settings-inline")
+                            .w_full()
                             .px(px(9.0))
                             .py(px(8.0))
-                            .rounded(px(9.0))
+                            .rounded(px(8.0))
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.border)
@@ -3364,8 +3836,77 @@ impl Render for InfoPanelView {
                             .cursor_pointer()
                             .hover(move |s| s.bg(pal.surface3))
                             .on_click(move |_, _, cx| {
-                                view_ttl.update(cx, |this, cx| {
-                                    this.auto_del_open = !this.auto_del_open;
+                                cx.stop_propagation();
+                                social_actions::open_group_settings_popup(
+                                    st_open_s.clone(),
+                                    tid_s.clone(),
+                                    cx,
+                                );
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(icon(IconKind::Settings, 14.5, pal.muted))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(pal.text)
+                                                    .child(t(
+                                                        lang,
+                                                        "Thiết lập & phân quyền nhóm",
+                                                        "Group permissions & settings",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(pal.muted)
+                                                    .child(if is_admin {
+                                                        t(
+                                                            lang,
+                                                            "Quyền duyệt, gửi tin, khoá tên nhóm",
+                                                            "Approvals, messaging, name lock",
+                                                        )
+                                                    } else {
+                                                        t(
+                                                            lang,
+                                                            "Xem thiết lập hiện tại của nhóm",
+                                                            "View current group settings",
+                                                        )
+                                                    }),
+                                            ),
+                                    ),
+                            )
+                            .child(icon(IconKind::ChevronRight, 12.0, pal.muted)),
+                    )
+                    .child(
+                        div()
+                            .id("info-manage-members")
+                            .w_full()
+                            .px(px(9.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface3))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_open_m.update(cx, |s, cx| {
+                                    s.group_popup_settings = false;
+                                    s.group_popup_members = true;
+                                    s.group_popup_open = true;
                                     cx.notify();
                                 });
                             })
@@ -3374,382 +3915,415 @@ impl Render for InfoPanelView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(icon(IconKind::Clock, 15.0, pal.muted))
+                                    .child(icon(IconKind::Users, 14.5, pal.muted))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(pal.text)
+                                            .child(t(
+                                                lang,
+                                                "Danh sách & phân quyền thành viên",
+                                                "Member list & roles",
+                                            )),
+                                    ),
+                            )
+                            .child(icon(IconKind::ChevronRight, 12.0, pal.muted)),
+                    );
+                    body = body.child(grp_mgr_card);
+                }
+
+                // 2) QUYỀN RIÊNG TƯ & BẢO MẬT (Tin nhắn tự xóa + Ẩn trò chuyện bằng PIN)
+                {
+                    let mut sec_security = make_card(
+                        t(lang, "Quyền riêng tư & Bảo mật", "Privacy & Security").to_string(),
+                        None,
+                        None,
+                        false,
+                    );
+                    if !is_oa && !is_cloud {
+                        let cur_ttl = self.auto_del_ttl;
+                        let ttl_open = self.auto_del_open;
+                        let view_ttl = cx.entity().clone();
+                        sec_security = sec_security.child(
+                            div()
+                                .id("info-ttl-row")
+                                .px(px(9.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(pal.surface2)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.surface3))
+                                .on_click(move |_, _, cx| {
+                                    view_ttl.update(cx, |this, cx| {
+                                        this.auto_del_open = !this.auto_del_open;
+                                        cx.notify();
+                                    });
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(icon(IconKind::Clock, 14.5, pal.muted))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.0))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(pal.text)
+                                                        .child(t(
+                                                            lang,
+                                                            "Tin nhắn tự xóa",
+                                                            "Disappearing messages",
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(pal.muted)
+                                                        .child(ttl_label(cur_ttl, lang)),
+                                                ),
+                                        ),
+                                )
+                                .child(icon(
+                                    if ttl_open {
+                                        IconKind::ChevronUp
+                                    } else {
+                                        IconKind::ChevronDown
+                                    },
+                                    13.0,
+                                    pal.muted,
+                                )),
+                        );
+
+                        if ttl_open {
+                            let mut chips = div().flex().flex_wrap().gap(px(5.0));
+                            for (vi_l, en_l, val) in [
+                                ("Không bao giờ", "Never", 0i64),
+                                ("1 ngày", "1 day", 86_400_000i64),
+                                ("7 ngày", "7 days", 604_800_000i64),
+                                ("30 ngày", "30 days", 2_592_000_000i64),
+                            ] {
+                                let on = cur_ttl == val;
+                                let view_c = cx.entity().clone();
+                                let st_c = self.store.clone();
+                                let tid_c = tid.clone();
+                                chips = chips.child(
+                                    div()
+                                        .id(SharedString::from(format!("info-ttl-{val}")))
+                                        .px(px(9.0))
+                                        .py(px(4.0))
+                                        .rounded_full()
+                                        .bg(if on { pal.accent_soft } else { pal.surface2 })
+                                        .border_1()
+                                        .border_color(if on { pal.accent } else { pal.border })
+                                        .text_size(px(11.5))
+                                        .text_color(if on { pal.accent_fg } else { pal.text2 })
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            view_c.update(cx, |this, cx| {
+                                                this.auto_del_ttl = val;
+                                                this.auto_del_open = false;
+                                                cx.notify();
+                                            });
+                                            let st = st_c.clone();
+                                            let t_bg = tid_c.clone();
+                                            cx.spawn(async move |cx: &mut AsyncApp| {
+                                                let res = spawn_bg(async move {
+                                                    api::set_auto_delete_ttl(&t_bg, val).await
+                                                })
+                                                .await
+                                                .unwrap_or_else(|e| Err(e.to_string()));
+                                                st.update(cx, |s, cx| {
+                                                    let l = s.lang();
+                                                    match res {
+                                                        Ok(()) => s.show_toast(
+                                                            format!(
+                                                                "{}: {}",
+                                                                t(
+                                                                    l,
+                                                                    "Đã đặt tin nhắn tự xóa",
+                                                                    "Disappearing messages set to"
+                                                                ),
+                                                                t(l, vi_l, en_l)
+                                                            ),
+                                                            false,
+                                                            cx,
+                                                        ),
+                                                        Err(e) => s.show_toast(e, true, cx),
+                                                    }
+                                                });
+                                            })
+                                            .detach();
+                                        })
+                                        .child(t(lang, vi_l, en_l)),
+                                );
+                            }
+                            sec_security = sec_security.child(chips);
+                        }
+                    }
+
+                    let st_h = self.store.clone();
+                    let tid_h = tid.clone();
+                    let name_h = thread.name.clone();
+                    let hid = thread.hidden;
+                    sec_security = sec_security.child(
+                        div()
+                            .id("info-sec-hide-row")
+                            .px(px(9.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface3))
+                            .on_click(move |_, _, cx| {
+                                if hid {
+                                    social_actions::unhide_conv_now(
+                                        st_h.clone(),
+                                        tid_h.clone(),
+                                        cx,
+                                    );
+                                } else {
+                                    st_h.update(cx, |s, cx| {
+                                        s.hide_conv_for = Some((tid_h.clone(), name_h.clone()));
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(icon(IconKind::EyeOff, 14.5, pal.muted))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(12.5))
+                                                    .text_size(px(12.0))
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .text_color(pal.text)
                                                     .child(t(
                                                         lang,
-                                                        "Tin nhắn tự xóa",
-                                                        "Disappearing messages",
+                                                        "Ẩn trò chuyện (PIN)",
+                                                        "Hide conversation (PIN)",
                                                     )),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(10.5))
                                                     .text_color(pal.muted)
-                                                    .child(ttl_label(cur_ttl, lang)),
+                                                    .child(if hid {
+                                                        t(
+                                                            lang,
+                                                            "Đang bảo vệ bằng mã PIN",
+                                                            "Protected with PIN",
+                                                        )
+                                                    } else {
+                                                        t(
+                                                            lang,
+                                                            "Ẩn khỏi danh sách hội thoại",
+                                                            "Hide from conversation list",
+                                                        )
+                                                    }),
                                             ),
                                     ),
                             )
-                            .child(icon(
-                                if ttl_open {
-                                    IconKind::ChevronUp
-                                } else {
-                                    IconKind::ChevronDown
-                                },
-                                13.0,
-                                pal.muted,
-                            )),
+                            .child(render_toggle_switch(hid, true, pal)),
                     );
-
-                    if ttl_open {
-                        let mut chips = div().flex().flex_wrap().gap(px(5.0));
-                        for (vi_l, en_l, val) in [
-                            ("Không bao giờ", "Never", 0i64),
-                            ("1 ngày", "1 day", 86_400_000i64),
-                            ("7 ngày", "7 days", 604_800_000i64),
-                            ("30 ngày", "30 days", 2_592_000_000i64),
-                        ] {
-                            let on = cur_ttl == val;
-                            let view_c = cx.entity().clone();
-                            let st_c = self.store.clone();
-                            let tid_c = tid.clone();
-                            chips = chips.child(
-                                div()
-                                    .id(SharedString::from(format!("info-ttl-{val}")))
-                                    .px(px(9.0))
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .bg(if on { pal.accent_soft } else { pal.surface2 })
-                                    .border_1()
-                                    .border_color(if on { pal.accent } else { pal.border })
-                                    .text_size(px(11.5))
-                                    .text_color(if on { pal.accent_fg } else { pal.text2 })
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| {
-                                        view_c.update(cx, |this, cx| {
-                                            this.auto_del_ttl = val;
-                                            this.auto_del_open = false;
-                                            cx.notify();
-                                        });
-                                        let st = st_c.clone();
-                                        let t_bg = tid_c.clone();
-                                        cx.spawn(async move |cx: &mut AsyncApp| {
-                                            let res = spawn_bg(async move {
-                                                api::set_auto_delete_ttl(&t_bg, val).await
-                                            })
-                                            .await
-                                            .unwrap_or_else(|e| Err(e.to_string()));
-                                            st.update(cx, |s, cx| {
-                                                let l = s.lang();
-                                                match res {
-                                                    Ok(()) => s.show_toast(
-                                                        format!(
-                                                            "{}: {}",
-                                                            t(
-                                                                l,
-                                                                "Đã đặt tin nhắn tự xóa",
-                                                                "Disappearing messages set to"
-                                                            ),
-                                                            t(l, vi_l, en_l)
-                                                        ),
-                                                        false,
-                                                        cx,
-                                                    ),
-                                                    Err(e) => s.show_toast(e, true, cx),
-                                                }
-                                            });
-                                        })
-                                        .detach();
-                                    })
-                                    .child(t(lang, vi_l, en_l)),
-                            );
-                        }
-                        sec_security = sec_security.child(chips);
-                    }
+                    body = body.child(sec_security);
                 }
 
-                let st_h = self.store.clone();
-                let tid_h = tid.clone();
-                let name_h = thread.name.clone();
-                let hid = thread.hidden;
-                sec_security = sec_security.child(
-                    div()
-                        .id("info-sec-hide-row")
-                        .px(px(9.0))
-                        .py(px(8.0))
-                        .rounded(px(9.0))
-                        .bg(pal.surface2)
-                        .border_1()
-                        .border_color(pal.border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            if hid {
-                                social_actions::unhide_conv_now(st_h.clone(), tid_h.clone(), cx);
-                            } else {
-                                st_h.update(cx, |s, cx| {
-                                    s.hide_conv_for = Some((tid_h.clone(), name_h.clone()));
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(icon(IconKind::EyeOff, 15.0, pal.muted))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(pal.text)
-                                        .child(t(lang, "Ẩn trò chuyện", "Hide conversation")),
-                                ),
-                        )
-                        .child(render_toggle_switch(hid, true, pal)),
-                );
-            }
-            body = body.child(sec_security);
-        }
-
-        // 9b) Utility: Export chat history (TXT / JSON / HTML)
-        {
-            let mut pills = div().w_full().flex().items_center().gap(px(5.0));
-            for (pill_id, fmt) in [
-                ("info-export-txt", zalo_app::export::ExportFormat::Txt),
-                ("info-export-json", zalo_app::export::ExportFormat::Json),
-                ("info-export-html", zalo_app::export::ExportFormat::Html),
-            ] {
-                let st_exp = self.store.clone();
-                pills = pills.child(
-                    div()
-                        .id(pill_id)
-                        .flex_1()
-                        .h(px(26.0))
-                        .rounded(px(7.0))
-                        .bg(pal.surface)
-                        .border_1()
-                        .border_color(pal.border_strong)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.text2)
-                        .cursor_pointer()
-                        .hover(move |s| {
-                            s.bg(pal.accent_soft)
-                                .border_color(pal.accent_border)
-                                .text_color(pal.accent_fg)
-                        })
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            chat_actions::export_active_thread_now(st_exp.clone(), fmt, cx);
-                        })
-                        .child(fmt.label()),
-                );
-            }
-            body = body.child(
-                div()
-                    .id("info-export-row")
-                    .w_full()
-                    .px(px(9.0))
-                    .py(px(8.0))
-                    .rounded(px(9.0))
-                    .bg(pal.surface2)
-                    .border_1()
-                    .border_color(pal.border)
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.0))
-                    .child(
+                // 3) VÙNG NGUY HIỂM (Xoá lịch sử, Rời/Giải tán nhóm, Huỷ kết bạn / Chặn)
+                {
+                    let _ = &my_uid;
+                    let mut danger = make_card(
+                        t(lang, "Vùng nguy hiểm", "Danger zone").to_string(),
+                        None,
+                        None,
+                        true,
+                    );
+                    let danger_row = |id: &'static str,
+                                      kind: IconKind,
+                                      lbl: &'static str,
+                                      on_click: ClickCb|
+                     -> AnyElement {
                         div()
+                            .id(id)
+                            .w_full()
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(pal.danger_soft)
+                            .border_1()
+                            .border_color(pal.danger_border)
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(icon(IconKind::Download, 14.5, pal.muted))
+                            .cursor_pointer()
+                            .hover(move |s| s.border_color(pal.danger))
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_click(window, cx);
+                            })
+                            .child(icon(kind, 14.0, pal.danger))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.text)
-                                    .child(t(lang, "Xuất lịch sử chat", "Export chat history")),
-                            ),
-                    )
-                    .child(pills),
-            );
-        }
+                                    .text_color(pal.danger)
+                                    .child(lbl),
+                            )
+                            .into_any_element()
+                    };
 
-        // 10) DANGER ZONE (Xoá lịch sử, Rời nhóm / Giải tán / Huỷ kết bạn / Chặn)
-        {
-            let _ = &my_uid;
-            let mut danger = div().flex().flex_col().gap(px(6.0));
-            let danger_row = |id: &'static str,
-                              kind: IconKind,
-                              lbl: &'static str,
-                              on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>|
-             -> AnyElement {
-                div()
-                    .id(id)
-                    .w_full()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(9.0))
-                    .bg(hexa(0xf05d67, if pal.is_dark { 0.10 } else { 0.07 }))
-                    .border_1()
-                    .border_color(hexa(0xf05d67, 0.24))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(hexa(0xf05d67, 0.20)))
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        on_click(window, cx);
-                    })
-                    .child(icon(kind, 14.0, pal.danger))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(pal.danger)
-                            .child(lbl),
-                    )
-                    .into_any_element()
-            };
+                    if !is_cloud {
+                        let st_d = self.store.clone();
+                        let tid_d = tid.clone();
+                        let nm_d = thread.name.clone();
+                        danger = danger.child(danger_row(
+                            "info-danger-del",
+                            IconKind::Trash,
+                            t(lang, "Xoá lịch sử trò chuyện", "Delete chat history"),
+                            Box::new(move |_, cx| {
+                                st_d.update(cx, |s, cx| {
+                                    s.confirm_thread_act =
+                                        Some((tid_d.clone(), "delete".to_string(), nm_d.clone()));
+                                    cx.notify();
+                                });
+                            }),
+                        ));
+                    }
 
-            if !is_cloud {
-                let st_d = self.store.clone();
-                let tid_d = tid.clone();
-                let nm_d = thread.name.clone();
-                danger = danger.child(danger_row(
-                    "info-danger-del",
-                    IconKind::Trash,
-                    t(lang, "Xoá lịch sử trò chuyện", "Delete chat history"),
-                    Box::new(move |_, cx| {
-                        st_d.update(cx, |s, cx| {
-                            s.confirm_thread_act =
-                                Some((tid_d.clone(), "delete".to_string(), nm_d.clone()));
-                            cx.notify();
-                        });
-                    }),
-                ));
-            }
-
-            if is_group {
-                let st_lv = self.store.clone();
-                let tid_lv = tid.clone();
-                let nm_lv = thread.name.clone();
-                if is_leader {
-                    let st_dis = self.store.clone();
-                    let tid_dis = tid.clone();
-                    let nm_dis = thread.name.clone();
-                    danger = danger.child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(card_icon_btn(
+                    if is_group {
+                        let st_lv = self.store.clone();
+                        let tid_lv = tid.clone();
+                        let nm_lv = thread.name.clone();
+                        if is_leader {
+                            let st_dis = self.store.clone();
+                            let tid_dis = tid.clone();
+                            let nm_dis = thread.name.clone();
+                            danger = danger.child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(card_icon_btn(
+                                        "info-danger-leave",
+                                        IconKind::Logout,
+                                        t(lang, "Rời nhóm", "Leave"),
+                                        CardBtnStyle::Danger,
+                                        pal,
+                                        move |_, cx| {
+                                            st_lv.update(cx, |s, cx| {
+                                                s.confirm_thread_act = Some((
+                                                    tid_lv.clone(),
+                                                    "leave".to_string(),
+                                                    nm_lv.clone(),
+                                                ));
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(card_icon_btn(
+                                        "info-danger-disperse",
+                                        IconKind::Trash,
+                                        t(lang, "Giải tán", "Disband"),
+                                        CardBtnStyle::Danger,
+                                        pal,
+                                        move |_, cx| {
+                                            st_dis.update(cx, |s, cx| {
+                                                s.confirm_thread_act = Some((
+                                                    tid_dis.clone(),
+                                                    "disperse".to_string(),
+                                                    nm_dis.clone(),
+                                                ));
+                                                cx.notify();
+                                            });
+                                        },
+                                    )),
+                            );
+                        } else {
+                            danger = danger.child(danger_row(
                                 "info-danger-leave",
                                 IconKind::Logout,
-                                t(lang, "Rời nhóm", "Leave"),
-                                CardBtnStyle::Danger,
-                                pal,
-                                move |_, cx| {
+                                t(lang, "Rời nhóm", "Leave group"),
+                                Box::new(move |_, cx| {
                                     st_lv.update(cx, |s, cx| {
-                                        s.confirm_thread_act =
-                                            Some((tid_lv.clone(), "leave".to_string(), nm_lv.clone()));
-                                        cx.notify();
-                                    });
-                                },
-                            ))
-                            .child(card_icon_btn(
-                                "info-danger-disperse",
-                                IconKind::Trash,
-                                t(lang, "Giải tán", "Disband"),
-                                CardBtnStyle::Danger,
-                                pal,
-                                move |_, cx| {
-                                    st_dis.update(cx, |s, cx| {
                                         s.confirm_thread_act = Some((
-                                            tid_dis.clone(),
-                                            "disperse".to_string(),
-                                            nm_dis.clone(),
+                                            tid_lv.clone(),
+                                            "leave".to_string(),
+                                            nm_lv.clone(),
                                         ));
                                         cx.notify();
                                     });
-                                },
-                            )),
-                    );
-                } else {
-                    danger = danger.child(danger_row(
-                        "info-danger-leave",
-                        IconKind::Logout,
-                        t(lang, "Rời nhóm", "Leave group"),
-                        Box::new(move |_, cx| {
-                            st_lv.update(cx, |s, cx| {
-                                s.confirm_thread_act =
-                                    Some((tid_lv.clone(), "leave".to_string(), nm_lv.clone()));
-                                cx.notify();
-                            });
-                        }),
-                    ));
+                                }),
+                            ));
+                        }
+                    } else if !is_oa && !is_cloud {
+                        let st_uf = self.store.clone();
+                        let tid_uf = tid.clone();
+                        let nm_uf = thread.name.clone();
+                        let st_bl = self.store.clone();
+                        let tid_bl = tid.clone();
+                        danger = danger.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(card_icon_btn(
+                                    "info-danger-unfriend",
+                                    IconKind::Trash,
+                                    t(lang, "Huỷ kết bạn", "Unfriend"),
+                                    CardBtnStyle::Danger,
+                                    pal,
+                                    move |_, cx| {
+                                        social_actions::remove_friend_now(
+                                            st_uf.clone(),
+                                            tid_uf.clone(),
+                                            nm_uf.clone(),
+                                            cx,
+                                        );
+                                    },
+                                ))
+                                .child(card_icon_btn(
+                                    "info-danger-block",
+                                    IconKind::Shield,
+                                    t(lang, "Chặn", "Block"),
+                                    CardBtnStyle::Danger,
+                                    pal,
+                                    move |_, cx| {
+                                        social_actions::block_friend_now(
+                                            st_bl.clone(),
+                                            tid_bl.clone(),
+                                            true,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                        );
+                    }
+                    body = body.child(danger);
                 }
-            } else if !is_oa && !is_cloud {
-                let st_uf = self.store.clone();
-                let tid_uf = tid.clone();
-                let nm_uf = thread.name.clone();
-                let st_bl = self.store.clone();
-                let tid_bl = tid.clone();
-                danger = danger.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(card_icon_btn(
-                            "info-danger-unfriend",
-                            IconKind::Trash,
-                            t(lang, "Huỷ kết bạn", "Unfriend"),
-                            CardBtnStyle::Danger,
-                            pal,
-                            move |_, cx| {
-                                social_actions::remove_friend_now(
-                                    st_uf.clone(),
-                                    tid_uf.clone(),
-                                    nm_uf.clone(),
-                                    cx,
-                                );
-                            },
-                        ))
-                        .child(card_icon_btn(
-                            "info-danger-block",
-                            IconKind::Shield,
-                            t(lang, "Chặn", "Block"),
-                            CardBtnStyle::Danger,
-                            pal,
-                            move |_, cx| {
-                                social_actions::block_friend_now(
-                                    st_bl.clone(),
-                                    tid_bl.clone(),
-                                    true,
-                                    cx,
-                                );
-                            },
-                        )),
-                );
             }
-            body = body.child(danger);
         }
 
         let live_vw = logical(window.viewport_size().width);
@@ -3775,7 +4349,7 @@ impl Render for InfoPanelView {
             .flex_col()
             .child(top_header)
             .child(identity)
-            .child(quick_row)
+            .child(tab_bar)
             .child(
                 div()
                     .relative()
@@ -6991,4 +7565,28 @@ pub fn render_group_card(
         },
         card,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_inspector_tabs_cover_all_four_sections_in_vi_and_en() {
+        assert_eq!(InfoInspectorTab::default(), InfoInspectorTab::Overview);
+        let tabs = InfoInspectorTab::all();
+        assert_eq!(
+            tabs,
+            &[
+                InfoInspectorTab::Overview,
+                InfoInspectorTab::Media,
+                InfoInspectorTab::PinsTasks,
+                InfoInspectorTab::Manage,
+            ]
+        );
+        let vi_labels: Vec<&str> = tabs.iter().map(|tab| tab.label(Lang::Vi)).collect();
+        let en_labels: Vec<&str> = tabs.iter().map(|tab| tab.label(Lang::En)).collect();
+        assert_eq!(vi_labels, vec!["Tổng quan", "Media", "Ghim", "Quản lý"]);
+        assert_eq!(en_labels, vec!["Overview", "Media", "Pins", "Manage"]);
+    }
 }

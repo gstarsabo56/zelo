@@ -1006,6 +1006,36 @@ pub fn render_avatar(
     pal: Palette,
     cx: &mut App,
 ) -> AnyElement {
+    render_avatar_shaped(store, url, name, size_px, None, online, pal, cx)
+}
+
+/// Dựng ảnh đại diện dạng squircle bo góc chính xác (phong cách Linear / Slack Pro cho hội thoại Zelo).
+/// Dùng chung pipeline tải ảnh bất đồng bộ và chữ cái viết tắt với `render_avatar`.
+#[allow(clippy::too_many_arguments)]
+pub fn avatar_squircle(
+    store: &Entity<AppStore>,
+    url: &str,
+    name: &str,
+    size_px: f32,
+    radius_px: f32,
+    online: bool,
+    pal: Palette,
+    cx: &mut App,
+) -> AnyElement {
+    render_avatar_shaped(store, url, name, size_px, Some(radius_px), online, pal, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_avatar_shaped(
+    store: &Entity<AppStore>,
+    url: &str,
+    name: &str,
+    size_px: f32,
+    radius_px: Option<f32>,
+    online: bool,
+    pal: Palette,
+    cx: &mut App,
+) -> AnyElement {
     let clean_url = url.trim();
     let usable_url = !clean_url.is_empty() && !clean_url.ends_with("/default");
     // Dùng bucket `128px` cho avatar nhỏ (< 64px: Rail, Sidebar, Header, Bong bóng)
@@ -1018,8 +1048,8 @@ pub fn render_avatar(
     };
 
     let letter = initials(name);
-    // Khi đang tải ảnh thật (usable_url = true): dùng nền trầm Zalo `#21405f` / `#bcd7ff` giống `main`
-    // để không lóe màu cầu vồng trước khi ảnh hiện ra.
+    // Khi đang tải ảnh thật (usable_url = true): dùng nền trầm trung tính thay vì màu cầu vồng
+    // để không lóe màu trước khi ảnh hiện ra.
     let (bg, fg) = if usable_url {
         if pal.is_dark {
             (hex(0x21405f), hex(0xbcd7ff))
@@ -1035,22 +1065,22 @@ pub fn render_avatar(
     let font_px = (size_px * 0.42).clamp(9.0, 26.0);
     let dot_sz = (size_px * 0.27).clamp(8.0, 14.0);
 
-    let circle = if let Some(arc_img) = loaded {
-        div()
+    let shape = if let Some(arc_img) = loaded {
+        let mut frame = div().size(px(size_px)).overflow_hidden().bg(bg);
+        let mut photo = img(ImageSource::Render(arc_img))
             .size(px(size_px))
-            .rounded_full()
-            .overflow_hidden()
-            .bg(bg)
-            .child(
-                img(ImageSource::Render(arc_img))
-                    .size(px(size_px))
-                    .rounded_full()
-                    .object_fit(ObjectFit::Cover),
-            )
+            .object_fit(ObjectFit::Cover);
+        if let Some(r) = radius_px {
+            frame = frame.rounded(px(r));
+            photo = photo.rounded(px(r));
+        } else {
+            frame = frame.rounded_full();
+            photo = photo.rounded_full();
+        }
+        frame.child(photo)
     } else {
-        div()
+        let mut box_el = div()
             .size(px(size_px))
-            .rounded_full()
             .bg(bg)
             .flex()
             .items_center()
@@ -1058,14 +1088,20 @@ pub fn render_avatar(
             .text_color(fg)
             .text_size(px(font_px))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(letter)
+            .child(letter);
+        if let Some(r) = radius_px {
+            box_el = box_el.rounded(px(r));
+        } else {
+            box_el = box_el.rounded_full();
+        }
+        box_el
     };
 
     let mut wrap = div()
         .relative()
         .flex_shrink_0()
         .size(px(size_px))
-        .child(circle);
+        .child(shape);
 
     if online {
         // Dùng bo góc bằng đúng nửa kích thước + bỏ BoxShadow blur để chấm xanh luôn tròn đều,
@@ -1100,9 +1136,65 @@ pub fn render_group_avatar(
     pal: Palette,
     cx: &mut App,
 ) -> AnyElement {
+    render_group_avatar_shaped(
+        store,
+        src,
+        name,
+        member_avatars,
+        member_count,
+        size_px,
+        None,
+        ring_color,
+        pal,
+        cx,
+    )
+}
+
+/// Avatar nhóm dạng squircle: nếu nhóm có ảnh đại diện riêng hoặc fallback chữ cái sẽ vẽ squircle sắc nét;
+/// nếu nhóm xếp chồng nhiều thành viên sẽ dùng các ô mini-squircle đồng bộ hình khối.
+#[allow(clippy::too_many_arguments)]
+pub fn render_group_avatar_squircle(
+    store: &Entity<AppStore>,
+    src: &str,
+    name: &str,
+    member_avatars: &[String],
+    member_count: i64,
+    size_px: f32,
+    radius_px: f32,
+    ring_color: Hsla,
+    pal: Palette,
+    cx: &mut App,
+) -> AnyElement {
+    render_group_avatar_shaped(
+        store,
+        src,
+        name,
+        member_avatars,
+        member_count,
+        size_px,
+        Some(radius_px),
+        ring_color,
+        pal,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_group_avatar_shaped(
+    store: &Entity<AppStore>,
+    src: &str,
+    name: &str,
+    member_avatars: &[String],
+    member_count: i64,
+    size_px: f32,
+    radius_px: Option<f32>,
+    ring_color: Hsla,
+    pal: Palette,
+    cx: &mut App,
+) -> AnyElement {
     let clean_src = src.trim();
     if !clean_src.is_empty() && !clean_src.ends_with("/default") {
-        return render_avatar(store, clean_src, name, size_px, false, pal, cx);
+        return render_avatar_shaped(store, clean_src, name, size_px, radius_px, false, pal, cx);
     }
 
     let avatars: Vec<&str> = member_avatars
@@ -1111,7 +1203,7 @@ pub fn render_group_avatar(
         .filter(|s| !s.is_empty() && !s.ends_with("/default"))
         .collect();
     if avatars.is_empty() {
-        return render_avatar(store, "", name, size_px, false, pal, cx);
+        return render_avatar_shaped(store, "", name, size_px, radius_px, false, pal, cx);
     }
 
     let cell_bg = if pal.is_dark {
@@ -1120,8 +1212,18 @@ pub fn render_group_avatar(
         hex(0xe8eef6)
     };
     let make_cell = |url_opt: Option<&str>, cell_sz: f32, cx: &mut App| -> Div {
+        let cell_radius = radius_px.map(|_| (cell_sz * 0.28).clamp(4.0, 7.0));
         let inner = if let Some(u) = url_opt {
-            render_avatar(store, u, name, (cell_sz - 3.0).max(12.0), false, pal, cx)
+            render_avatar_shaped(
+                store,
+                u,
+                name,
+                (cell_sz - 3.0).max(12.0),
+                cell_radius.map(|r| (r - 1.0).max(3.0)),
+                false,
+                pal,
+                cx,
+            )
         } else {
             div()
                 .size_full()
@@ -1134,10 +1236,9 @@ pub fn render_group_avatar(
                 .child(initials(name))
                 .into_any_element()
         };
-        div()
+        let mut cell = div()
             .absolute()
             .size(px(cell_sz))
-            .rounded_full()
             .overflow_hidden()
             .bg(cell_bg)
             .border(px(1.5))
@@ -1145,7 +1246,13 @@ pub fn render_group_avatar(
             .flex()
             .items_center()
             .justify_center()
-            .child(inner)
+            .child(inner);
+        if let Some(r) = cell_radius {
+            cell = cell.rounded(px(r));
+        } else {
+            cell = cell.rounded_full();
+        }
+        cell
     };
 
     let mut wrap = div()
@@ -1160,12 +1267,11 @@ pub fn render_group_avatar(
         let c3 = make_cell(avatars.get(2).copied(), cell_sz, cx).bottom_0().left_0();
         let c1 = make_cell(avatars.first().copied(), cell_sz, cx).top_0().left_0();
         let c2 = make_cell(avatars.get(1).copied(), cell_sz, cx).top_0().right_0();
-        let c4 = div()
+        let mut c4 = div()
             .absolute()
             .bottom_0()
             .right_0()
             .size(px(cell_sz))
-            .rounded_full()
             .bg(if pal.is_dark { hex(0x232d40) } else { hex(0xe2e8f0) })
             .border(px(1.5))
             .border_color(ring_color)
@@ -1176,6 +1282,11 @@ pub fn render_group_avatar(
             .font_weight(FontWeight::BOLD)
             .text_color(if pal.is_dark { hex(0xdce6f7) } else { hex(0x334155) })
             .child(count_lbl);
+        if radius_px.is_some() {
+            c4 = c4.rounded(px((cell_sz * 0.28).clamp(4.0, 7.0)));
+        } else {
+            c4 = c4.rounded_full();
+        }
         wrap = wrap.child(c3).child(c1).child(c2).child(c4);
     } else if avatars.len() == 3 || member_count == 3 {
         // stack-3: tam giác 56%; c2 (BL, z=1) -> c3 (BR, z=2) -> c1 (Top-Center left 22%, z=3)
@@ -1188,7 +1299,7 @@ pub fn render_group_avatar(
             .left(px(top_left));
         wrap = wrap.child(c2).child(c3).child(c1);
     } else {
-        // stack-2: 2 vòng tròn chéo 62%; c1 (TL, z=1) -> c2 (BR, z=2)
+        // stack-2: 2 ô chéo 62%; c1 (TL, z=1) -> c2 (BR, z=2)
         let cell_sz = (size_px * 0.62).round();
         let c1 = make_cell(avatars.first().copied(), cell_sz, cx).top_0().left_0();
         wrap = wrap.child(c1);
