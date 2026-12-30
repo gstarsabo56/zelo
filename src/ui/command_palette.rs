@@ -41,6 +41,9 @@ pub enum PaletteAction {
     CreatePoll,
     CreateReminder,
     GlobalSearch,
+    OpenTasksHub,
+    ToggleSplitView,
+    FilterNeedsReply,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,6 +349,63 @@ fn build_command_entries(ctx: &PaletteContextSnapshot) -> Vec<PaletteEntry> {
         action: PaletteAction::GlobalSearch,
     });
 
+    // 11. Open Work Tasks Hub
+    cmds.push(PaletteEntry {
+        id: "cmd-open-tasks-hub".into(),
+        category: PaletteCategory::Command,
+        title: t(lang, "Mở bảng Đầu việc & Nhắc lịch", "Open Tasks & Follow-ups Hub").into(),
+        subtitle: t(
+            lang,
+            "Xem toàn bộ đầu việc quá hạn, hôm nay và sắp tới (Cmd+Shift+T)",
+            "View all open, overdue and upcoming tasks (Cmd+Shift+T)",
+        )
+        .into(),
+        keywords: "tasks todo work dau viec nhac lich follow up hub".into(),
+        avatar: String::new(),
+        unread: 0,
+        is_group: false,
+        is_cloud: false,
+        action: PaletteAction::OpenTasksHub,
+    });
+
+    // 12. Toggle Split-View
+    cmds.push(PaletteEntry {
+        id: "cmd-toggle-split-view".into(),
+        category: PaletteCategory::Command,
+        title: t(lang, "Bật / tắt khung chat song song (Split-View)", "Toggle Split-View Chat").into(),
+        subtitle: t(
+            lang,
+            "Mở đồng thời 2 cuộc hội thoại cạnh nhau (Cmd+\\)",
+            "View and reply to 2 conversations side-by-side (Cmd+\\)",
+        )
+        .into(),
+        keywords: "split view dual pane song song chia doi khung chat".into(),
+        avatar: String::new(),
+        unread: 0,
+        is_group: false,
+        is_cloud: false,
+        action: PaletteAction::ToggleSplitView,
+    });
+
+    // 13. Filter Needs Reply
+    cmds.push(PaletteEntry {
+        id: "cmd-filter-needs-reply".into(),
+        category: PaletteCategory::Command,
+        title: t(lang, "Lọc hội thoại Cần phản hồi", "Filter Needs Reply Inbox").into(),
+        subtitle: t(
+            lang,
+            "Chỉ hiển thị các cuộc trò chuyện đang chờ bạn xử lý",
+            "Show only conversations waiting on your reply",
+        )
+        .into(),
+        keywords: "inbox triage needs reply can phan hoi chua tra loi".into(),
+        avatar: String::new(),
+        unread: 0,
+        is_group: false,
+        is_cloud: false,
+        action: PaletteAction::FilterNeedsReply,
+    });
+
     cmds
 }
 
@@ -501,6 +561,9 @@ fn entry_icon(action: &PaletteAction, is_group: bool, is_cloud: bool) -> IconKin
         PaletteAction::CreatePoll => IconKind::Poll,
         PaletteAction::CreateReminder => IconKind::Clock,
         PaletteAction::GlobalSearch => IconKind::Search,
+        PaletteAction::OpenTasksHub => IconKind::CheckSquare,
+        PaletteAction::ToggleSplitView => IconKind::SplitPane,
+        PaletteAction::FilterNeedsReply => IconKind::Inbox,
     }
 }
 
@@ -639,6 +702,12 @@ impl CommandPaletteModalView {
             PaletteAction::SelectThread { thread_id } => {
                 self.store.update(cx, |s, cx| {
                     s.rail_tab = 0;
+                    if matches!(
+                        s.work_nav,
+                        crate::app::WorkNavView::TasksHub | crate::app::WorkNavView::Contacts
+                    ) {
+                        s.work_nav = crate::app::WorkNavView::AllChats;
+                    }
                     s.chat_menu = false;
                     s.show_info = false;
                     cx.notify();
@@ -751,6 +820,12 @@ impl CommandPaletteModalView {
             PaletteAction::GlobalSearch => {
                 self.store.update(cx, |s, cx| {
                     s.rail_tab = 0;
+                    if matches!(
+                        s.work_nav,
+                        crate::app::WorkNavView::TasksHub | crate::app::WorkNavView::Contacts
+                    ) {
+                        s.work_nav = crate::app::WorkNavView::AllChats;
+                    }
                     s.search_open = true;
                     if s.mobile_layout || s.desktop_sidebar_collapsed {
                         s.show_info = false;
@@ -762,6 +837,37 @@ impl CommandPaletteModalView {
                     cx.notify();
                     cx.emit(AppEvent::FocusGlobalSearch);
                 });
+            }
+            PaletteAction::OpenTasksHub => {
+                crate::app::work_actions::set_work_nav(
+                    self.store.clone(),
+                    crate::app::WorkNavView::TasksHub,
+                    cx,
+                );
+            }
+            PaletteAction::ToggleSplitView => {
+                let target = {
+                    let s = self.store.read(cx);
+                    if s.split_thread_id.is_some() {
+                        None
+                    } else {
+                        let ids = crate::ui::sidebar::visible_thread_ids_in_order(s);
+                        ids.into_iter()
+                            .find(|id| Some(id.as_str()) != s.active.as_deref())
+                            .or_else(|| s.active.clone())
+                    }
+                };
+                match target {
+                    Some(tid) => crate::app::work_actions::open_split_thread(self.store.clone(), tid, cx),
+                    None => crate::app::work_actions::close_split_thread(self.store.clone(), cx),
+                }
+            }
+            PaletteAction::FilterNeedsReply => {
+                crate::app::work_actions::set_work_nav(
+                    self.store.clone(),
+                    crate::app::WorkNavView::NeedsReply,
+                    cx,
+                );
             }
         }
     }

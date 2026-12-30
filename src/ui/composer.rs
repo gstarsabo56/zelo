@@ -20,8 +20,8 @@ use crate::ui::zoom::{logical, px};
 use gpui::{
     AnimationExt as _, AnyElement, App, BoxShadow, ClipboardEntry, Context, Entity, Focusable as _,
     FontStyle, FontWeight, HighlightStyle, ImageSource, KeyDownEvent, MouseButton, ObjectFit,
-    Render, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, div, img,
-    point,
+    Render, ScrollHandle, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window,
+    div, img, point,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{
@@ -30,6 +30,7 @@ use gpui_component::input::{
     TextareaState,
 };
 use gpui_component::tooltip::Tooltip;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::api;
 use crate::app::{AppEvent, AppStore, chat_actions, media_actions, screenshot_actions, spawn_bg};
@@ -37,6 +38,7 @@ use crate::emoji_shortcode;
 use crate::i18n::{Lang, t};
 use crate::ui::common::{
     render_async_img, render_avatar, render_inline_preview_text, request_emoji_for_store,
+    vertical_scrollbar_auto,
 };
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::theme::{Palette, hex, hexa, palette};
@@ -64,6 +66,45 @@ fn clamp_char_boundary(s: &str, byte_idx: usize) -> usize {
         i -= 1;
     }
     i
+}
+
+fn local_now_date_time() -> (String, String) {
+    let off = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+    let now = OffsetDateTime::now_utc().to_offset(off);
+    let date_str = format!(
+        "{:02}/{:02}/{:04}",
+        now.day(),
+        u8::from(now.month()),
+        now.year()
+    );
+    let time_str = format!("{:02}:{:02}", now.hour(), now.minute());
+    (date_str, time_str)
+}
+
+fn expand_snippet_for_active_thread(store: &Entity<AppStore>, content: &str, cx: &App) -> String {
+    let recipient_name = store
+        .read(cx)
+        .active_thread()
+        .map(|th| {
+            if !th.group && !th.alias.trim().is_empty() {
+                th.alias.trim()
+            } else {
+                th.name.as_str()
+            }
+        })
+        .unwrap_or("");
+    let (date_str, time_str) = local_now_date_time();
+    zalo_app::work::expand_template_variables(content, recipient_name, &date_str, &time_str)
+}
+
+fn merge_template_into_draft(cur_draft: &str, expanded: &str) -> String {
+    if cur_draft.trim().is_empty() {
+        expanded.to_string()
+    } else if cur_draft.ends_with('\n') || cur_draft.ends_with(' ') {
+        format!("{cur_draft}{expanded}")
+    } else {
+        format!("{cur_draft}\n{expanded}")
+    }
 }
 
 /// Trích đoạn `/query` ở đầu dòng ngay trước con trỏ `cursor_byte` khi gõ tin nhắn nhanh.
@@ -924,6 +965,8 @@ pub struct ComposerView {
     snippet_idx: usize,
     snippet_last_query: String,
     snippet_dismissed_at: Option<usize>,
+    template_cat_filter: String,
+    template_scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -1166,6 +1209,8 @@ impl ComposerView {
             snippet_idx: 0,
             snippet_last_query: String::new(),
             snippet_dismissed_at: None,
+            template_cat_filter: String::new(),
+            template_scroll: ScrollHandle::new(),
             _subs: subs,
         }
     }
@@ -1248,7 +1293,7 @@ impl ComposerView {
             return false;
         }
         let sel = self.snippet_idx.min(list.len() - 1);
-        let replacement = list[sel].content.clone();
+        let replacement = expand_snippet_for_active_thread(&self.store, &list[sel].content, cx);
         let safe_start = clamp_char_boundary(&draft, slash_start);
         let safe_end = clamp_char_boundary(&draft, end).max(safe_start);
         let next_draft = format!("{}{replacement}{}", &draft[..safe_start], &draft[safe_end..]);
@@ -1672,6 +1717,15 @@ impl ComposerView {
                 cx.stop_propagation();
                 return;
             }
+            if self.store.read(cx).template_drawer_open {
+                self.store.update(cx, |s, cx| {
+                    s.template_drawer_open = false;
+                    cx.notify();
+                });
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             if self.attach_menu_open {
                 self.attach_menu_open = false;
                 cx.notify();
@@ -2072,16 +2126,16 @@ impl ComposerView {
 
         for (idx, item) in snippets.iter().enumerate() {
             let is_sel = selected_idx == idx;
-            let replacement = item.content.clone();
-            let next_draft = format!("{base}{replacement}{tail}");
-            let next_cursor = safe_start + replacement.len();
-            let preview: String = item
-                .content
+            let raw_content = item.content.clone();
+            let expanded_preview = expand_snippet_for_active_thread(&self.store, &raw_content, cx);
+            let preview: String = expanded_preview
                 .lines()
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
+            let base_c = base.clone();
+            let tail_c = tail.clone();
             let shortcut_lbl = format!("/{}", item.shortcut);
             let title_lbl = item.title.clone();
 
@@ -2109,10 +2163,14 @@ impl ComposerView {
                     .hover(move |s| s.bg(if is_sel { pal.accent_soft } else { pal.surface3 }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
+                        let replacement =
+                            expand_snippet_for_active_thread(&this.store, &raw_content, cx);
+                        let next_draft = format!("{base_c}{replacement}{tail_c}");
+                        let next_cursor = safe_start + replacement.len();
                         this.snippet_idx = 0;
                         this.snippet_last_query.clear();
                         this.snippet_dismissed_at = None;
-                        this.set_draft_with_cursor(next_draft.clone(), next_cursor, window, cx);
+                        this.set_draft_with_cursor(next_draft, next_cursor, window, cx);
                     }))
                     .child(
                         div()
@@ -2159,6 +2217,416 @@ impl ComposerView {
         }
 
         list.into_any_element()
+    }
+
+    fn render_template_drawer(
+        &self,
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let snippets = self.store.read(cx).shell_settings.chat_snippets.clone();
+
+        let mut categories: Vec<String> = Vec::new();
+        for item in &snippets {
+            let cat = item.category.trim();
+            if !cat.is_empty() && !categories.iter().any(|c| c == cat) {
+                categories.push(cat.to_string());
+            }
+        }
+        let active_cat = if !self.template_cat_filter.is_empty()
+            && categories.iter().any(|c| c == &self.template_cat_filter)
+        {
+            self.template_cat_filter.as_str()
+        } else {
+            ""
+        };
+
+        let filtered: Vec<crate::system::window_state::ChatSnippet> = snippets
+            .into_iter()
+            .filter(|item| !item.content.trim().is_empty())
+            .filter(|item| active_cat.is_empty() || item.category.trim() == active_cat)
+            .collect();
+
+        let st_manage = self.store.clone();
+        let st_close = self.store.clone();
+        let header = div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.5))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text)
+                            .truncate()
+                            .child(t(
+                                lang,
+                                "Kho mẫu phản hồi nhanh",
+                                "Quick Reply Templates",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(pal.muted)
+                            .truncate()
+                            .child(t(
+                                lang,
+                                "Hỗ trợ biến {ten}, {ngay}, {gio}",
+                                "Supports {ten}, {ngay}, {gio} variables",
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("tpl-drawer-manage")
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .rounded(px(6.5))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface3))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_manage.update(cx, |s, cx| {
+                                    s.template_drawer_open = false;
+                                    s.settings_target_tab = Some(3);
+                                    s.settings_open = true;
+                                    cx.notify();
+                                });
+                            })
+                            .child(icon(IconKind::Settings, 11.5, pal.muted))
+                            .child(t(lang, "Quản lý", "Manage")),
+                    )
+                    .child(
+                        div()
+                            .id("tpl-drawer-close")
+                            .size(px(24.0))
+                            .rounded(px(6.5))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.surface2))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(t(lang, "Đóng (Esc)", "Close (Esc)"))
+                                    .build(window, cx)
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_close.update(cx, |s, cx| {
+                                    s.template_drawer_open = false;
+                                    cx.notify();
+                                });
+                            })
+                            .child(icon(IconKind::Close, 13.0, pal.muted)),
+                    ),
+            );
+
+        // Hàng nút lọc theo danh mục mẫu câu
+        let mut cat_row = div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.0));
+        {
+            let is_all = active_cat.is_empty();
+            cat_row = cat_row.child(
+                div()
+                    .id("tpl-cat-all")
+                    .h(px(23.0))
+                    .px(px(8.0))
+                    .rounded(px(6.5))
+                    .bg(if is_all {
+                        pal.accent_soft
+                    } else {
+                        pal.surface2
+                    })
+                    .border_1()
+                    .border_color(if is_all {
+                        pal.accent_border
+                    } else {
+                        pal.border
+                    })
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.0))
+                    .font_weight(if is_all {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_all { pal.accent_fg } else { pal.muted })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if is_all {
+                            s
+                        } else {
+                            s.bg(pal.surface3).text_color(pal.text)
+                        }
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.template_cat_filter.clear();
+                        this.template_scroll.set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                    }))
+                    .child(t(lang, "Tất cả", "All")),
+            );
+        }
+        for (ci, cat) in categories.iter().enumerate() {
+            let is_sel = active_cat == cat.as_str();
+            let cat_val = cat.clone();
+            cat_row = cat_row.child(
+                div()
+                    .id(SharedString::from(format!("tpl-cat-{ci}")))
+                    .h(px(23.0))
+                    .px(px(8.0))
+                    .rounded(px(6.5))
+                    .bg(if is_sel {
+                        pal.accent_soft
+                    } else {
+                        pal.surface2
+                    })
+                    .border_1()
+                    .border_color(if is_sel {
+                        pal.accent_border
+                    } else {
+                        pal.border
+                    })
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.0))
+                    .font_weight(if is_sel {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_sel { pal.accent_fg } else { pal.muted })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if is_sel {
+                            s
+                        } else {
+                            s.bg(pal.surface3).text_color(pal.text)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.template_cat_filter = cat_val.clone();
+                        this.template_scroll.set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                    }))
+                    .child(cat.clone()),
+            );
+        }
+
+        // Danh sách mẫu câu có xem trước đã thay biến trực tiếp
+        let mut list = div()
+            .id("tpl-drawer-list")
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .max_h(px(180.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.template_scroll)
+            .flex()
+            .flex_col()
+            .gap(px(4.0));
+
+        if filtered.is_empty() {
+            list = list.child(
+                div()
+                    .w_full()
+                    .py(px(14.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .text_color(pal.muted)
+                    .child(t(
+                        lang,
+                        "Chưa có mẫu câu phù hợp. Bấm Quản lý để thêm mẫu mới.",
+                        "No matching templates. Click Manage to add new templates.",
+                    )),
+            );
+        } else {
+            for (idx, item) in filtered.iter().enumerate() {
+                let raw_content = item.content.clone();
+                let expanded_preview =
+                    expand_snippet_for_active_thread(&self.store, &raw_content, cx);
+                let preview_line: String = expanded_preview
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let shortcut_lbl = if item.shortcut.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("/{}", item.shortcut.trim())
+                };
+                let title_lbl = item.title.clone();
+                let cat_lbl = item.category.trim().to_string();
+
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("tpl-row-{idx}-{}", item.shortcut)))
+                        .w_full()
+                        .px(px(9.0))
+                        .py(px(7.0))
+                        .rounded(px(8.0))
+                        .bg(pal.surface2)
+                        .border_1()
+                        .border_color(pal.border)
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.5))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface3).border_color(pal.accent_border))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let expanded =
+                                expand_snippet_for_active_thread(&this.store, &raw_content, cx);
+                            let cur_draft = this.draft_input.read(cx).value().to_string();
+                            let next_draft = merge_template_into_draft(&cur_draft, &expanded);
+                            this.store.update(cx, |s, cx| {
+                                s.template_drawer_open = false;
+                                cx.notify();
+                            });
+                            this.set_draft_and_focus(next_draft, window, cx);
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .when(!shortcut_lbl.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.5))
+                                            .rounded(px(5.5))
+                                            .bg(pal.accent_soft)
+                                            .border_1()
+                                            .border_color(pal.accent_border)
+                                            .flex_shrink_0()
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.accent_fg)
+                                            .child(shortcut_lbl),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text)
+                                        .truncate()
+                                        .child(if title_lbl.is_empty() {
+                                            t(lang, "Mẫu phản hồi", "Template").to_string()
+                                        } else {
+                                            title_lbl
+                                        }),
+                                )
+                                .when(active_cat.is_empty() && !cat_lbl.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(1.5))
+                                            .rounded(px(5.0))
+                                            .bg(pal.surface)
+                                            .border_1()
+                                            .border_color(pal.border)
+                                            .flex_shrink_0()
+                                            .text_size(px(10.0))
+                                            .text_color(pal.muted)
+                                            .child(cat_lbl),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(px(11.5))
+                                .text_color(pal.muted)
+                                .truncate()
+                                .child(preview_line),
+                        ),
+                );
+            }
+        }
+
+        div()
+            .id("composer-template-drawer")
+            .w_full()
+            .max_h(px(280.0))
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.pane_border)
+            .occlude()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .shadow(vec![BoxShadow {
+                color: pal.scrim.alpha(if pal.is_dark { 0.34 } else { 0.10 }),
+                offset: point(px(0.0), px(4.0)),
+                blur_radius: px(16.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(header)
+            .child(cat_row)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(list)
+                    .child(vertical_scrollbar_auto(
+                        "tpl-drawer-scrollbar",
+                        &self.template_scroll,
+                        pal,
+                    )),
+            )
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3282,6 +3750,7 @@ impl ComposerView {
         pick_tab: usize,
         fmt_open: bool,
         snippet_active: bool,
+        template_drawer_open: bool,
         send_on_enter: bool,
         can_send: bool,
         lang: Lang,
@@ -3498,6 +3967,80 @@ impl ComposerView {
                         }
                     }))
                     .child("/"),
+            )
+            .child(
+                div()
+                    .id("tool-work-templates")
+                    .h(px(28.0))
+                    .px(px(7.5))
+                    .rounded(px(7.0))
+                    .bg(if template_drawer_open {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(template_drawer_open, |el| {
+                        el.border_1().border_color(pal.accent_border)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.5))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if template_drawer_open {
+                            pal.accent_soft
+                        } else {
+                            pal.surface2
+                        })
+                    })
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(
+                            lang,
+                            "Kho mẫu phản hồi nhanh ({ten}, {ngay}, {gio})",
+                            "Quick reply templates ({ten}, {ngay}, {gio})",
+                        ))
+                        .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.attach_menu_open = false;
+                        this.screenshot_menu_open = false;
+                        this.store.update(cx, |s, cx| {
+                            s.template_drawer_open = !s.template_drawer_open;
+                            if s.template_drawer_open {
+                                s.sticker_open = false;
+                            }
+                            cx.notify();
+                        });
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        IconKind::ListBullet,
+                        13.5,
+                        if template_drawer_open {
+                            pal.accent_fg
+                        } else {
+                            pal.muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(if template_drawer_open {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(if template_drawer_open {
+                                pal.accent_fg
+                            } else {
+                                pal.muted
+                            })
+                            .whitespace_nowrap()
+                            .child(t(lang, "Mẫu câu", "Templates")),
+                    ),
             )
             .child(divider())
             // Nhóm 2: Hình ảnh · Tệp/Thư mục · Chụp màn hình/OCR · Danh thiếp · Sticker/Emoji
@@ -3729,6 +4272,7 @@ impl Render for ComposerView {
             is_group,
             send_locked,
             reply_to,
+            template_drawer_open,
         ) = {
             let s = self.store.read(cx);
             let active_thread = s.active_thread();
@@ -3746,6 +4290,7 @@ impl Render for ComposerView {
                 grp,
                 s.is_active_group_send_locked(),
                 s.reply_to.clone(),
+                s.template_drawer_open && !self.in_lightbox_window,
             )
         };
 
@@ -3940,6 +4485,14 @@ impl Render for ComposerView {
                     cx.stop_propagation();
                     return;
                 }
+                if this.store.read(cx).template_drawer_open {
+                    this.store.update(cx, |s, cx| {
+                        s.template_drawer_open = false;
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
                 let cleared_reply = this.store.update(cx, |s, cx| {
                     if s.reply_to.is_some() {
                         s.reply_to = None;
@@ -3955,7 +4508,7 @@ impl Render for ComposerView {
                 }
             }));
 
-        // Gợi ý @mention trong nhóm (hỗ trợ cả @All + chọn nhanh bằng ↑↓ / Tab / Enter).
+        // Gợi ý @mention trong nhóm, /snippet, hoặc Kho mẫu phản hồi nhanh.
         if let Some((at_pos, cursor_end, _q, include_all, members)) = mention_ctx {
             root = root.child(self.render_mention_popup(
                 &draft,
@@ -3979,11 +4532,14 @@ impl Render for ComposerView {
                 pal,
                 cx,
             ));
+        } else if template_drawer_open {
+            root = root.child(self.render_template_drawer(lang, pal, cx));
         }
 
         // Gợi ý sticker dạng thẻ nổi overlay (hiện cả khi đang mở Emoji Picker để bổ sung ngay khi chọn emoji!).
         let beside_emoji_picker = picker_open && pick_tab == 1;
-        if (!picker_open || beside_emoji_picker)
+        if !template_drawer_open
+            && (!picker_open || beside_emoji_picker)
             && !self.suggested_stickers.is_empty()
             && self.suggest_kw_last.is_some()
             && self.suggest_dismissed_kw != self.suggest_kw_last
@@ -4211,6 +4767,7 @@ impl Render for ComposerView {
                 pick_tab,
                 fmt_open,
                 snippet_active,
+                template_drawer_open,
                 send_on_enter,
                 can_send,
                 lang,
@@ -4396,6 +4953,23 @@ mod tests {
         // UTF-8 safety when cursor lands inside a multi-byte character.
         let vn = "/chào";
         assert!(snippet_query_at_cursor(vn, 4).is_some());
+    }
+
+    #[test]
+    fn merge_template_into_draft_handles_empty_and_non_empty_drafts() {
+        assert_eq!(merge_template_into_draft("", "Xin chào An"), "Xin chào An");
+        assert_eq!(merge_template_into_draft("   ", "Xin chào An"), "Xin chào An");
+        assert_eq!(
+            merge_template_into_draft("Chào bạn,", "Gửi báo giá"),
+            "Chào bạn,\nGửi báo giá"
+        );
+        assert_eq!(
+            merge_template_into_draft("Chào bạn,\n", "Gửi báo giá"),
+            "Chào bạn,\nGửi báo giá"
+        );
+        let (date_s, time_s) = local_now_date_time();
+        assert_eq!(date_s.len(), 10);
+        assert_eq!(time_s.len(), 5);
     }
 
 }

@@ -31,8 +31,9 @@ use gpui_component::tooltip::Tooltip;
 use crate::api;
 use crate::app::{
     AppEvent, AppStore, ConnectionState, MsgPreviewModalState, SideCtxMenu, SideCtxTarget,
-    call_actions, chat_actions, media_actions, media_cache, social_actions,
+    call_actions, chat_actions, media_actions, media_cache, social_actions, work_actions,
 };
+use zalo_app::work::{WorkTriageState, compute_snooze_targets, effective_triage, is_snoozed_active};
 use crate::i18n::{Lang, t};
 use crate::ui::bubbles::active_upload;
 use crate::ui::common::{
@@ -171,6 +172,8 @@ pub struct ChatPaneView {
     select_edge_dir: Rc<Cell<i32>>,
     select_cursor_y: Rc<Cell<f32>>,
     select_autoscroll_running: Rc<Cell<bool>>,
+    work_folder_menu_open: bool,
+    work_snooze_menu_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -397,6 +400,8 @@ impl ChatPaneView {
             select_edge_dir: Rc::new(Cell::new(0)),
             select_cursor_y: Rc::new(Cell::new(f32::INFINITY)),
             select_autoscroll_running: Rc::new(Cell::new(false)),
+            work_folder_menu_open: false,
+            work_snooze_menu_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -410,6 +415,8 @@ impl ChatPaneView {
         if thread_switched {
             self.last_active_tid = active;
             self.pinned_expanded = false;
+            self.work_folder_menu_open = false;
+            self.work_snooze_menu_open = false;
             self.search_list_open = false;
             self.last_synced_search = (String::new(), 0, 0);
             self.last_search_list_open = false;
@@ -1463,6 +1470,8 @@ impl ChatPaneView {
 
         // Khung nền chung bọc cả danh sách tin nhắn (cắt gọn ở giữa chatbox) và Composer nổi phía trên
         // để hình nền tràn liền mạch xuống tận đáy và tin nhắn khi cuộn trôi chìm mượt vào sau chatbox.
+        // Ở chế độ Luồng công việc (mặc định), bỏ lớp hình nền để giữ mặt phẳng matte Architectural Paper / Obsidian.
+        let show_wallpaper = self.store.read(cx).shell_settings.message_layout == "bubbles";
         let chat_canvas = div()
             .relative()
             .flex_1()
@@ -1470,13 +1479,15 @@ impl ChatPaneView {
             .w_full()
             .bg(pal.chat_bg)
             .overflow_hidden()
-            .children(
+            .children(if show_wallpaper {
                 self.store
                     .read(cx)
                     .wallpaper
                     .current(&tid)
-                    .map(super::wallpaper::background),
-            )
+                    .map(super::wallpaper::background)
+            } else {
+                None
+            })
             .child(stream_stage)
             .when_some(pinned_bar, |el, bar| {
                 // Thanh ghim nổi tuyệt đối trên mép trên khung nền (nền nằm sau thanh ghim),
@@ -1545,6 +1556,12 @@ impl ChatPaneView {
 
         if chat_menu_open {
             root = root.child(self.render_chat_menu(active_thread.as_ref(), lang, pal));
+        }
+        if self.work_folder_menu_open {
+            root = root.child(self.render_work_folder_menu(&tid, lang, pal, cx));
+        }
+        if self.work_snooze_menu_open {
+            root = root.child(self.render_work_snooze_menu(&tid, lang, pal, cx));
         }
 
         root.into_any_element()
@@ -1718,8 +1735,263 @@ impl ChatPaneView {
                     }),
             );
 
+        // Nhóm điều khiển Work OS ngay cạnh tiêu đề: Triage + Thư mục + Hẹn nhắc (Snooze)
+        let now = work_actions::now_ms();
+        let (
+            cur_triage,
+            cur_folder,
+            is_snoozed,
+            snooze_until_ms,
+            split_open,
+            open_task_count,
+        ) = {
+            let s = self.store.read(cx);
+            let meta = s.work_meta_for(tid);
+            let unread = thread.map(|th| th.unread).unwrap_or(0);
+            let muted = thread.map(|th| th.muted).unwrap_or(false);
+            let triage = effective_triage(unread, muted, is_cloud, meta, now);
+            let folder = meta
+                .and_then(|m| m.folder_id.as_deref())
+                .and_then(|fid| s.work_folders.iter().find(|f| f.id == fid))
+                .cloned();
+            let snoozed = is_snoozed_active(meta, now);
+            let snooze_until = meta.and_then(|m| m.snooze_until_ms);
+            let open_tasks = s
+                .tasks_for_thread(tid)
+                .into_iter()
+                .filter(|tk| !tk.done)
+                .count();
+            (
+                triage,
+                folder,
+                snoozed,
+                snooze_until,
+                s.split_thread_id.is_some(),
+                open_tasks,
+            )
+        };
+
+        let next_triage = match cur_triage {
+            WorkTriageState::None => WorkTriageState::NeedsReply,
+            WorkTriageState::NeedsReply => WorkTriageState::Waiting,
+            WorkTriageState::Waiting => WorkTriageState::Done,
+            WorkTriageState::Done => WorkTriageState::None,
+        };
+        let (triage_label, triage_bg, triage_border, triage_fg, triage_dot) = match cur_triage {
+            WorkTriageState::NeedsReply => (
+                t(lang, "Cần phản hồi", "Needs reply"),
+                pal.amber_soft,
+                pal.amber_border,
+                pal.amber,
+                Some(pal.amber),
+            ),
+            WorkTriageState::Waiting => (
+                t(lang, "Đang chờ", "Waiting"),
+                pal.surface3,
+                pal.border_strong,
+                pal.text2,
+                Some(pal.muted),
+            ),
+            WorkTriageState::Done => (
+                t(lang, "Hoàn tất", "Done"),
+                pal.accent_soft,
+                pal.accent_border,
+                pal.accent_fg,
+                Some(pal.accent),
+            ),
+            WorkTriageState::None => (
+                t(lang, "Phân loại", "Triage"),
+                gpui::transparent_black(),
+                pal.border,
+                pal.muted,
+                None,
+            ),
+        };
+        let st_triage = self.store.clone();
+        let tid_triage = tid.to_string();
+        let triage_pill = div()
+            .id("chat-hdr-work-triage")
+            .h(px(26.0))
+            .px(px(8.0))
+            .rounded(px(7.0))
+            .bg(triage_bg)
+            .border_1()
+            .border_color(triage_border)
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(if cur_triage == WorkTriageState::None { pal.surface2 } else { triage_bg }))
+            .tooltip(move |window, cx| {
+                Tooltip::new(t(
+                    lang,
+                    "Bấm để chuyển trạng thái: Cần phản hồi / Đang chờ / Hoàn tất",
+                    "Click to cycle: Needs reply / Waiting / Done",
+                ))
+                .build(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                work_actions::set_thread_triage(st_triage.clone(), tid_triage.clone(), next_triage, cx);
+            })
+            .when_some(triage_dot, |el, dot_col| {
+                el.child(div().size(px(6.0)).rounded_full().bg(dot_col).flex_shrink_0())
+            })
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(triage_fg)
+                    .child(triage_label),
+            );
+
+        let folder_menu_open = self.work_folder_menu_open;
+        let folder_pill = {
+            let folder_dot = cur_folder
+                .as_ref()
+                .map(|f| work_folder_color(&f.color_key, pal));
+            let folder_label = cur_folder
+                .as_ref()
+                .map(|f| f.name.clone())
+                .unwrap_or_else(|| t(lang, "+ Thư mục", "+ Folder").to_string());
+            let has_folder = cur_folder.is_some();
+            div()
+                .id("chat-hdr-work-folder")
+                .h(px(26.0))
+                .px(px(8.0))
+                .rounded(px(7.0))
+                .bg(if folder_menu_open || has_folder {
+                    pal.surface2
+                } else {
+                    gpui::transparent_black()
+                })
+                .border_1()
+                .border_color(if folder_menu_open {
+                    pal.accent_border
+                } else {
+                    pal.border
+                })
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.surface3))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(t(lang, "Gắn thư mục công việc", "Assign work folder"))
+                        .build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    let next = !this.work_folder_menu_open;
+                    this.work_folder_menu_open = next;
+                    this.work_snooze_menu_open = false;
+                    if next {
+                        this.store.update(cx, |s, cx| {
+                            s.close_popovers();
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                }))
+                .when_some(folder_dot, |el, col| {
+                    el.child(div().size(px(6.0)).rounded_full().bg(col).flex_shrink_0())
+                })
+                .when(!has_folder, |el| {
+                    el.child(icon(IconKind::Folder, 12.0, pal.muted))
+                })
+                .child(
+                    div()
+                        .max_w(px(108.0))
+                        .truncate()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if has_folder { pal.text } else { pal.muted })
+                        .child(folder_label),
+                )
+                .child(icon(IconKind::ChevronDown, 11.0, pal.muted))
+        };
+
+        let snooze_menu_open = self.work_snooze_menu_open;
+        let snooze_label_opt = if is_snoozed {
+            snooze_until_ms.map(fmt_time).filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+        let snooze_btn = div()
+            .id("chat-hdr-work-snooze")
+            .h(px(26.0))
+            .px(px(7.0))
+            .rounded(px(7.0))
+            .bg(if is_snoozed {
+                pal.amber_soft
+            } else if snooze_menu_open {
+                pal.surface2
+            } else {
+                gpui::transparent_black()
+            })
+            .border_1()
+            .border_color(if is_snoozed {
+                pal.amber_border
+            } else if snooze_menu_open {
+                pal.accent_border
+            } else {
+                pal.border
+            })
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(if is_snoozed { pal.amber_soft } else { pal.surface2 }))
+            .tooltip(move |window, cx| {
+                Tooltip::new(if is_snoozed {
+                    t(lang, "Đang hẹn nhắc · Bấm để đổi hoặc bỏ hẹn", "Snoozed · Click to change or clear")
+                } else {
+                    t(lang, "Hẹn nhắc lại hội thoại", "Snooze conversation")
+                })
+                .build(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                let next = !this.work_snooze_menu_open;
+                this.work_snooze_menu_open = next;
+                this.work_folder_menu_open = false;
+                if next {
+                    this.store.update(cx, |s, cx| {
+                        s.close_popovers();
+                        cx.notify();
+                    });
+                }
+                cx.notify();
+            }))
+            .child(icon(
+                IconKind::Clock,
+                13.5,
+                if is_snoozed { pal.amber } else { pal.muted },
+            ))
+            .when_some(snooze_label_opt, |el, lbl| {
+                el.child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.amber)
+                        .child(lbl),
+                )
+            });
+
+        let work_controls = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .flex_shrink_0()
+            .child(triage_pill)
+            .child(folder_pill)
+            .child(snooze_btn);
+
         // Hàng nút thao tác bên phải thanh tiêu đề hội thoại:
-        // Tìm kiếm -> Gọi thoại (1-1) -> Gọi video -> Menu (`•••`) -> Thông tin (`i`)
+        // Tìm kiếm -> Gọi thoại (1-1) -> Gọi video -> Split-View -> Menu (`•••`) -> Work Dossier (`i`)
         let mut actions = div()
             .flex()
             .items_center()
@@ -1871,38 +2143,177 @@ impl ChatPaneView {
             ));
         }
 
-        // 3. Menu hội thoại (`•••` ngang)
-        let st_menu = self.store.clone();
+        // 3. Bật/tắt Split-View (`Cmd+\` trên macOS, `Ctrl+\` trên Windows/Linux)
+        let split_tip: &'static str = if cfg!(target_os = "macos") {
+            if split_open {
+                t(lang, "Đóng khung chia đôi (Cmd+\\)", "Close split view (Cmd+\\)")
+            } else {
+                t(lang, "Mở chia đôi khung chat (Cmd+\\)", "Open split view (Cmd+\\)")
+            }
+        } else if split_open {
+            t(lang, "Đóng khung chia đôi (Ctrl+\\)", "Close split view (Ctrl+\\)")
+        } else {
+            t(lang, "Mở chia đôi khung chat (Ctrl+\\)", "Open split view (Ctrl+\\)")
+        };
+        let st_split = self.store.clone();
+        let active_tid_split = tid.to_string();
         actions = actions.child(header_action_btn(
-            "chat-hdr-menu",
-            t(lang, "Tuỳ chọn hội thoại", "Conversation options"),
-            IconKind::MoreHoriz,
-            17.0,
-            chat_menu_open,
+            "chat-hdr-split",
+            split_tip,
+            IconKind::SplitPane,
+            16.0,
+            split_open,
             pal,
             move |cx| {
-                st_menu.update(cx, |s, cx| {
-                    let next = !s.chat_menu;
-                    s.close_popovers();
-                    s.chat_menu = next;
-                    cx.notify();
-                });
+                let is_open = st_split.read(cx).split_thread_id.is_some();
+                if is_open {
+                    work_actions::close_split_thread(st_split.clone(), cx);
+                } else {
+                    let next_tid = {
+                        let s = st_split.read(cx);
+                        s.threads
+                            .iter()
+                            .find(|th| th.id != active_tid_split && !th.hidden && !th.archived)
+                            .or_else(|| {
+                                s.threads
+                                    .iter()
+                                    .find(|th| th.id != active_tid_split && !th.hidden)
+                            })
+                            .map(|th| th.id.clone())
+                    };
+                    if let Some(target_tid) = next_tid {
+                        work_actions::open_split_thread(st_split.clone(), target_tid, cx);
+                    }
+                }
             },
         ));
 
-        // 4. Bật/tắt Panel Thông tin
+        // 4. Menu hội thoại (`•••` ngang)
+        actions = actions.child(
+            div()
+                .id("chat-hdr-menu")
+                .size(px(32.0))
+                .rounded(px(8.0))
+                .bg(if chat_menu_open {
+                    pal.accent_soft
+                } else {
+                    gpui::transparent_black()
+                })
+                .border_1()
+                .border_color(if chat_menu_open {
+                    pal.accent_border
+                } else {
+                    gpui::transparent_black()
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| {
+                    s.bg(if chat_menu_open {
+                        pal.accent_soft
+                    } else {
+                        pal.surface2
+                    })
+                })
+                .tooltip(move |window, cx| {
+                    Tooltip::new(t(lang, "Tuỳ chọn hội thoại", "Conversation options"))
+                        .build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.work_folder_menu_open = false;
+                    this.work_snooze_menu_open = false;
+                    this.store.update(cx, |s, cx| {
+                        let next = !s.chat_menu;
+                        s.close_popovers();
+                        s.chat_menu = next;
+                        cx.notify();
+                    });
+                    cx.notify();
+                }))
+                .child(icon(
+                    IconKind::MoreHoriz,
+                    17.0,
+                    if chat_menu_open {
+                        pal.accent_fg
+                    } else {
+                        pal.muted
+                    },
+                )),
+        );
+
+        // 5. Bật/tắt Hồ sơ công việc (Work Dossier) kèm huy hiệu số đầu việc đang mở
+        let info_tip: &'static str = if cfg!(target_os = "macos") {
+            t(lang, "Hồ sơ công việc (Cmd+I)", "Work Dossier (Cmd+I)")
+        } else {
+            t(lang, "Hồ sơ công việc (Ctrl+I)", "Work Dossier (Ctrl+I)")
+        };
         let st_info = self.store.clone();
-        actions = actions.child(header_action_btn(
-            "chat-hdr-info",
-            t(lang, "Thông tin hội thoại", "Conversation info"),
-            IconKind::Info,
-            16.0,
-            show_info,
-            pal,
-            move |cx| {
-                social_actions::toggle_info(st_info.clone(), cx);
-            },
-        ));
+        let info_bg = if show_info {
+            pal.accent_soft
+        } else {
+            gpui::transparent_black()
+        };
+        let info_border = if show_info {
+            pal.accent_border
+        } else {
+            gpui::transparent_black()
+        };
+        let info_hover_bg = if show_info {
+            pal.accent_soft
+        } else {
+            pal.surface2
+        };
+        let info_fg = if show_info { pal.accent_fg } else { pal.muted };
+        let task_badge_txt = if open_task_count > 9 {
+            "9+".to_string()
+        } else {
+            open_task_count.to_string()
+        };
+        actions = actions.child(
+            div()
+                .id("chat-hdr-info")
+                .h(px(32.0))
+                .when(open_task_count == 0, |el| el.w(px(32.0)))
+                .when(open_task_count > 0, |el| el.px(px(8.0)).gap(px(5.0)))
+                .rounded(px(8.0))
+                .bg(info_bg)
+                .border_1()
+                .border_color(info_border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(move |s| s.bg(info_hover_bg))
+                .tooltip(move |window, cx| Tooltip::new(info_tip).build(window, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    social_actions::toggle_info(st_info.clone(), cx);
+                })
+                .child(icon(IconKind::Info, 16.0, info_fg))
+                .when(open_task_count > 0, |el| {
+                    el.child(
+                        div()
+                            .min_w(px(16.0))
+                            .h(px(16.0))
+                            .px(px(4.0))
+                            .rounded_full()
+                            .bg(pal.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_ink)
+                            .child(task_badge_txt),
+                    )
+                }),
+        );
 
         div()
             .id("chat-header")
@@ -1916,8 +2327,9 @@ impl ChatPaneView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(id_btn)
+            .child(work_controls)
             .child(actions)
             .into_any_element()
     }
@@ -3085,6 +3497,300 @@ impl ChatPaneView {
             .child(menu)
             .into_any_element()
     }
+
+    fn render_work_folder_menu(
+        &self,
+        tid: &str,
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (folders, current_folder_id) = {
+            let s = self.store.read(cx);
+            (
+                s.work_folders.clone(),
+                s.work_meta_for(tid).and_then(|m| m.folder_id.clone()),
+            )
+        };
+
+        let mut menu = div()
+            .id("work-folder-popover")
+            .absolute()
+            .top(px(54.0))
+            .right(px(120.0))
+            .w(px(216.0))
+            .p(px(5.0))
+            .rounded(px(11.0))
+            .bg(pal.glass)
+            .border_1()
+            .border_color(pal.border_strong)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        // Mục "Không gắn"
+        let none_active = current_folder_id.is_none();
+        let tid_none = tid.to_string();
+        menu = menu.child(
+            div()
+                .id("work-folder-opt-none")
+                .w_full()
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(7.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .bg(if none_active {
+                    pal.accent_soft
+                } else {
+                    gpui::transparent_black()
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(if none_active { pal.accent_soft } else { pal.surface3 }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.work_folder_menu_open = false;
+                    work_actions::set_thread_folder(this.store.clone(), tid_none.clone(), None, cx);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(if none_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if none_active { pal.accent_fg } else { pal.muted })
+                        .child(t(lang, "Không gắn", "No folder")),
+                )
+                .when(none_active, |el| {
+                    el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
+                }),
+        );
+
+        if !folders.is_empty() {
+            menu = menu.child(div().my(px(2.0)).h(px(1.0)).w_full().bg(pal.border));
+        }
+
+        for folder in folders {
+            let is_active = current_folder_id.as_deref() == Some(folder.id.as_str());
+            let dot_col = work_folder_color(&folder.color_key, pal);
+            let fid = folder.id.clone();
+            let tid_set = tid.to_string();
+            menu = menu.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "work-folder-opt-{}",
+                        folder.id
+                    ))))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .bg(if is_active {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(if is_active { pal.accent_soft } else { pal.surface3 }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.work_folder_menu_open = false;
+                        work_actions::set_thread_folder(
+                            this.store.clone(),
+                            tid_set.clone(),
+                            Some(fid.clone()),
+                            cx,
+                        );
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(div().size(px(8.0)).rounded_full().bg(dot_col).flex_shrink_0())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_size(px(12.5))
+                                    .font_weight(if is_active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if is_active { pal.accent_fg } else { pal.text })
+                                    .child(folder.name),
+                            ),
+                    )
+                    .when(is_active, |el| {
+                        el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
+                    }),
+            );
+        }
+
+        div()
+            .id("work-folder-scrim")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.work_folder_menu_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(menu)
+            .into_any_element()
+    }
+
+    fn render_work_snooze_menu(
+        &self,
+        tid: &str,
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now = work_actions::now_ms();
+        let targets = compute_snooze_targets(now);
+        let is_snoozed = is_snoozed_active(self.store.read(cx).work_meta_for(tid), now);
+
+        let presets: [(&'static str, &'static str, Option<i64>, bool); 4] = [
+            (
+                "work-snooze-1h",
+                t(lang, "+1 giờ", "+1 hour"),
+                Some(targets.plus_1h_ms),
+                false,
+            ),
+            (
+                "work-snooze-eve",
+                t(lang, "Chiều nay 17:00", "Today 17:00"),
+                Some(targets.today_evening_ms),
+                false,
+            ),
+            (
+                "work-snooze-morn",
+                t(lang, "Sáng mai 08:30", "Tomorrow 08:30"),
+                Some(targets.tomorrow_morning_ms),
+                false,
+            ),
+            (
+                "work-snooze-clear",
+                t(lang, "Bỏ hẹn", "Clear snooze"),
+                None,
+                true,
+            ),
+        ];
+
+        let mut menu = div()
+            .id("work-snooze-popover")
+            .absolute()
+            .top(px(54.0))
+            .right(px(90.0))
+            .w(px(210.0))
+            .p(px(5.0))
+            .rounded(px(11.0))
+            .bg(pal.glass)
+            .border_1()
+            .border_color(pal.border_strong)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (id, label, until_opt, is_clear) in presets {
+            if is_clear {
+                menu = menu.child(div().my(px(2.0)).h(px(1.0)).w_full().bg(pal.border));
+            }
+            let tid_s = tid.to_string();
+            let fg = if is_clear {
+                if is_snoozed { pal.danger } else { pal.muted }
+            } else {
+                pal.text
+            };
+            let ico_col = if is_clear {
+                if is_snoozed { pal.danger } else { pal.muted }
+            } else {
+                pal.amber
+            };
+            let ico_kind = if is_clear {
+                IconKind::Close
+            } else {
+                IconKind::Clock
+            };
+            menu = menu.child(
+                div()
+                    .id(id)
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(7.5))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.5))
+                    .text_color(fg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.surface3))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.work_snooze_menu_open = false;
+                        work_actions::snooze_thread(this.store.clone(), tid_s.clone(), until_opt, cx);
+                        cx.notify();
+                    }))
+                    .child(icon(ico_kind, 13.5, ico_col))
+                    .child(label),
+            );
+        }
+
+        div()
+            .id("work-snooze-scrim")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.work_snooze_menu_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(menu)
+            .into_any_element()
+    }
+}
+
+fn work_folder_color(color_key: &str, pal: Palette) -> gpui::Hsla {
+    match color_key.trim().to_ascii_lowercase().as_str() {
+        "pine" | "teal" | "green" => pal.accent,
+        "amber" | "orange" | "yellow" => pal.amber,
+        "crimson" | "red" | "rose" => pal.danger,
+        "slate" | "gray" | "grey" => pal.muted,
+        "indigo" | "blue" | "violet" => pal.accent2,
+        _ => pal.accent,
+    }
 }
 
 impl Render for ChatPaneView {
@@ -3390,7 +4096,7 @@ fn render_empty_pane(
 }
 
 /// Thẻ chào mừng đầu nhóm mới tạo (chuẩn Zalo: avatar + tên nhóm, hàng avatar thành viên + nút `+` mời thêm,
-/// nút `👋 Vẫy tay chào` gửi sticker ngay, dải 5 sticker chào gợi ý & nút mở QR/thông tin nhóm).
+/// nút `Vẫy tay chào` gửi sticker ngay, dải 5 sticker chào gợi ý & nút mở QR/thông tin nhóm).
 pub(crate) fn render_group_greeting_card(
     store: &Entity<AppStore>,
     id_salt: &str,
@@ -3521,7 +4227,7 @@ pub(crate) fn render_group_greeting_card(
                 media_actions::open_picker(st_wave.clone(), 0, cx);
             }
         })
-        .child("👋")
+        .child(icon(IconKind::Smile, 14.0, pal.accent_fg))
         .child(t(lang, "Vẫy tay chào", "Wave to say hi"));
 
     let subtitle = if !gdesc.is_empty() {
