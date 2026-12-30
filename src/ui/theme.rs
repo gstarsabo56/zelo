@@ -41,7 +41,7 @@ static SYNCED_PRIMARY_RGB: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Bộ màu chủ đạo (Primary) dựng sẵn cho Thiết lập -> Giao diện & hiển thị.
 pub const PRIMARY_PRESETS: &[(&str, &str, &str)] = &[
-    ("#0b7cff", "Xanh Zalo", "Zalo Blue"),
+    ("#3b82f6", "Xanh Zelo", "Zelo Cobalt"),
     ("#10b981", "Ngọc lục bảo", "Emerald"),
     ("#8b5cf6", "Tím oải hương", "Violet"),
     ("#f97316", "Cam năng động", "Tangerine"),
@@ -71,21 +71,21 @@ pub fn parse_hex_rgb(raw: &str) -> Option<u32> {
     }
 }
 
-/// Cập nhật màu chủ đạo toàn cục từ cấu hình (`"#0b7cff"` hoặc mã `#rrggbb` bất kỳ).
+/// Cập nhật màu chủ đạo toàn cục từ cấu hình (mặc định Zelo Cobalt hoặc mã `#rrggbb` bất kỳ).
 pub fn set_primary_color(raw: &str) {
     let next = match parse_hex_rgb(raw) {
-        Some(rgb) if rgb != 0x0b7cff => rgb & 0x00ff_ffff,
+        Some(rgb) if rgb != 0x0b7cff && rgb != 0x3b82f6 => rgb & 0x00ff_ffff,
         _ => DEFAULT_PRIMARY_SENTINEL,
     };
     ACTIVE_PRIMARY_RGB.store(next, Ordering::Relaxed);
 }
 
-/// Mã RGB 24-bit của màu chủ đạo hiện hành (trả về mặc định Zalo Blue nếu chưa tuỳ chỉnh).
+/// Mã RGB 24-bit của màu chủ đạo hiện hành (trả về mặc định Zelo Cobalt nếu chưa tuỳ chỉnh).
 #[inline]
 pub fn current_primary_rgb(is_light: bool) -> u32 {
     let v = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed);
     if v == DEFAULT_PRIMARY_SENTINEL {
-        if is_light { 0x0068ff } else { 0x0b7cff }
+        if is_light { 0x2563eb } else { 0x3b82f6 }
     } else {
         v & 0x00ff_ffff
     }
@@ -381,13 +381,13 @@ pub fn is_light_theme(theme: &str) -> bool {
 #[inline]
 fn resolve_primary_rgb(primary_raw: u32, is_light: bool) -> (bool, u32) {
     if primary_raw == DEFAULT_PRIMARY_SENTINEL {
-        (true, if is_light { 0x0068ff } else { 0x0b7cff })
+        (true, if is_light { 0x2563eb } else { 0x3b82f6 })
     } else {
         (false, primary_raw & 0x00ff_ffff)
     }
 }
 
-/// Bảng màu Obsidian Dark (mặc định).
+/// Bảng màu Graphite Dark (Power Pro mặc định).
 pub fn dark_palette() -> Palette {
     dark_palette_for(ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed))
 }
@@ -395,28 +395,28 @@ pub fn dark_palette() -> Palette {
 fn dark_palette_for(primary_raw: u32) -> Palette {
     let (is_default, acc_rgb) = resolve_primary_rgb(primary_raw, false);
     let acc2_rgb = if is_default {
-        0x3f9bff
+        0x60a5fa
     } else {
         mix_rgb(acc_rgb, 0xffffff, 0.20)
     };
     let acc_fg_rgb = if is_default {
-        0x7cb9ff
+        0x60a5fa
     } else {
         readable_accent_fg_rgb(acc_rgb, true)
     };
     let ink_rgb = contrast_ink_rgb(acc_rgb);
     let mine_rgb = if is_default {
-        0x173e73
+        0x1a3560
     } else {
-        mix_rgb(0x0d1524, acc_rgb, 0.30)
+        mix_rgb(0x10141c, acc_rgb, 0.30)
     };
     let mine_bd_rgb = if is_default {
-        0x60a8ff
+        0x60a5fa
     } else {
         mix_rgb(acc_rgb, 0xffffff, 0.25)
     };
     let (g0, g1, gh0, gh1) = if is_default {
-        (0x1fa2ff, 0x1d4ed8, 0x38b6ff, 0x2563eb)
+        (0x3b82f6, 0x2563eb, 0x60a5fa, 0x3b82f6)
     } else {
         (
             mix_rgb(acc_rgb, 0xffffff, 0.16),
@@ -429,68 +429,68 @@ fn dark_palette_for(primary_raw: u32) -> Palette {
     Palette {
         is_dark: true,
         is_oled: false,
-        control_track: hexa(0x080c14, 0.55),
-        bg: hex(0x070a10),
-        bg2: hex(0x0b0f17),
-        rail: hex(0x07090f),
-        rail_fg: hex(0x8a97ad),
-        rail_ink_rgb: 0xffffff,
-        rail_ink: hex(0xffffff),
-        rail_hover: hexa(0xffffff, 0.07),
-        rail_active: hexa(acc_rgb, 0.17),
-        panel2: hex(0x121826),
-        chat_bg: hex(0x080c13),
-        surface: hex(0x111622),
-        surface2: hex(0x161d2b),
-        surface3: hex(0x1e283b),
-        glass: hexa(0x0e131e, 0.96),
-        border: hexa(0xffffff, 0.085),
-        line_soft: hexa(0xffffff, 0.055),
-        border_strong: hexa(0xffffff, 0.16),
-        pinned_bg: hexa(0x101724, 0.82),
-        composer_bg: hexa(0x121927, 0.86),
-        hover_subtle: hexa(0xffffff, 0.065),
-        text: hex(0xeef3fb),
-        text2: hex(0xbcc7d9),
-        muted: hex(0x8a97ad),
-        faint: hex(0x6f7c93),
+        control_track: hexa(0x0f1115, 0.65),
+        bg: hex(0x0f1115),
+        bg2: hex(0x13161c),
+        rail: hex(0x0f1115),
+        rail_fg: hex(0x94a0b8),
+        rail_ink_rgb: 0xeef1f6,
+        rail_ink: hex(0xeef1f6),
+        rail_hover: hex(0x212733),
+        rail_active: hexa(acc_rgb, 0.16),
+        panel2: hex(0x181c24),
+        chat_bg: hex(0x101318),
+        surface: hex(0x181c24),
+        surface2: hex(0x212733),
+        surface3: hex(0x2a3140),
+        glass: hexa(0x151820, 0.94),
+        border: hex(0x232834),
+        line_soft: hex(0x1d222c),
+        border_strong: hex(0x323a4c),
+        pinned_bg: hexa(0x161a22, 0.92),
+        composer_bg: hex(0x161a22),
+        hover_subtle: hexa(0xffffff, 0.055),
+        text: hex(0xeef1f6),
+        text2: hex(0xc4cddc),
+        muted: hex(0x94a0b8),
+        faint: hex(0x67748d),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
         accent_fg: hex(acc_fg_rgb),
         accent_soft: hexa(acc_rgb, 0.16),
-        accent_border: hexa(acc2_rgb, 0.32),
+        accent_border: hexa(acc2_rgb, 0.34),
         accent_ink: hex(ink_rgb),
         accent_grad_start: hex(g0),
         accent_grad_end: hex(g1),
         accent_grad_hover_start: hex(gh0),
         accent_grad_hover_end: hex(gh1),
-        badge: hex(0xff3b3b),
+        badge: hex(0xe53935),
         green: hex(0x22c55e),
         mine: hex(mine_rgb),
-        mine_border: hexa(mine_bd_rgb, 0.30),
-        danger: hex(0xf05d67),
-        danger_soft: hexa(0xf05d67, 0.16),
-        danger_border: hexa(0xf05d67, 0.36),
+        mine_border: hexa(mine_bd_rgb, 0.32),
+        danger: hex(0xf2646e),
+        danger_soft: hexa(0xf2646e, 0.16),
+        danger_border: hexa(0xf2646e, 0.38),
         star: hex(0xeab954),
         amber: hex(0xf59e0b),
-        amber_soft: hexa(0xf59e0b, 0.14),
-        amber_border: hexa(0xf59e0b, 0.34),
+        amber_soft: hexa(0xf59e0b, 0.15),
+        amber_border: hexa(0xf59e0b, 0.36),
         online_dot: hex(0x22c55e),
-        overlay: hexa(0x03060c, 0.68),
-        scrim: hexa(0x03060c, 0.52),
-        dock_bg: hexa(0x151d2b, 0.88),
-        dock_border: hexa(0xffffff, 0.22),
+        overlay: hexa(0x06080d, 0.70),
+        scrim: hexa(0x06080d, 0.54),
+        dock_bg: hexa(0x161a22, 0.92),
+        dock_border: hex(0x323a4c),
         badge_fg: hex(0xffffff),
-        stage_bg: hex(0x080e1a),
-        stage_surface: hex(0x10192b),
-        stage_border: hexa(0xffffff, 0.14),
-        stage_text: hex(0xf4f8ff),
-        stage_muted: hex(0x9fb3cc),
+        stage_bg: hex(0x0b0e14),
+        stage_surface: hex(0x141923),
+        stage_border: hex(0x2a3140),
+        stage_text: hex(0xf4f7fc),
+        stage_muted: hex(0x9fb0c9),
     }
 }
 
-/// Nền chính tắt hẳn điểm ảnh OLED. Các lớp nổi và tin nhắn giữ độ tương phản riêng.
+/// Nền chính tắt hẳn điểm ảnh OLED True Black. Các lớp nổi và tin nhắn giữ độ tương phản riêng.
 fn oled_palette() -> Palette {
     oled_palette_for(ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed))
 }
@@ -498,43 +498,49 @@ fn oled_palette() -> Palette {
 fn oled_palette_for(primary_raw: u32) -> Palette {
     let dark = dark_palette_for(primary_raw);
     let black = hex(0x000000);
+    let mine_rgb = if primary_raw == DEFAULT_PRIMARY_SENTINEL {
+        0x162d54
+    } else {
+        mix_rgb(0x0d1017, dark.accent_rgb, 0.32)
+    };
     Palette {
         is_oled: true,
         bg: black,
-        bg2: black,
+        bg2: hex(0x07090d),
         rail: black,
         chat_bg: black,
-        panel2: black,
-        glass: black,
+        panel2: hex(0x07090d),
+        glass: hexa(0x07090d, 0.96),
         control_track: black,
-        rail_fg: hex(0xa6a6ab),
-        rail_hover: hexa(0xffffff, 0.10),
-        rail_active: hexa(dark.accent_rgb, 0.24),
-        surface: hex(0x101011),
-        surface2: hex(0x1b1b1e),
-        surface3: hex(0x2b2b30),
-        pinned_bg: hex(0x101011),
-        composer_bg: hex(0x101011),
-        hover_subtle: hexa(0xffffff, 0.09),
-        border: hexa(0xffffff, 0.12),
-        border_strong: hexa(0xffffff, 0.23),
-        line_soft: hexa(0xffffff, 0.08),
-        text: hex(0xf2f2f4),
-        text2: hex(0xcdcdd2),
-        muted: hex(0xa3a3aa),
-        faint: hex(0x8a8a91),
-        mine: hex(mix_rgb(0x101114, dark.accent_rgb, 0.32)),
-        danger_soft: hexa(0xf05d67, 0.18),
-        danger_border: hexa(0xf05d67, 0.40),
+        rail_fg: hex(0x9aa6be),
+        rail_hover: hex(0x191f2b),
+        rail_active: hexa(dark.accent_rgb, 0.18),
+        surface: hex(0x10141c),
+        surface2: hex(0x191f2b),
+        surface3: hex(0x232b3b),
+        pinned_bg: hex(0x0d1017),
+        composer_bg: hex(0x0d1017),
+        hover_subtle: hexa(0xffffff, 0.08),
+        border: hex(0x1e2430),
+        border_strong: hex(0x2d3546),
+        line_soft: hex(0x161b24),
+        text: hex(0xf2f4f8),
+        text2: hex(0xcbd3e1),
+        muted: hex(0x9aa6be),
+        faint: hex(0x6f7c95),
+        accent_soft: hexa(dark.accent_rgb, 0.18),
+        mine: hex(mine_rgb),
+        danger_soft: hexa(0xf2646e, 0.18),
+        danger_border: hexa(0xf2646e, 0.42),
         amber_soft: hexa(0xf59e0b, 0.16),
-        amber_border: hexa(0xf59e0b, 0.38),
-        overlay: hexa(0x000000, 0.75),
-        scrim: hexa(0x000000, 0.62),
-        dock_bg: hexa(0x090b10, 0.93),
-        dock_border: hexa(0xffffff, 0.26),
+        amber_border: hexa(0xf59e0b, 0.40),
+        overlay: hexa(0x000000, 0.78),
+        scrim: hexa(0x000000, 0.64),
+        dock_bg: hexa(0x0a0d13, 0.94),
+        dock_border: hex(0x2d3546),
         stage_bg: black,
-        stage_surface: hex(0x101012),
-        stage_border: hexa(0xffffff, 0.18),
+        stage_surface: hex(0x10141c),
+        stage_border: hex(0x232b3b),
         ..dark
     }
 }
@@ -559,7 +565,7 @@ pub(super) fn transition_oled_surfaces(mut pal: Palette, level: f32) -> Palette 
     pal
 }
 
-/// Bảng màu giao diện Sáng (Light Theme).
+/// Bảng màu Warm Alabaster Light (Power Pro).
 pub fn light_palette() -> Palette {
     light_palette_for(ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed))
 }
@@ -567,29 +573,24 @@ pub fn light_palette() -> Palette {
 fn light_palette_for(primary_raw: u32) -> Palette {
     let (is_default, acc_rgb) = resolve_primary_rgb(primary_raw, true);
     let acc2_rgb = if is_default {
-        0x1877ff
+        0x1d4ed8
     } else {
         mix_rgb(acc_rgb, 0x0b1220, 0.10)
     };
     let acc_fg_rgb = if is_default {
-        0x005ae0
+        0x1d4ed8
     } else {
         readable_accent_fg_rgb(acc_rgb, false)
     };
     let ink_rgb = contrast_ink_rgb(acc_rgb);
-    let rail_rgb = if is_default {
-        0x0068ff
-    } else {
-        mix_rgb(acc_rgb, 0x0b1220, 0.06)
-    };
-    let rail_ink = contrast_ink_rgb(rail_rgb);
+    let rail_ink = 0x16181d;
     let mine_rgb = if is_default {
-        0xe5f1ff
+        0xe8f0fe
     } else {
         mix_rgb(0xffffff, acc_rgb, 0.13)
     };
     let (g0, g1, gh0, gh1) = if is_default {
-        (0x1fa2ff, 0x1d4ed8, 0x38b6ff, 0x2563eb)
+        (0x3b82f6, 0x2563eb, 0x2563eb, 0x1d4ed8)
     } else {
         (
             mix_rgb(acc_rgb, 0xffffff, 0.14),
@@ -602,64 +603,64 @@ fn light_palette_for(primary_raw: u32) -> Palette {
     Palette {
         is_dark: false,
         is_oled: false,
-        control_track: hex(0xf4f4f2),
-        bg: hex(0xf4f4f2),
-        bg2: hex(0xffffff),
-        rail: hex(rail_rgb),
-        rail_fg: hexa(rail_ink, 0.86),
+        control_track: hex(0xecece6),
+        bg: hex(0xf1f1ed),
+        bg2: hex(0xf7f7f4),
+        rail: hex(0xf1f1ed),
+        rail_fg: hex(0x5a6170),
         rail_ink_rgb: rail_ink,
         rail_ink: hex(rail_ink),
-        rail_hover: hexa(rail_ink, 0.14),
-        rail_active: hexa(rail_ink, 0.22),
-        panel2: hex(0xf7f7f5),
-        chat_bg: hex(0xecebe7),
+        rail_hover: hex(0xecece6),
+        rail_active: hexa(acc_rgb, 0.11),
+        panel2: hex(0xf1f1ed),
+        chat_bg: hex(0xfafaf7),
         surface: hex(0xffffff),
-        surface2: hex(0xf4f4f2),
-        surface3: hex(0xe8e8e5),
-        glass: hexa(0xffffff, 0.96),
-        border: hexa(0x0f172a, 0.10),
-        line_soft: hexa(0x0f172a, 0.06),
-        border_strong: hexa(0x0f172a, 0.18),
-        pinned_bg: hex(0xf1f5f9),
+        surface2: hex(0xecece6),
+        surface3: hex(0xe2e2da),
+        glass: hexa(0xfafaf7, 0.96),
+        border: hex(0xe3e3dc),
+        line_soft: hex(0xebebe4),
+        border_strong: hex(0xcdcdc4),
+        pinned_bg: hex(0xf7f7f4),
         composer_bg: hex(0xffffff),
-        hover_subtle: hexa(0x0f172a, 0.06),
-        text: hex(0x111827),
-        text2: hex(0x374151),
-        muted: hex(0x6b7280),
-        faint: hex(0x8c95a3),
+        hover_subtle: hexa(0x16181d, 0.05),
+        text: hex(0x16181d),
+        text2: hex(0x373d49),
+        muted: hex(0x5a6170),
+        faint: hex(0x818998),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
         accent_fg: hex(acc_fg_rgb),
         accent_soft: hexa(acc_rgb, 0.11),
-        accent_border: hexa(acc_rgb, 0.26),
+        accent_border: hexa(acc_rgb, 0.28),
         accent_ink: hex(ink_rgb),
         accent_grad_start: hex(g0),
         accent_grad_end: hex(g1),
         accent_grad_hover_start: hex(gh0),
         accent_grad_hover_end: hex(gh1),
-        badge: hex(0xff3b3b),
+        badge: hex(0xdc2626),
         green: hex(0x16a34a),
         mine: hex(mine_rgb),
-        mine_border: hexa(acc_rgb, 0.20),
+        mine_border: hexa(acc_rgb, 0.22),
         danger: hex(0xd92d20),
         danger_soft: hexa(0xd92d20, 0.10),
         danger_border: hexa(0xd92d20, 0.30),
-        star: hex(0xd97706),
-        amber: hex(0xd97706),
-        amber_soft: hexa(0xd97706, 0.10),
-        amber_border: hexa(0xd97706, 0.30),
+        star: hex(0xb45309),
+        amber: hex(0xb45309),
+        amber_soft: hexa(0xd97706, 0.12),
+        amber_border: hexa(0xd97706, 0.32),
         online_dot: hex(0x22c55e),
-        overlay: hexa(0x0f172a, 0.42),
-        scrim: hexa(0x0f172a, 0.28),
-        dock_bg: hexa(0xffffff, 0.94),
-        dock_border: hexa(0x0f172a, 0.18),
+        overlay: hexa(0x16181d, 0.42),
+        scrim: hexa(0x16181d, 0.28),
+        dock_bg: hexa(0xfafaf7, 0.96),
+        dock_border: hex(0xcdcdc4),
         badge_fg: hex(0xffffff),
-        stage_bg: hex(0x0b1220),
-        stage_surface: hex(0x151f33),
-        stage_border: hexa(0xffffff, 0.16),
-        stage_text: hex(0xf4f8ff),
-        stage_muted: hex(0x9fb3cc),
+        stage_bg: hex(0x0f1115),
+        stage_surface: hex(0x181c24),
+        stage_border: hex(0x323a4c),
+        stage_text: hex(0xf4f7fc),
+        stage_muted: hex(0x9fb0c9),
     }
 }
 
@@ -757,10 +758,8 @@ fn selection_contrast(bg: Hsla, selection: Hsla) -> f32 {
 }
 
 fn text_selection_color(pal: &Palette) -> Hsla {
-    // Đo sau khi pha lên cả hai nền tin nhắn. Ngưỡng thấp hơn một chút
-    // so với độ tương phản của vùng chọn xanh mặc định (khoảng 1.15:1).
-    let incoming = if pal.is_dark { pal.surface2 } else { pal.surface };
-    if [incoming, pal.mine]
+    // Đo sau khi pha lên cả nền tin nhắn đến (`surface`/`surface2`) và tin nhắn đi (`mine`).
+    if [pal.surface, pal.surface2, pal.mine]
         .into_iter()
         .any(|bg| selection_contrast(bg, pal.accent_soft) < 1.14)
     {
@@ -830,11 +829,13 @@ mod tests {
     fn oled_uses_black_panels_and_distinct_message_surfaces() {
         let pal = oled_palette();
         assert!(pal.is_dark && pal.is_oled);
-        for bg in [pal.bg, pal.bg2, pal.rail, pal.chat_bg, pal.panel2, pal.glass] {
+        for bg in [pal.bg, pal.rail, pal.chat_bg] {
             assert_eq!(bg, hex(0));
         }
-        assert_ne!(pal.surface2, pal.chat_bg);
-        assert_ne!(pal.mine, pal.surface2);
+        assert_eq!(pal.bg2, hex(0x07090d));
+        assert_ne!(pal.surface, pal.chat_bg);
+        assert_ne!(pal.surface2, pal.surface);
+        assert_ne!(pal.mine, pal.surface);
         assert_ne!(dark_palette().chat_bg, pal.chat_bg);
         assert!(!palette("light").is_oled);
     }
@@ -1009,6 +1010,30 @@ mod tests {
 
         // Kiểm tra tương phản semantic tokens ở cả 3 chế độ (Dark, OLED, Light).
         for pal in [d1, oled, light, custom_dark] {
+            assert!(
+                contrast(pal.text, pal.bg) >= 12.0,
+                "text on bg contrast too low"
+            );
+            assert!(
+                contrast(pal.text, pal.surface) >= 12.0,
+                "text on surface contrast too low"
+            );
+            assert!(
+                contrast(pal.text, pal.mine) >= 7.0,
+                "text on mine bubble contrast too low"
+            );
+            assert!(
+                contrast(pal.muted, pal.surface) >= 4.5,
+                "muted on surface contrast too low"
+            );
+            assert!(
+                contrast(pal.danger, pal.surface) >= 4.5,
+                "danger on surface contrast too low"
+            );
+            assert!(
+                contrast(pal.amber, pal.surface) >= 4.5,
+                "amber on surface contrast too low"
+            );
             assert!(
                 contrast(pal.stage_text, pal.stage_bg) >= 10.0,
                 "stage_text contrast too low"

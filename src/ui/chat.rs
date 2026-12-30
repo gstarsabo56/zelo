@@ -928,15 +928,74 @@ impl ChatPaneView {
                     } else {
                         t(lang, "Chưa có tin nhắn nào", "No messages yet")
                     };
+                    let empty_hint = if loading_chat {
+                        None
+                    } else {
+                        Some(t(
+                            lang,
+                            "Nhập nội dung bên dưới để bắt đầu cuộc trò chuyện.",
+                            "Write a message below to start the conversation.",
+                        ))
+                    };
                     div()
                         .w_full()
                         .py(px(48.0))
+                        .px(px(16.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(13.0))
-                        .text_color(pal.muted)
-                        .child(empty_msg)
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(290.0))
+                                .px(px(18.0))
+                                .py(px(16.0))
+                                .rounded(px(12.0))
+                                .bg(pal.surface)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .size(px(34.0))
+                                        .rounded(px(9.0))
+                                        .bg(pal.surface2)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(
+                                            if loading_chat {
+                                                IconKind::Sync
+                                            } else {
+                                                IconKind::Chat
+                                            },
+                                            16.0,
+                                            pal.muted,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text)
+                                        .text_center()
+                                        .child(empty_msg),
+                                )
+                                .when_some(empty_hint, |el, hint| {
+                                    el.child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(pal.muted)
+                                            .text_center()
+                                            .child(hint),
+                                    )
+                                }),
+                        )
                         .into_any_element()
                 }
                 ChatListEntry::Row(r) => crate::ui::bubbles::render_message_row(
@@ -1561,7 +1620,7 @@ impl ChatPaneView {
         // Bấm Avatar + Tên: mở trang cá nhân (1-1) hoặc Group Popup (Nhóm)
         let st_id = self.store.clone();
         let tid_open = tid.to_string();
-        let avatar_sz = if is_group { 40.0 } else { 36.0 };
+        let avatar_sz = 36.0;
         let header_member_avatars: Vec<String> = {
             let s = self.store.read(cx);
             if s.group_info.id == tid && !s.group_info.member_avatars.is_empty() {
@@ -1599,14 +1658,14 @@ impl ChatPaneView {
             .id("chat-header-id")
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(9.0))
             .min_w(px(0.0))
             .flex_1()
             .px(px(4.0))
-            .py(px(3.0))
-            .rounded(px(10.0))
+            .py(px(2.0))
+            .rounded(px(8.0))
             .cursor_pointer()
-            .hover(move |s| s.bg(pal.hover_subtle))
+            .hover(move |s| s.bg(pal.surface2))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if is_group {
@@ -1630,10 +1689,10 @@ impl ChatPaneView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(1.0))
+                    .gap(px(0.5))
                     .child(
                         div()
-                            .text_size(px(14.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
                             .truncate()
@@ -1646,7 +1705,7 @@ impl ChatPaneView {
                                 .text_color(if typing {
                                     pal.accent_fg
                                 } else if is_online {
-                                    if pal.is_dark { hex(0x8be8ae) } else { pal.green }
+                                    pal.green
                                 } else {
                                     pal.muted
                                 })
@@ -1748,8 +1807,8 @@ impl ChatPaneView {
                 .child(
                     div()
                         .id("chat-hdr-call-audio-dis")
-                        .size(px(34.0))
-                        .rounded(px(10.0))
+                        .size(px(32.0))
+                        .rounded(px(8.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1758,13 +1817,13 @@ impl ChatPaneView {
                             Tooltip::new(t(lang, "Không hỗ trợ gọi", "Calls unavailable"))
                                 .build(window, cx)
                         })
-                        .child(icon(IconKind::Phone, 16.0, pal.muted)),
+                        .child(icon(IconKind::Phone, 15.5, pal.muted)),
                 )
                 .child(
                     div()
                         .id("chat-hdr-call-video-dis")
-                        .size(px(34.0))
-                        .rounded(px(10.0))
+                        .size(px(32.0))
+                        .rounded(px(8.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1773,7 +1832,7 @@ impl ChatPaneView {
                             Tooltip::new(t(lang, "Không hỗ trợ gọi video", "Video calls unavailable"))
                                 .build(window, cx)
                         })
-                        .child(icon(IconKind::Video, 16.0, pal.muted)),
+                        .child(icon(IconKind::Video, 15.5, pal.muted)),
                 );
         } else {
             if !is_group {
@@ -1844,13 +1903,13 @@ impl ChatPaneView {
 
         div()
             .id("chat-header")
-            .h(px(58.0))
+            .h(px(52.0))
             .w_full()
             .flex_shrink_0()
             .px(px(14.0))
             .bg(pal.bg2)
             .border_b_1()
-            .border_color(pal.line_soft)
+            .border_color(pal.border)
             .flex()
             .items_center()
             .justify_between()
@@ -3032,7 +3091,7 @@ impl Render for ChatPaneView {
 }
 
 // ---------------------------------------------------------------------------
-// Nút hành động chuẩn header (34×34 bo 10px, khớp `.chat-actions .icon-btn`)
+// Nút hành động chuẩn header (32x32 bo 8px)
 // ---------------------------------------------------------------------------
 
 fn header_action_btn(
@@ -3049,17 +3108,24 @@ fn header_action_btn(
     } else {
         gpui::transparent_black()
     };
+    let border = if active {
+        pal.accent_border
+    } else {
+        gpui::transparent_black()
+    };
     let hover_bg = if active {
         pal.accent_soft
     } else {
-        pal.hover_subtle
+        pal.surface2
     };
-    let fg = if active { pal.accent_fg } else { pal.muted };
+    let fg = if active { pal.accent } else { pal.muted };
     div()
         .id(id)
-        .size(px(34.0))
-        .rounded(px(10.0))
+        .size(px(32.0))
+        .rounded(px(8.0))
         .bg(bg)
+        .border_1()
+        .border_color(border)
         .flex()
         .items_center()
         .justify_center()
@@ -3088,77 +3154,196 @@ fn render_empty_pane(
     let logo = media_cache::zelo_logo();
     let logo_el: AnyElement = if let Some(img_arc) = logo {
         div()
-            .size(px(64.0))
-            .rounded(px(16.0))
+            .size(px(44.0))
+            .rounded(px(11.0))
             .overflow_hidden()
             .bg(pal.surface2)
-            .shadow_md()
+            .border_1()
+            .border_color(pal.border)
+            .flex_shrink_0()
             .child(
                 img(ImageSource::Render(img_arc))
-                    .size(px(64.0))
-                    .rounded(px(16.0))
+                    .size(px(44.0))
+                    .rounded(px(11.0))
                     .object_fit(ObjectFit::Cover),
             )
             .into_any_element()
     } else {
         div()
-            .size(px(64.0))
-            .rounded(px(16.0))
+            .size(px(44.0))
+            .rounded(px(11.0))
             .bg(pal.accent)
             .flex()
             .items_center()
             .justify_center()
-            .shadow_md()
-            .child(icon(IconKind::Chat, 30.0, hex(0xffffff)))
+            .flex_shrink_0()
+            .child(icon(IconKind::Chat, 22.0, pal.accent_ink))
             .into_any_element()
     };
 
+    let cmd_key = if cfg!(target_os = "macos") {
+        "Cmd+K"
+    } else {
+        "Ctrl+K"
+    };
+    let search_key = if cfg!(target_os = "macos") {
+        "Cmd+Shift+F"
+    } else {
+        "Ctrl+Shift+F"
+    };
+
+    let shortcut_row = |id: &'static str,
+                        label: &'static str,
+                        keycap: &'static str,
+                        clickable: bool| {
+        div()
+            .id(id)
+            .w_full()
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(8.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .when(clickable, |d| {
+                d.cursor_pointer().hover(move |s| s.bg(pal.surface2))
+            })
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pal.text2)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .px(px(7.0))
+                    .py(px(2.5))
+                    .rounded(px(6.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pal.text)
+                    .child(keycap),
+            )
+    };
+
+    let st_cmd = store.clone();
+    let row_cmd = shortcut_row(
+        "empty-shortcut-cmd",
+        t(lang, "Bảng lệnh nhanh", "Command Palette"),
+        cmd_key,
+        true,
+    )
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        st_cmd.update(cx, |s, cx| {
+            if !s.app_lock.locked() {
+                s.close_popovers();
+                s.command_palette_open = true;
+                cx.notify();
+            }
+        });
+    });
+
+    let st_search = store.clone();
+    let row_search = shortcut_row(
+        "empty-shortcut-search",
+        t(lang, "Tìm toàn cục", "Global search"),
+        search_key,
+        true,
+    )
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        st_search.update(cx, |s, cx| {
+            s.rail_tab = 0;
+            s.search_open = true;
+            cx.notify();
+        });
+    });
+
+    let row_snippet = shortcut_row(
+        "empty-shortcut-snippet",
+        t(lang, "Tin nhắn nhanh trong khung soạn", "Quick snippets in composer"),
+        "/",
+        false,
+    );
+
     let st_open = store.clone();
-    div()
-        .id("chat-empty-pane")
-        .flex_1()
-        .min_w(px(0.0))
-        .h_full()
-        .bg(pal.chat_bg)
+    let card = div()
+        .w_full()
+        .max_w(px(380.0))
+        .p(px(24.0))
+        .rounded(px(14.0))
+        .bg(pal.surface)
+        .border_1()
+        .border_color(pal.border)
         .flex()
         .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(12.0))
-        .p(px(24.0))
-        .child(logo_el)
+        .gap(px(16.0))
         .child(
             div()
-                .text_size(px(18.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(pal.text)
-                .child(t(lang, "Chọn một hội thoại", "Select a conversation")),
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(logo_el)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(16.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(pal.text)
+                                .child(t(lang, "Chọn một hội thoại", "Select a conversation")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(pal.muted)
+                                .child(t(
+                                    lang,
+                                    "Mở từ danh sách bên trái hoặc dùng phím tắt.",
+                                    "Open from the sidebar or jump with a shortcut.",
+                                )),
+                        ),
+                ),
         )
+        .child(div().w_full().h(px(1.0)).bg(pal.border))
         .child(
             div()
-                .text_size(px(13.5))
-                .text_color(pal.muted)
-                .child(t(lang, "Tin nhắn sẽ hiện ở đây.", "Messages will appear here.")),
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(row_cmd)
+                .child(row_search)
+                .child(row_snippet),
         )
         .when(compact_layout, |el| {
             el.child(
                 div()
                     .id("chat-empty-open-list")
-                    .mt(px(4.0))
-                    .px(px(14.0))
+                    .w_full()
                     .py(px(8.0))
-                    .rounded_full()
+                    .rounded(px(9.0))
                     .bg(pal.accent_soft)
                     .border_1()
-                    .border_color(pal.border_strong)
+                    .border_color(pal.accent_border)
                     .flex()
                     .items_center()
+                    .justify_center()
                     .gap(px(6.0))
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(pal.accent_fg)
+                    .text_color(pal.accent)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.surface2))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let should_uncollapse = st_open.update(cx, |s, cx| {
@@ -3181,10 +3366,23 @@ fn render_empty_pane(
                             st_open.update(cx, |s, _| s.shell_settings = updated);
                         }
                     })
-                    .child(icon(IconKind::Chat, 14.0, pal.accent_fg))
+                    .child(icon(IconKind::Chat, 14.0, pal.accent))
                     .child(t(lang, "Mở danh sách hội thoại", "Open conversations")),
             )
-        })
+        });
+
+    div()
+        .id("chat-empty-pane")
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .bg(pal.chat_bg)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .child(card)
         .into_any_element()
 }
 

@@ -1931,7 +1931,7 @@ impl Render for RootShell {
         //   (kéo dọc đàn hồi, đổi màu khi có unread, Quick Unread Peek, Stack Bubble tin mới & ngăn kéo nổi trượt mượt)
         let eff_vw = if vw > 100.0 { vw } else { self.last_viewport.0 };
         let sb_w = sidebar::compute_sidebar_width(is_compact, eff_vw);
-        let nav_panel_w = 64.0 + sb_w;
+        let nav_panel_w = rail::RAIL_WIDTH_PX + sb_w;
         let dock_p = self.dock_slide_progress.clamp(0.0, 1.0);
         let float_p = self.floating_slide_progress.clamp(0.0, 1.0);
         let show_docked_nav = dock_p > 0.002 && !is_mobile;
@@ -2698,8 +2698,8 @@ impl Render for RootShell {
             };
             let top_px = (if needs_csd { 34.0 } else { 0.0 })
                 + (if has_call_bar { 42.0 } else { 0.0 })
-                + 90.0;
-            let left_px = if is_mobile { 10.0 } else { 64.0 + 10.0 };
+                + 84.0;
+            let left_px = if is_mobile { 10.0 } else { rail::RAIL_WIDTH_PX + 10.0 };
             if sidebar_visible {
                 if let Some(ov) = sidebar::render_side_filter_overlay(
                     &self.store,

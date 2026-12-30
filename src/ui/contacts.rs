@@ -1758,11 +1758,11 @@ impl ContactsPaneView {
         let side_w = if is_mobile_req {
             0.0
         } else if vw > 100.0 && vw < 1060.0 {
-            286.0
+            280.0
         } else {
-            320.0
+            308.0
         };
-        let rail_w = if is_mobile_req { 0.0 } else { 64.0 };
+        let rail_w = if is_mobile_req { 0.0 } else { super::rail::RAIL_WIDTH_PX };
         let pane_w = if vw > 100.0 {
             (vw - rail_w - side_w).max(280.0)
         } else {

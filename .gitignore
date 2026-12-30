@@ -9,6 +9,10 @@ __pycache__/
 .projectmem/
 *.local.md
 
+# OS metadata
+.DS_Store
+**/.DS_Store
+
 # Local session & runtime data
 session.json
 *.db

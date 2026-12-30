@@ -21,7 +21,7 @@ use gpui::{
     AnimationExt as _, AnyElement, App, BoxShadow, ClipboardEntry, Context, Entity, Focusable as _,
     FontStyle, FontWeight, HighlightStyle, ImageSource, KeyDownEvent, MouseButton, ObjectFit,
     Render, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, div, img,
-    linear_color_stop, linear_gradient, point,
+    point,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{
@@ -2362,13 +2362,14 @@ impl ComposerView {
         let gen = self.attach_menu_gen;
         let button = div()
             .id("tool-file")
-            .size(px(30.0))
-            .rounded(px(8.0))
+            .size(px(28.0))
+            .rounded(px(7.0))
             .bg(if open {
                 pal.accent_soft
             } else {
                 gpui::transparent_black()
             })
+            .when(open, |el| el.border_1().border_color(pal.accent_border))
             .flex()
             .items_center()
             .justify_center()
@@ -2378,7 +2379,7 @@ impl ComposerView {
                 s.bg(if open {
                     pal.accent_soft
                 } else {
-                    pal.hover_subtle
+                    pal.surface2
                 })
             })
             .when(!open, |el| {
@@ -2522,13 +2523,14 @@ impl ComposerView {
         let gen = self.screenshot_menu_gen;
         let button = div()
             .id("tool-screenshot")
-            .size(px(30.0))
-            .rounded(px(8.0))
+            .size(px(28.0))
+            .rounded(px(7.0))
             .bg(if open {
                 pal.accent_soft
             } else {
                 gpui::transparent_black()
             })
+            .when(open, |el| el.border_1().border_color(pal.accent_border))
             .flex()
             .items_center()
             .justify_center()
@@ -2538,7 +2540,7 @@ impl ComposerView {
                 s.bg(if open {
                     pal.accent_soft
                 } else {
-                    pal.hover_subtle
+                    pal.surface2
                 })
             })
             .when(!open, |el| {
@@ -3274,6 +3276,7 @@ impl ComposerView {
         picker_open: bool,
         pick_tab: usize,
         fmt_open: bool,
+        snippet_active: bool,
         send_on_enter: bool,
         lang: Lang,
         pal: Palette,
@@ -3290,12 +3293,13 @@ impl ComposerView {
             } else {
                 gpui::transparent_black()
             };
-            let fg = if active { pal.accent_fg } else { pal.muted };
+            let fg = if active { pal.accent } else { pal.muted };
             div()
                 .id(id)
-                .size(px(30.0))
-                .rounded(px(8.0))
+                .size(px(28.0))
+                .rounded(px(7.0))
                 .bg(bg)
+                .when(active, |el| el.border_1().border_color(pal.accent_border))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3305,7 +3309,7 @@ impl ComposerView {
                     s.bg(if active {
                         pal.accent_soft
                     } else {
-                        pal.hover_subtle
+                        pal.surface2
                     })
                 })
                 .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
@@ -3313,7 +3317,7 @@ impl ComposerView {
                     cx.stop_propagation();
                     on_click(window, cx);
                 })
-                .child(icon(kind, 17.0, fg))
+                .child(icon(kind, 15.5, fg))
                 .into_any_element()
         };
 
@@ -3334,8 +3338,7 @@ impl ComposerView {
             )
         };
 
-        // Thanh công cụ khung soạn tin:
-        // ĐÚNG 4 nút: Biểu cảm gộp (Emoji · Sticker · GIF), Gửi ảnh, Gửi tệp, Định dạng Aa + gợi ý phím tắt bên phải.
+        // Thanh công cụ khung soạn tin: Biểu cảm · Ảnh · Tệp · Chụp màn hình · Danh thiếp · Tin nhắn nhanh (/) · Định dạng Aa
         div()
             .flex()
             .items_center()
@@ -3344,13 +3347,13 @@ impl ComposerView {
             .pt(px(5.0))
             .pb(px(4.0))
             .border_b_1()
-            .border_color(pal.line_soft)
+            .border_color(pal.border)
             // 1. Nút biểu cảm gộp duy nhất (Emoji · Sticker · GIF)
             .child(
                 div()
                     .id("tool-picker")
-                    .size(px(30.0))
-                    .rounded(px(8.0))
+                    .size(px(28.0))
+                    .rounded(px(7.0))
                     .bg(if picker_open {
                         pal.accent_soft
                     } else {
@@ -3368,7 +3371,7 @@ impl ComposerView {
                         s.bg(if picker_open {
                             pal.accent_soft
                         } else {
-                            pal.hover_subtle
+                            pal.surface2
                         })
                     })
                     .tooltip(move |window, cx| {
@@ -3392,8 +3395,6 @@ impl ComposerView {
                             .take()
                             .is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(400))
                         {
-                            // Picker đang thuộc cửa sổ này thì đóng; đang thuộc cửa sổ kia
-                            // thì chuyển picker sang cửa sổ vừa bấm thay vì đóng mất.
                             let owned_here = this.store.read(cx).picker_in_lightbox
                                 == this.in_lightbox_window;
                             this.store.update(cx, |s, cx| {
@@ -3405,7 +3406,6 @@ impl ComposerView {
                             });
                         } else {
                             let cur_tab = this.store.read(cx).pick_tab;
-                            // Gắn picker vào đúng cửa sổ đang mở nó (chính hay lightbox).
                             this.store.update(cx, |s, cx| {
                                 s.picker_in_lightbox = this.in_lightbox_window;
                                 cx.notify();
@@ -3415,8 +3415,8 @@ impl ComposerView {
                     }))
                     .child(icon(
                         IconKind::Smile,
-                        17.0,
-                        if picker_open { pal.accent_fg } else { pal.muted },
+                        15.5,
+                        if picker_open { pal.accent } else { pal.muted },
                     )),
             )
             // 2. Gửi ảnh (chọn nhiều)
@@ -3431,7 +3431,7 @@ impl ComposerView {
             ))
             // 3. Gửi tệp / thư mục (menu chọn)
             .child(self.render_attach_button(lang, pal, cx))
-            // 3b. Chụp màn hình (popover 2 chế độ kèm/ẩn Zalux)
+            // 3b. Chụp màn hình (popover 2 chế độ kèm/ẩn Zelo)
             .child(self.render_screenshot_button(lang, pal, cx))
             // 3c. Gửi danh thiếp
             .child(tool_btn(
@@ -3443,13 +3443,78 @@ impl ComposerView {
                     chat_actions::open_send_card(store_card.clone(), cx);
                 }),
             ))
+            // 3d. Tin nhắn nhanh (/) — giúp khám phá và mở bảng snippet bằng chuột lẫn bàn phím
+            .child(
+                div()
+                    .id("tool-snippet")
+                    .size(px(28.0))
+                    .rounded(px(7.0))
+                    .bg(if snippet_active {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(snippet_active, |el| {
+                        el.border_1().border_color(pal.accent_border)
+                    })
+                    .text_color(if snippet_active { pal.accent } else { pal.muted })
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if snippet_active {
+                            pal.accent_soft
+                        } else {
+                            pal.surface2
+                        })
+                    })
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Tin nhắn nhanh (gõ /)", "Quick snippets (type /)"))
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let cur_draft = this.store.read(cx).draft.clone();
+                        let cursor = this.draft_input.read(cx).selected_range().end;
+                        if let Some((slash_pos, end, q)) = snippet_query_at_cursor(&cur_draft, cursor) {
+                            if this.snippet_dismissed_at == Some(slash_pos) {
+                                this.snippet_dismissed_at = None;
+                                this.focus_draft(window, cx);
+                                cx.notify();
+                            } else if q.is_empty() && end == cur_draft.len() {
+                                let trimmed = cur_draft[..slash_pos]
+                                    .strip_suffix('\n')
+                                    .unwrap_or(&cur_draft[..slash_pos])
+                                    .to_string();
+                                this.snippet_dismissed_at = None;
+                                this.set_draft_and_focus(trimmed, window, cx);
+                            } else {
+                                this.snippet_dismissed_at = Some(slash_pos);
+                                cx.notify();
+                            }
+                        } else {
+                            let next = if cur_draft.is_empty() || cur_draft.ends_with('\n') {
+                                format!("{cur_draft}/")
+                            } else {
+                                format!("{cur_draft}\n/")
+                            };
+                            this.snippet_dismissed_at = None;
+                            this.set_draft_and_focus(next, window, cx);
+                        }
+                    }))
+                    .child("/"),
+            )
             // 4. Định dạng tin nhắn Aa
             .child(
                 div()
                     .id("tool-fmt-aa")
-                    .h(px(30.0))
+                    .h(px(28.0))
                     .px(px(7.0))
-                    .rounded(px(8.0))
+                    .rounded(px(7.0))
                     .bg(if fmt_open {
                         pal.accent_soft
                     } else {
@@ -3458,8 +3523,8 @@ impl ComposerView {
                     .when(fmt_open, |el| {
                         el.border_1().border_color(pal.accent_border)
                     })
-                    .text_color(if fmt_open { pal.accent_fg } else { pal.muted })
-                    .text_size(px(12.5))
+                    .text_color(if fmt_open { pal.accent } else { pal.muted })
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex()
                     .items_center()
@@ -3470,7 +3535,7 @@ impl ComposerView {
                         s.bg(if fmt_open {
                             pal.accent_soft
                         } else {
-                            pal.hover_subtle
+                            pal.surface2
                         })
                     })
                     .tooltip(move |window, cx| {
@@ -3588,18 +3653,18 @@ impl Render for ComposerView {
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .px(px(16.0))
+                .px(px(12.0))
                 .pt(px(4.0))
-                .pb(px(12.0))
+                .pb(px(10.0))
                 .bg(pal.chat_bg)
                 .child(
                     div()
                         .id("composer-locked-banner")
                         .w_full()
-                        .min_h(px(48.0))
-                        .px(px(16.0))
-                        .py(px(12.0))
-                        .rounded(px(16.0))
+                        .min_h(px(46.0))
+                        .px(px(14.0))
+                        .py(px(11.0))
+                        .rounded(px(12.0))
                         .bg(pal.composer_bg)
                         .border_1()
                         .border_color(pal.border_strong)
@@ -3684,6 +3749,8 @@ impl Render for ComposerView {
         let snippet_ctx = snippet_ctx
             .filter(|(slash_pos, _, _, _)| self.snippet_dismissed_at != Some(*slash_pos));
 
+        let snippet_active = snippet_ctx.is_some();
+
         let store_paste = self.store.clone();
         let input_paste = self.draft_input.clone();
         let view_paste = cx.entity().downgrade();
@@ -3701,9 +3768,9 @@ impl Render for ComposerView {
             .flex_col()
             .gap(px(6.0))
             .flex_shrink_0()
-            .px(px(16.0))
+            .px(px(12.0))
             .pt(px(4.0))
-            .pb(px(12.0))
+            .pb(px(10.0))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     crate::ui::bubbles::clear_msg_hover(&st_comp_hov, cx);
@@ -3837,7 +3904,7 @@ impl Render for ComposerView {
             root = root.child(self.render_attachments_strip(&pending_att, lang, pal, cx));
         }
 
-        // Vỏ 2 tầng nổi (floating card) trên nền đồng màu `pal.chat_bg`, viền sáng + glow khi focus:
+        // Thẻ soạn tin nổi (anchored floating workspace card), viền mảnh 1px chuẩn xác.
         let mut shell = div()
             .id("composer-shell")
             .w_full()
@@ -3845,7 +3912,7 @@ impl Render for ComposerView {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
-            .rounded(px(16.0))
+            .rounded(px(12.0))
             .bg(if super::wallpaper::visible(self.store.read(cx)) {
                 gpui::Hsla { a: 1.0, ..pal.composer_bg }
             } else {
@@ -3853,36 +3920,32 @@ impl Render for ComposerView {
             })
             .border_1()
             .border_color(if is_focused {
-                if pal.is_dark {
-                    hexa(0x3b9eff, 0.80)
-                } else {
-                    pal.accent
-                }
+                pal.accent
             } else {
                 pal.border_strong
             })
             .shadow(if is_focused {
                 vec![
                     BoxShadow {
-                        color: hexa(pal.accent_rgb, if pal.is_dark { 0.30 } else { 0.18 }),
+                        color: hexa(pal.accent_rgb, if pal.is_dark { 0.24 } else { 0.14 }),
                         offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(14.0),
-                        spread_radius: px(1.0),
+                        blur_radius: px(10.0),
+                        spread_radius: px(0.5),
                         inset: false,
                     },
                     BoxShadow {
-                        color: hexa(0x000000, if pal.is_dark { 0.34 } else { 0.08 }),
-                        offset: point(px(0.0), px(4.0)),
-                        blur_radius: px(16.0),
+                        color: pal.scrim.alpha(if pal.is_dark { 0.28 } else { 0.08 }),
+                        offset: point(px(0.0), px(3.0)),
+                        blur_radius: px(12.0),
                         spread_radius: px(0.0),
                         inset: false,
                     },
                 ]
             } else {
                 vec![BoxShadow {
-                    color: hexa(0x000000, if pal.is_dark { 0.32 } else { 0.08 }),
-                    offset: point(px(0.0), px(4.0)),
-                    blur_radius: px(16.0),
+                    color: pal.scrim.alpha(if pal.is_dark { 0.26 } else { 0.07 }),
+                    offset: point(px(0.0), px(3.0)),
+                    blur_radius: px(12.0),
                     spread_radius: px(0.0),
                     inset: false,
                 }]
@@ -3892,6 +3955,7 @@ impl Render for ComposerView {
                 picker_open,
                 pick_tab,
                 fmt_open,
+                snippet_active,
                 send_on_enter,
                 lang,
                 pal,
@@ -4044,47 +4108,21 @@ impl Render for ComposerView {
 
         let textarea_wrap = div().flex_1().min_w_0().px(px(2.0)).py(px(1.0)).child(ta);
 
-        // Nút Gửi ("Soft Squircle Gem"): gradient 135° đồng bộ theo màu Primary + mũi tên đối lập màu (`pal.accent_ink`)
+        // Nút Gửi sắc nét (`pal.accent` khi có nội dung; `pal.surface2` khi khung trống).
         let right_btn: AnyElement = if can_send {
-            let g0 = pal.accent_grad_start;
-            let g1 = pal.accent_grad_end;
-            let gh0 = pal.accent_grad_hover_start;
-            let gh1 = pal.accent_grad_hover_end;
-            let border_tint = if crate::ui::theme::contrast_ink_rgb(pal.accent_rgb) == 0xffffff {
-                hexa(0xffffff, 0.24)
-            } else {
-                hexa(0x0b1220, 0.16)
-            };
             div()
                 .id("composer-send-btn")
-                .size(px(34.0))
-                .rounded(px(10.0))
-                .bg(linear_gradient(
-                    135.0,
-                    linear_color_stop(g0, 0.0),
-                    linear_color_stop(g1, 1.0),
-                ))
+                .size(px(32.0))
+                .rounded(px(8.0))
+                .bg(pal.accent)
                 .border_1()
-                .border_color(border_tint)
-                .shadow(vec![BoxShadow {
-                    color: hexa(pal.accent_rgb, if pal.is_dark { 0.42 } else { 0.28 }),
-                    offset: point(px(0.0), px(3.0)),
-                    blur_radius: px(10.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }])
+                .border_color(pal.accent_border)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(move |s| {
-                    s.bg(linear_gradient(
-                        135.0,
-                        linear_color_stop(gh0, 0.0),
-                        linear_color_stop(gh1, 1.0),
-                    ))
-                })
+                .hover(move |s| s.bg(pal.accent2))
                 .active(|s| s.opacity(0.88))
                 .tooltip(move |window, cx| {
                     Tooltip::new(t(lang, "Gửi tin nhắn", "Send message")).build(window, cx)
@@ -4093,22 +4131,22 @@ impl Render for ComposerView {
                     cx.stop_propagation();
                     chat_actions::send_text_now(store_send.clone(), cx);
                 })
-                .child(icon(IconKind::Send, 17.0, pal.accent_ink))
+                .child(icon(IconKind::Send, 15.5, pal.accent_ink))
                 .into_any_element()
         } else {
             div()
                 .id("composer-like-btn")
-                .size(px(34.0))
-                .rounded_full()
-                .bg(pal.accent_soft)
+                .size(px(32.0))
+                .rounded(px(8.0))
+                .bg(pal.surface2)
                 .border_1()
-                .border_color(pal.accent_border)
+                .border_color(pal.border)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hexa(pal.accent_rgb, 0.26)))
+                .hover(move |s| s.bg(pal.surface3))
                 .tooltip(move |window, cx| {
                     Tooltip::new(t(lang, "Gửi nhanh lượt thích", "Send quick like"))
                         .build(window, cx)
@@ -4117,7 +4155,7 @@ impl Render for ComposerView {
                     cx.stop_propagation();
                     chat_actions::send_quick_like(store_like.clone(), cx);
                 })
-                .child(icon(IconKind::Like, 16.5, pal.accent_fg))
+                .child(icon(IconKind::Like, 15.5, pal.muted))
                 .into_any_element()
         };
 

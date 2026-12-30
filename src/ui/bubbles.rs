@@ -1651,13 +1651,13 @@ fn chat_pane_width(store: &Entity<AppStore>, window: &Window, cx: &App) -> f32 {
     } else {
         s.viewport.0 as f32
     };
-    let rail_w = 64.0f32;
+    let rail_w = super::rail::RAIL_WIDTH_PX;
     let side_w = if vw < 900.0 {
         0.0
     } else if vw < 1060.0 {
-        286.0
+        280.0
     } else {
-        320.0
+        308.0
     };
     let info_w = if s.show_info && s.rail_tab != 1 && s.active.is_some() && vw >= 1160.0 {
         300.0
@@ -1887,22 +1887,15 @@ pub fn render_message_row(
                 .justify_center()
                 .child(
                     div()
-                        .px(px(12.0))
-                        .py(px(3.5))
+                        .px(px(10.0))
+                        .py(px(3.0))
                         .rounded_full()
-                        .bg(if pal.is_oled {
-                            pal.surface2
-                        } else if pal.is_dark {
-                            hexa(0x161d2b, 0.90)
-                        } else {
-                            hexa(0x0f172a, 0.08)
-                        })
+                        .bg(pal.surface)
                         .border_1()
                         .border_color(pal.border)
-                        .text_size(px(11.5))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(pal.muted)
-                        .when(wallpaper, |d| d.bg(pal.surface).text_color(pal.text2))
+                        .text_color(if wallpaper { pal.text2 } else { pal.muted })
                         .child(label),
                 )
                 .into_any_element()
@@ -2339,8 +2332,8 @@ pub fn render_message_row(
                 footer = footer.child(render_tick(&msg, *idx, pal, lang));
             }
 
-            // Nền bong bóng (tin đến `pal.surface2`, tin đi `pal.mine`,
-            // và nền gradient nổi bật cho tin Kiểu chữ `decorInfo`).
+            // Nền bong bóng: tin đến `pal.surface` + viền hairline `pal.border`, tin đi `pal.mine` + `pal.mine_border`,
+            // và nền gradient nổi bật cho tin Kiểu chữ `decorInfo`.
             let decor_cls =
                 if !is_recalled && !is_e2ee && !is_sticker_row && !is_poll && !is_media_only {
                 decor_class_of(&msg.raw)
@@ -2353,10 +2346,7 @@ pub fn render_message_row(
                 decor_bubble_background(dc, pal.is_dark)
             } else if *mine {
                 pal.mine.into()
-            } else if pal.is_dark {
-                pal.surface2.into()
             } else {
-                // Light mode: nền trắng tinh `#ffffff` khớp khung chatbox để bong bóng nổi rõ trên nền `#ecebe7`.
                 pal.surface.into()
             };
             let bubble_border = if is_flashing {
@@ -2375,8 +2365,8 @@ pub fn render_message_row(
                 pal.border
             };
 
-            let r_big = px(17.0);
-            let r_tight = px(5.0);
+            let r_big = px(12.0);
+            let r_tight = px(4.0);
             let mut bubble_box = div()
                 .id(ElementId::Name(SharedString::from(format!("msg-bub-{idx}"))))
                 .relative()
@@ -2389,7 +2379,7 @@ pub fn render_message_row(
 
             if is_media_only {
                 bubble_box = bubble_box
-                    .rounded(px(14.0))
+                    .rounded(px(12.0))
                     .overflow_hidden()
                     .border_1()
                     .border_color(bubble_border);
@@ -2397,9 +2387,9 @@ pub fn render_message_row(
                     bubble_box = bubble_box.border_2().shadow_md();
                 }
             } else if is_has_media {
-                // Ảnh/Album kèm chú thích: ảnh tràn sát mép trên/trái/phải trong cùng card bo 14px như chat.zalo.me.
+                // Ảnh/Album kèm chú thích: ảnh tràn sát mép trên/trái/phải trong cùng card bo 12px.
                 bubble_box = bubble_box
-                    .rounded(px(14.0))
+                    .rounded(px(12.0))
                     .overflow_hidden()
                     .border_1()
                     .border_color(bubble_border);
@@ -2408,9 +2398,8 @@ pub fn render_message_row(
                 }
             } else if !is_sticker_row && !is_poll {
                 bubble_box = bubble_box
-                    .px(px(13.0))
-                    .pt(px(8.0))
-                    .pb(px(6.0))
+                    .px(px(11.0))
+                    .py(px(7.0))
                     .border_1()
                     .border_color(bubble_border)
                     .rounded_tl(if !*mine && !*first_of_group && !is_flashing {
@@ -2433,35 +2422,26 @@ pub fn render_message_row(
                     } else {
                         r_big
                     });
-                if !pal.is_dark && !is_flashing {
-                    bubble_box = bubble_box.shadow(vec![BoxShadow {
-                        color: hexa(0x0f172a, 0.055),
-                        offset: point(px(0.0), px(1.0)),
-                        blur_radius: px(3.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    }]);
-                }
                 if is_flashing {
                     // Phát sáng viền tinh tế bằng BoxShadow — giữ nguyên `border_1` để KHÔNG ĐẨY layout!
                     bubble_box = bubble_box
                         .border_color(pal.accent2)
                         .shadow(vec![BoxShadow {
-                            color: hexa(0x3f9bff, if pal.is_dark { 0.50 } else { 0.36 }),
+                            color: hexa(pal.accent_rgb, if pal.is_dark { 0.45 } else { 0.32 }),
                             offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(14.0),
-                            spread_radius: px(2.0),
+                            blur_radius: px(12.0),
+                            spread_radius: px(1.5),
                             inset: false,
                         }]);
                 }
             } else if is_flashing {
                 bubble_box = bubble_box
-                    .rounded(px(14.0))
+                    .rounded(px(12.0))
                     .shadow(vec![BoxShadow {
-                        color: hexa(0x3f9bff, if pal.is_dark { 0.50 } else { 0.36 }),
+                        color: hexa(pal.accent_rgb, if pal.is_dark { 0.45 } else { 0.32 }),
                         offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(14.0),
-                        spread_radius: px(2.0),
+                        blur_radius: px(12.0),
+                        spread_radius: px(1.5),
                         inset: false,
                     }]);
             }
@@ -2972,16 +2952,16 @@ pub fn render_message_row(
             };
 
             // Khoảng cách dọc tinh gọn giữa các cụm tin nhắn:
-            // - Cùng người gửi liền kề: tổng khe hở 3px (`pt: 1.5, pb: 1.5`, không có khoảng chết từ nút like ẩn!)
-            // - Khác người gửi / đầu cụm: tổng khe hở 10.5px (`pt: 9.0, pb: 1.5`)
-            // - Có reaction pill thực tế: cộng thêm 3px đáy để pill không chạm vào tin tiếp theo.
-            let mt = if *first_of_group { px(9.0) } else { px(1.5) };
+            // - Cùng người gửi liền kề: tổng khe hở 2.5px (`pt: 1.25, pb: 1.25`)
+            // - Khác người gửi / đầu cụm: tách lượt rõ ràng (`pt: 10.0, pb: 1.25`)
+            // - Có reaction pill thực tế: cộng thêm đáy để pill không chạm vào tin tiếp theo.
+            let mt = if *first_of_group { px(10.0) } else { px(1.25) };
             let mb = if has_visible_reactions {
                 px(4.5)
             } else if is_photo_album {
                 px(2.5)
             } else {
-                px(1.5)
+                px(1.25)
             };
 
             let st_row_hov = store.clone();

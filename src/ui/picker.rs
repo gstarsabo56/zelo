@@ -2375,9 +2375,9 @@ impl Render for PickerView {
         let side_w = if vw > 100.0 && vw < 900.0 {
             0.0
         } else if vw > 100.0 && vw < 1060.0 {
-            286.0
+            280.0
         } else {
-            320.0
+            308.0
         };
         let info_w = if show_info && rail_tab != 1 && has_active && vw >= 1160.0 {
             300.0
@@ -2385,7 +2385,7 @@ impl Render for PickerView {
             0.0
         };
         let avail_w = if vw > 100.0 {
-            (vw - 64.0 - side_w - info_w - 24.0).max(280.0)
+            (vw - super::rail::RAIL_WIDTH_PX - side_w - info_w - 24.0).max(280.0)
         } else {
             PICKER_W_BIG
         };

@@ -3755,7 +3755,7 @@ impl Render for InfoPanelView {
         let live_vw = logical(window.viewport_size().width);
         let is_overlay = live_vw > 100.0 && live_vw < 1160.0;
         let info_w = if is_overlay {
-            (live_vw - 64.0 - 44.0).clamp(260.0, 312.0)
+            (live_vw - super::rail::RAIL_WIDTH_PX - 44.0).clamp(260.0, 312.0)
         } else {
             300.0
         };

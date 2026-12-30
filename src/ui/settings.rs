@@ -3486,8 +3486,9 @@ impl SettingsModalView {
                     .gap(px(6.0))
                     .flex_shrink_0();
                 for (hex_str, vi_name, en_name) in crate::ui::theme::PRIMARY_PRESETS {
-                    let sw_rgb = crate::ui::theme::parse_hex_rgb(hex_str).unwrap_or(0x0b7cff);
-                    let is_sel = sw_rgb == cur_pri_rgb;
+                    let sw_rgb = crate::ui::theme::parse_hex_rgb(hex_str).unwrap_or(0x3b82f6);
+                    let is_sel = sw_rgb == cur_pri_rgb
+                        || (sw_rgb == 0x3b82f6 && cur_pri_rgb == 0x0b7cff);
                     let ink = crate::ui::theme::contrast_ink_for_rgb(sw_rgb);
                     let st_sw = self.store.clone();
                     let tip = if lang.is_en() { *en_name } else { *vi_name };
