@@ -13,14 +13,13 @@ use gpui::{
     AnyElement, App, BoxShadow, Context, ElementId, Entity, FontWeight, KeyDownEvent, ScrollHandle,
     SharedString, Subscription, Window, div, point,
 };
-use gpui_component::Sizable as _;
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use serde_json::json;
 
 use crate::api;
 use crate::app::{AppEvent, AppStore, chat_actions, profile_actions};
 use crate::i18n::{Lang, t};
-use crate::ui::common::{render_avatar, should_notify_gated, vertical_scrollbar_auto};
+use crate::ui::common::{avatar_squircle, should_notify_gated, vertical_scrollbar_auto};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::sidebar::fold_vi_search;
 use crate::ui::theme::{Palette, hexa, palette};
@@ -926,35 +925,35 @@ impl Render for CommandPaletteModalView {
         let mut list = div()
             .id("cmd-palette-list")
             .w_full()
-            .max_h(px(360.0))
+            .max_h(px(400.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p(px(6.0))
+            .p(px(8.0))
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(3.0));
 
         if entries.is_empty() {
             list = list.child(
                 div()
                     .w_full()
-                    .py(px(28.0))
-                    .px(px(16.0))
+                    .py(px(34.0))
+                    .px(px(20.0))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(4.0))
+                    .gap(px(6.0))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text2)
                             .child(t(lang, "Không tìm thấy kết quả phù hợp", "No matching results")),
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .child(t(
                                 lang,
@@ -981,13 +980,13 @@ impl Render for CommandPaletteModalView {
                 };
                 let leading: AnyElement = match item.category {
                     PaletteCategory::Conversation if !item.avatar.trim().is_empty() => {
-                        render_avatar(&self.store, &item.avatar, &item.title, 28.0, false, pal, cx)
+                        avatar_squircle(&self.store, &item.avatar, &item.title, 32.0, 9.0, false, pal, cx)
                     }
                     _ => {
                         let ic = entry_icon(&item.action, item.is_group, item.is_cloud);
                         div()
-                            .size(px(28.0))
-                            .rounded(px(8.0))
+                            .size(px(32.0))
+                            .rounded(px(9.0))
                             .bg(if is_sel { pal.accent_soft } else { pal.surface2 })
                             .border_1()
                             .border_color(if is_sel { pal.accent_border } else { pal.border })
@@ -997,7 +996,7 @@ impl Render for CommandPaletteModalView {
                             .flex_shrink_0()
                             .child(icon(
                                 ic,
-                                14.5,
+                                16.0,
                                 if is_sel { pal.accent_fg } else { pal.muted },
                             ))
                             .into_any_element()
@@ -1012,9 +1011,9 @@ impl Render for CommandPaletteModalView {
                             item.id
                         ))))
                         .w_full()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(9.0))
+                        .px(px(14.0))
+                        .py(px(11.0))
+                        .rounded(px(11.0))
                         .bg(if is_sel {
                             pal.accent_soft
                         } else {
@@ -1028,7 +1027,7 @@ impl Render for CommandPaletteModalView {
                         })
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(px(12.0))
                         .cursor_pointer()
                         .hover(move |s| {
                             s.bg(if is_sel { pal.accent_soft } else { pal.surface2 })
@@ -1044,10 +1043,10 @@ impl Render for CommandPaletteModalView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(1.5))
+                                .gap(px(2.5))
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(14.5))
                                         .font_weight(if is_sel {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -1060,7 +1059,7 @@ impl Render for CommandPaletteModalView {
                                 .when(!item.subtitle.is_empty(), |d| {
                                     d.child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(px(13.0))
                                             .text_color(pal.muted)
                                             .truncate()
                                             .child(item.subtitle.clone()),
@@ -1070,11 +1069,11 @@ impl Render for CommandPaletteModalView {
                         .when(unread > 0, |d| {
                             d.child(
                                 div()
-                                    .px(px(6.0))
-                                    .py(px(1.5))
+                                    .px(px(7.5))
+                                    .py(px(2.0))
                                     .rounded_full()
                                     .bg(pal.badge)
-                                    .text_size(px(10.5))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(gpui::white())
                                     .child(if unread > 99 {
@@ -1086,14 +1085,14 @@ impl Render for CommandPaletteModalView {
                         })
                         .child(
                             div()
-                                .px(px(6.5))
-                                .py(px(2.0))
-                                .rounded(px(6.0))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(7.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
                                 .flex_shrink_0()
-                                .text_size(px(10.5))
+                                .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.muted)
                                 .child(kind_tag),
@@ -1104,13 +1103,13 @@ impl Render for CommandPaletteModalView {
 
         let kbd_pill = |label: &'static str| {
             div()
-                .px(px(5.5))
-                .py(px(1.5))
-                .rounded(px(5.0))
+                .px(px(6.5))
+                .py(px(2.0))
+                .rounded(px(6.0))
                 .bg(pal.surface2)
                 .border_1()
                 .border_color(pal.border)
-                .text_size(px(10.5))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal.text2)
                 .child(label)
@@ -1120,15 +1119,15 @@ impl Render for CommandPaletteModalView {
             .id("cmd-palette-card")
             .occlude()
             .w_full()
-            .max_w(px(560.0))
+            .max_w(px(620.0))
             .mx(px(16.0))
-            .rounded(px(14.0))
-            .bg(pal.glass)
+            .rounded(px(16.0))
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
             .shadow(vec![
                 BoxShadow {
-                    color: hexa(0x000000, if pal.is_dark { 0.52 } else { 0.18 }),
+                    color: hexa(0x000000, if pal.is_dark { 0.48 } else { 0.14 }),
                     offset: point(px(0.0), px(18.0)),
                     blur_radius: px(42.0),
                     spread_radius: px(0.0),
@@ -1161,30 +1160,36 @@ impl Render for CommandPaletteModalView {
             .child(
                 div()
                     .w_full()
-                    .px(px(12.0))
-                    .py(px(10.0))
+                    .h(px(50.0))
+                    .px(px(18.0))
                     .border_b_1()
                     .border_color(pal.border)
                     .flex()
                     .items_center()
-                    .gap(px(9.0))
-                    .child(icon(IconKind::Search, 16.0, pal.accent_fg))
+                    .gap(px(11.0))
+                    .child(icon(IconKind::Search, 18.0, pal.accent_fg))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.query_input).small().appearance(false).w_full()),
+                            .text_size(px(15.5))
+                            .child(
+                                Input::new(&self.query_input)
+                                    .appearance(false)
+                                    .w_full()
+                                    .text_size(px(15.5)),
+                            ),
                     )
                     .when(commands_only, |d| {
                         d.child(
                             div()
-                                .px(px(7.0))
-                                .py(px(2.0))
-                                .rounded(px(6.0))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(7.0))
                                 .bg(pal.accent_soft)
                                 .border_1()
                                 .border_color(pal.accent_border)
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_fg)
                                 .child(t(lang, "Chỉ lệnh", "Commands")),
@@ -1203,29 +1208,29 @@ impl Render for CommandPaletteModalView {
             .child(
                 div()
                     .w_full()
-                    .px(px(12.0))
-                    .py(px(8.0))
+                    .px(px(18.0))
+                    .py(px(10.0))
                     .border_t_1()
                     .border_color(pal.border)
-                    .bg(pal.surface)
+                    .bg(pal.bg)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.0))
+                                    .gap(px(5.0))
                                     .child(kbd_pill("Up/Down"))
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(12.5))
                                             .text_color(pal.muted)
                                             .child(t(lang, "di chuyển", "navigate")),
                                     ),
@@ -1234,11 +1239,11 @@ impl Render for CommandPaletteModalView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.0))
+                                    .gap(px(5.0))
                                     .child(kbd_pill("Enter"))
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(12.5))
                                             .text_color(pal.muted)
                                             .child(t(lang, "chọn", "run")),
                                     ),
@@ -1247,11 +1252,11 @@ impl Render for CommandPaletteModalView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.0))
+                                    .gap(px(5.0))
                                     .child(kbd_pill("Esc"))
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(12.5))
                                             .text_color(pal.muted)
                                             .child(t(lang, "đóng", "close")),
                                     ),
@@ -1261,12 +1266,12 @@ impl Render for CommandPaletteModalView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
+                            .gap(px(5.0))
                             .child(kbd_pill(">"))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .text_color(pal.faint)
+                                    .text_size(px(12.5))
+                                    .text_color(pal.muted)
                                     .child(t(lang, "lọc lệnh", "commands")),
                             ),
                     ),

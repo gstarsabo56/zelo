@@ -11,7 +11,6 @@ use gpui::{
     AnyElement, Context, ElementId, Entity, Focusable, FontWeight, IntoElement, MouseButton,
     Render, ScrollHandle, SharedString, Subscription, Window, div,
 };
-use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use time::{Duration as TimeDuration, OffsetDateTime, Time, UtcOffset};
@@ -274,8 +273,8 @@ impl TasksHubView {
                 "task-check-{tid}"
             ))))
             .mt(px(2.0))
-            .size(px(18.0))
-            .rounded(px(5.0))
+            .size(px(20.0))
+            .rounded(px(6.0))
             .flex_shrink_0()
             .bg(if is_done { pal.accent } else { pal.surface })
             .border_1()
@@ -301,18 +300,19 @@ impl TasksHubView {
                 cx.stop_propagation();
                 work_actions::toggle_work_task_done(st_toggle.clone(), tid_toggle.clone(), cx);
             })
-            .when(is_done, |d| d.child(icon(IconKind::Check, 11.5, pal.accent_ink)));
+            .when(is_done, |d| d.child(icon(IconKind::Check, 13.0, pal.accent_ink)));
 
         let mut title_row = div()
             .w_full()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .child(
                 div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(15.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .line_height(px(22.0))
                     .text_color(if is_done { pal.muted } else { pal.text })
                     .when(is_done, |d| d.line_through())
                     .child(task.title.clone()),
@@ -321,13 +321,13 @@ impl TasksHubView {
         if task.priority == 1 {
             title_row = title_row.child(
                 div()
-                    .px(px(6.0))
-                    .py(px(1.5))
-                    .rounded(px(5.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.amber_soft)
                     .border_1()
                     .border_color(pal.amber_border)
-                    .text_size(px(10.5))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.amber)
                     .child(t(lang, "Cao", "High")),
@@ -335,46 +335,17 @@ impl TasksHubView {
         } else if task.priority >= 2 {
             title_row = title_row.child(
                 div()
-                    .px(px(6.0))
-                    .py(px(1.5))
-                    .rounded(px(5.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.danger_soft)
                     .border_1()
                     .border_color(pal.danger_border)
-                    .text_size(px(10.5))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.danger)
                     .child(t(lang, "Gấp", "Urgent")),
             );
-        }
-
-        if let Some(due_ms) = task.due_at_ms.filter(|&d| d > 0) {
-            let (due_lbl, tone) = format_due_badge(due_ms, is_done, now_ms, lang);
-            if !due_lbl.is_empty() {
-                let (bg, bd, fg) = match tone {
-                    DueTone::Overdue => (pal.danger_soft, pal.danger_border, pal.danger),
-                    DueTone::Today => (pal.amber_soft, pal.amber_border, pal.amber),
-                    DueTone::Upcoming => (pal.surface2, pal.border, pal.text2),
-                    DueTone::Done => (pal.surface2, pal.border, pal.muted),
-                };
-                title_row = title_row.child(
-                    div()
-                        .px(px(6.5))
-                        .py(px(1.5))
-                        .rounded(px(5.0))
-                        .bg(bg)
-                        .border_1()
-                        .border_color(bd)
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(fg)
-                        .child(icon(IconKind::Clock, 10.5, fg))
-                        .child(due_lbl),
-                );
-            }
         }
 
         let mut content_col = div()
@@ -386,65 +357,92 @@ impl TasksHubView {
             .child(title_row);
 
         let has_thread = !task.thread_id.trim().is_empty();
-        if has_thread {
-            let thread_label = if task.thread_name.trim().is_empty() {
-                t(lang, "Hội thoại", "Conversation").to_string()
-            } else {
-                task.thread_name.clone()
-            };
+        let due_badge = task
+            .due_at_ms
+            .filter(|&d| d > 0)
+            .map(|due_ms| format_due_badge(due_ms, is_done, now_ms, lang))
+            .filter(|(lbl, _)| !lbl.is_empty());
 
-            let mut meta_row = div()
+        if has_thread || due_badge.is_some() {
+            let mut sub_row = div()
                 .w_full()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .min_w_0()
-                .child(
-                    div()
-                        .max_w(px(200.0))
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .bg(pal.surface2)
-                        .border_1()
-                        .border_color(pal.border)
-                        .flex()
-                        .items_center()
-                        .gap(px(4.5))
-                        .flex_shrink_0()
-                        .child(icon(IconKind::Chat, 11.0, pal.muted))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.text2)
-                                .truncate()
-                                .child(thread_label),
-                        ),
-                );
+                .text_size(px(14.0))
+                .text_color(pal.muted);
 
-            let preview = task.msg_preview.trim();
-            if !preview.is_empty() {
-                meta_row = meta_row.child(
+            if has_thread {
+                let thread_label = if task.thread_name.trim().is_empty() {
+                    t(lang, "Hội thoại", "Conversation").to_string()
+                } else {
+                    task.thread_name.clone()
+                };
+                sub_row = sub_row.child(
                     div()
-                        .flex_1()
+                        .max_w(px(320.0))
                         .min_w_0()
-                        .text_size(px(12.0))
-                        .text_color(pal.muted)
                         .truncate()
-                        .child(format!("\"{preview}\"")),
+                        .child(thread_label),
                 );
             }
 
-            content_col = content_col.child(meta_row);
+            if let Some((due_lbl, tone)) = due_badge {
+                if has_thread {
+                    sub_row = sub_row.child("·");
+                }
+                let due_fg = match tone {
+                    DueTone::Overdue => pal.danger,
+                    DueTone::Today => pal.amber,
+                    DueTone::Upcoming => pal.muted,
+                    DueTone::Done => pal.muted,
+                };
+                sub_row = sub_row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.5))
+                        .text_size(px(14.0))
+                        .font_weight(match tone {
+                            DueTone::Overdue | DueTone::Today => FontWeight::MEDIUM,
+                            _ => FontWeight::NORMAL,
+                        })
+                        .text_color(due_fg)
+                        .child(icon(IconKind::Clock, 13.5, due_fg))
+                        .child(due_lbl),
+                );
+            }
+
+            content_col = content_col.child(sub_row);
+        }
+
+        let preview = task.msg_preview.trim();
+        if !preview.is_empty() {
+            content_col = content_col.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.line_soft)
+                    .text_size(px(13.5))
+                    .line_height(px(19.5))
+                    .text_color(pal.muted)
+                    .truncate()
+                    .child(format!("\"{preview}\"")),
+            );
         }
 
         let mut actions = div()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(6.0));
+            .gap(px(8.0));
 
         if has_thread {
             let st_jump = self.store.clone();
@@ -456,16 +454,16 @@ impl TasksHubView {
                     .id(ElementId::Name(SharedString::from(format!(
                         "task-jump-{tid}"
                     ))))
-                    .h(px(28.0))
-                    .px(px(9.0))
-                    .rounded(px(7.0))
+                    .h(px(34.0))
+                    .px(px(12.0))
+                    .rounded(px(9.0))
                     .bg(pal.accent_soft)
                     .border_1()
                     .border_color(pal.accent_border)
                     .flex()
                     .items_center()
-                    .gap(px(4.5))
-                    .text_size(px(11.5))
+                    .gap(px(5.0))
+                    .text_size(px(13.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.accent_fg)
                     .whitespace_nowrap()
@@ -483,7 +481,7 @@ impl TasksHubView {
                         );
                     })
                     .child(t(lang, "Đi tới tin nhắn", "Go to message"))
-                    .child(icon(IconKind::ArrowUpRight, 12.5, pal.accent_fg)),
+                    .child(icon(IconKind::ArrowUpRight, 14.0, pal.accent_fg)),
             );
         }
 
@@ -495,8 +493,8 @@ impl TasksHubView {
                 .id(ElementId::Name(SharedString::from(format!(
                     "task-del-{tid}"
                 ))))
-                .size(px(28.0))
-                .rounded(px(7.0))
+                .size(px(34.0))
+                .rounded(px(9.0))
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .flex()
@@ -510,20 +508,20 @@ impl TasksHubView {
                     cx.stop_propagation();
                     work_actions::delete_work_task(st_del.clone(), tid_del.clone(), cx);
                 })
-                .child(icon(IconKind::Trash, 13.5, pal.muted)),
+                .child(icon(IconKind::Trash, 15.0, pal.muted)),
         );
 
         div()
             .id(ElementId::Name(SharedString::from(format!("task-row-{tid}"))))
             .w_full()
-            .p(px(12.0))
-            .rounded(px(10.0))
+            .p(px(16.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
             .flex()
             .items_start()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .hover(move |s| s.bg(pal.surface2).border_color(pal.border_strong))
             .child(checkbox)
             .child(content_col)
@@ -545,30 +543,30 @@ impl TasksHubView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(7.0))
-                    .child(div().size(px(7.0)).rounded_full().bg(dot_color))
+                    .gap(px(8.0))
+                    .child(div().size(px(8.0)).rounded_full().bg(dot_color))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(title_color)
                             .child(title),
                     )
                     .child(
                         div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(5.0))
+                            .px(px(7.0))
+                            .py(px(1.5))
+                            .rounded(px(6.0))
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.border)
-                            .text_size(px(10.5))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.muted)
                             .child(tasks.len().to_string()),
@@ -623,41 +621,28 @@ impl Render for TasksHubView {
         // --- Editorial Header ---
         let mut subtitle_row = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(6.0))
-            .text_size(px(13.0))
+            .text_size(px(15.0))
             .text_color(pal.muted)
             .child(if lang.is_en() {
-                format!("{open_count} open")
+                format!("{open_count} open tasks · Automatically linked to original messages")
             } else {
-                format!("{open_count} đang mở")
-            })
-            .child("·")
-            .child(
+                format!("{open_count} đầu việc đang mở · Tự động liên kết tới tin nhắn gốc")
+            });
+
+        if overdue_count > 0 {
+            subtitle_row = subtitle_row.child("·").child(
                 div()
-                    .text_color(if overdue_count > 0 {
-                        pal.danger
-                    } else {
-                        pal.muted
-                    })
-                    .font_weight(if overdue_count > 0 {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
+                    .text_color(pal.danger)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(if lang.is_en() {
                         format!("{overdue_count} overdue")
                     } else {
                         format!("{overdue_count} quá hạn")
                     }),
             );
-
-        if done_count > 0 {
-            subtitle_row = subtitle_row.child("·").child(if lang.is_en() {
-                format!("{done_count} completed")
-            } else {
-                format!("{done_count} hoàn tất")
-            });
         }
 
         let filter_tabs: [(usize, &'static str, usize); 4] = [
@@ -671,55 +656,47 @@ impl Render for TasksHubView {
             (3, t(lang, "Tất cả", "All"), total_count),
         ];
 
-        let mut seg_bar = div()
-            .mt(px(14.0))
-            .p(px(3.0))
-            .rounded(px(9.0))
-            .bg(pal.bg)
-            .border_1()
-            .border_color(pal.border)
+        let mut filter_bar = div()
+            .mt(px(18.0))
+            .w_full()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(3.0));
+            .gap(px(8.0));
 
         for (idx, label, count) in filter_tabs {
             let active = self.filter == idx;
-            seg_bar = seg_bar.child(
+            filter_bar = filter_bar.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
                         "tasks-filter-{idx}"
                     ))))
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .rounded(px(7.0))
-                    .bg(if active {
-                        pal.surface
-                    } else {
-                        gpui::transparent_black()
-                    })
+                    .h(px(36.0))
+                    .px(px(14.0))
+                    .rounded(px(10.0))
+                    .bg(if active { pal.accent_soft } else { pal.surface2 })
                     .border_1()
                     .border_color(if active {
-                        pal.border
+                        pal.accent_border
                     } else {
-                        gpui::transparent_black()
+                        pal.border
                     })
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .gap(px(7.0))
+                    .text_size(px(14.0))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
                         FontWeight::MEDIUM
                     })
-                    .text_color(if active { pal.text } else { pal.muted })
+                    .text_color(if active { pal.accent_fg } else { pal.text2 })
                     .cursor_pointer()
                     .hover(move |s| {
                         if active {
-                            s
+                            s.border_color(pal.accent)
                         } else {
-                            s.bg(pal.surface2).text_color(pal.text)
+                            s.bg(pal.surface3).text_color(pal.text)
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -730,11 +707,11 @@ impl Render for TasksHubView {
                     .child(label)
                     .child(
                         div()
-                            .px(px(5.5))
-                            .py(px(1.0))
-                            .rounded(px(5.0))
-                            .bg(if active { pal.accent_soft } else { pal.surface2 })
-                            .text_size(px(10.5))
+                            .px(px(6.5))
+                            .py(px(1.5))
+                            .rounded(px(6.0))
+                            .bg(if active { pal.surface } else { pal.surface3 })
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if active { pal.accent_fg } else { pal.muted })
                             .child(count.to_string()),
@@ -744,42 +721,23 @@ impl Render for TasksHubView {
 
         let header = div()
             .w_full()
-            .flex_shrink_0()
-            .px(px(28.0))
-            .pt(px(24.0))
-            .pb(px(16.0))
-            .border_b_1()
-            .border_color(pal.border)
             .flex()
             .flex_col()
+            .gap(px(6.0))
             .child(
                 div()
-                    .w_full()
-                    .flex()
-                    .items_baseline()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(24.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(pal.text)
-                                    .child(t(lang, "Đầu việc & Nhắc lịch", "Tasks & Follow-ups")),
-                            )
-                            .child(subtitle_row),
-                    ),
+                    .text_size(px(26.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(pal.text)
+                    .child(t(lang, "Đầu việc & Nhắc lịch", "Tasks & Follow-ups")),
             )
-            .child(div().flex().child(seg_bar));
+            .child(subtitle_row)
+            .child(filter_bar);
 
         // --- Inline Quick-Add Card ---
-        let mut priority_row = div().flex().items_center().gap(px(4.0)).child(
+        let mut priority_row = div().flex().flex_wrap().items_center().gap(px(6.0)).child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.muted)
                 .mr(px(2.0))
@@ -793,7 +751,7 @@ impl Render for TasksHubView {
         ] {
             let active = self.draft_priority == p_val;
             let (bg, bd, fg) = if !active {
-                (pal.surface, pal.border, pal.muted)
+                (pal.surface, pal.border, pal.text2)
             } else if p_val == 2 {
                 (pal.danger_soft, pal.danger_border, pal.danger)
             } else if p_val == 1 {
@@ -807,15 +765,15 @@ impl Render for TasksHubView {
                     .id(ElementId::Name(SharedString::from(format!(
                         "task-prio-{p_val}"
                     ))))
-                    .h(px(24.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .bg(bg)
                     .border_1()
                     .border_color(bd)
                     .flex()
                     .items_center()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -839,9 +797,9 @@ impl Render for TasksHubView {
             );
         }
 
-        let mut due_row = div().flex().items_center().gap(px(4.0)).child(
+        let mut due_row = div().flex().flex_wrap().items_center().gap(px(6.0)).child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.muted)
                 .mr(px(2.0))
@@ -860,9 +818,9 @@ impl Render for TasksHubView {
                     .id(ElementId::Name(SharedString::from(format!(
                         "task-due-{d_idx}"
                     ))))
-                    .h(px(24.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .bg(if active { pal.accent_soft } else { pal.surface })
                     .border_1()
                     .border_color(if active {
@@ -872,13 +830,13 @@ impl Render for TasksHubView {
                     })
                     .flex()
                     .items_center()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
                         FontWeight::MEDIUM
                     })
-                    .text_color(if active { pal.accent_fg } else { pal.muted })
+                    .text_color(if active { pal.accent_fg } else { pal.text2 })
                     .cursor_pointer()
                     .hover(move |s| {
                         if active {
@@ -897,37 +855,35 @@ impl Render for TasksHubView {
         }
 
         let quick_add_card = div()
-            .mx(px(28.0))
-            .mt(px(16.0))
-            .p(px(12.0))
-            .rounded(px(10.0))
+            .w_full()
+            .p(px(14.0))
+            .rounded(px(14.0))
             .bg(pal.surface2)
             .border_1()
             .border_color(pal.border)
-            .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .id("tasks-quick-add-box")
                             .flex_1()
                             .min_w_0()
-                            .h(px(34.0))
-                            .px(px(10.0))
-                            .rounded(px(8.0))
+                            .h(px(40.0))
+                            .px(px(12.0))
+                            .rounded(px(10.0))
                             .bg(pal.surface)
                             .border_1()
                             .border_color(pal.border)
                             .flex()
                             .items_center()
-                            .gap(px(7.0))
+                            .gap(px(8.0))
                             .cursor_text()
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -936,7 +892,7 @@ impl Render for TasksHubView {
                                     window.focus(&fh, cx);
                                 }),
                             )
-                            .child(icon(IconKind::Plus, 14.0, pal.muted))
+                            .child(icon(IconKind::Plus, 16.0, pal.muted))
                             .child(
                                 div().flex_1().min_w_0().child(
                                     Input::new(&self.draft_input)
@@ -945,16 +901,16 @@ impl Render for TasksHubView {
                                         .focus_bordered(false)
                                         .bg(gpui::transparent_black())
                                         .px(px(0.0))
-                                        .small(),
+                                        .text_size(px(15.0)),
                                 ),
                             ),
                     )
                     .child(
                         div()
                             .id("tasks-quick-add-submit")
-                            .h(px(34.0))
-                            .px(px(14.0))
-                            .rounded(px(8.0))
+                            .h(px(38.0))
+                            .px(px(18.0))
+                            .rounded(px(10.0))
                             .bg(if can_submit {
                                 pal.accent
                             } else {
@@ -963,9 +919,9 @@ impl Render for TasksHubView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .gap(px(5.0))
+                            .gap(px(6.0))
                             .flex_shrink_0()
-                            .text_size(px(12.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if can_submit {
                                 pal.accent_ink
@@ -990,9 +946,9 @@ impl Render for TasksHubView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(priority_row)
-                    .child(div().w(px(1.0)).h(px(16.0)).bg(pal.border))
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(pal.border))
                     .child(due_row),
             );
 
@@ -1062,31 +1018,29 @@ impl Render for TasksHubView {
             };
 
             div()
-                .flex_1()
                 .w_full()
-                .min_h(px(240.0))
-                .px(px(28.0))
-                .py(px(40.0))
+                .min_h(px(260.0))
+                .py(px(48.0))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .child(
                     div()
-                        .size(px(48.0))
-                        .rounded(px(12.0))
+                        .size(px(52.0))
+                        .rounded(px(14.0))
                         .bg(pal.surface2)
                         .border_1()
                         .border_color(pal.border)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(IconKind::CheckSquare, 22.0, pal.accent_fg)),
+                        .child(icon(IconKind::CheckSquare, 24.0, pal.accent_fg)),
                 )
                 .child(
                     div()
-                        .text_size(px(15.0))
+                        .text_size(px(16.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(pal.text)
                         .text_center()
@@ -1094,8 +1048,9 @@ impl Render for TasksHubView {
                 )
                 .child(
                     div()
-                        .max_w(px(380.0))
-                        .text_size(px(12.5))
+                        .max_w(px(440.0))
+                        .text_size(px(14.5))
+                        .line_height(px(21.5))
                         .text_color(pal.muted)
                         .text_center()
                         .child(empty_sub),
@@ -1103,15 +1058,10 @@ impl Render for TasksHubView {
                 .into_any_element()
         } else {
             let mut sections_col = div()
-                .id("tasks-hub-scroll-list")
-                .track_scroll(&self.list_scroll)
-                .size_full()
-                .overflow_y_scroll()
-                .px(px(28.0))
-                .py(px(16.0))
+                .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(18.0));
+                .gap(px(24.0));
 
             if !overdue.is_empty() {
                 sections_col = sections_col.child(self.render_section(
@@ -1158,31 +1108,41 @@ impl Render for TasksHubView {
                 ));
             }
 
-            div()
-                .relative()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_hidden()
-                .child(sections_col)
-                .child(vertical_scrollbar_auto(
-                    "tasks-hub-scrollbar",
-                    &self.list_scroll,
-                    pal,
-                ))
-                .into_any_element()
+            sections_col.into_any_element()
         };
+
+        let centered_canvas = div()
+            .id("tasks-hub-scroll-list")
+            .track_scroll(&self.list_scroll)
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(36.0))
+            .py(px(32.0))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(780.0))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.0))
+                    .child(header)
+                    .child(quick_add_card)
+                    .child(list_body),
+            );
 
         div()
             .id("zelo-tasks-hub")
+            .relative()
             .size_full()
             .bg(pal.surface)
-            .flex()
-            .flex_col()
             .overflow_hidden()
-            .child(header)
-            .child(quick_add_card)
-            .child(list_body)
+            .child(centered_canvas)
+            .child(vertical_scrollbar_auto(
+                "tasks-hub-scrollbar",
+                &self.list_scroll,
+                pal,
+            ))
     }
 }
 

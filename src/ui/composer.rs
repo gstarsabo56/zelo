@@ -1404,9 +1404,13 @@ impl ComposerView {
 
     fn draft_placeholder(fmt_open: bool, lang: Lang) -> &'static str {
         if fmt_open {
-            t(lang, "Nhập tin nhắn định dạng…", "Type a formatted message…")
+            t(
+                lang,
+                "Viết phản hồi có định dạng...",
+                "Write a formatted reply...",
+            )
         } else {
-            t(lang, "Nhập tin nhắn…", "Type a message…")
+            t(lang, "Viết phản hồi...", "Write a reply...")
         }
     }
 
@@ -2088,33 +2092,42 @@ impl ComposerView {
         let tail = draft[safe_end..].to_string();
 
         let mut list = div()
+            .w_full()
+            .max_w(px(720.0))
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(10.0))
-            .bg(pal.glass)
+            .gap(px(3.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(14.0))
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
+            .shadow(vec![BoxShadow {
+                color: hexa(if pal.is_dark { 0x000000 } else { 0x18181b }, if pal.is_dark { 0.36 } else { 0.08 }),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
             .child(
                 div()
                     .w_full()
-                    .pb(px(3.0))
+                    .pb(px(4.0))
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.muted)
                             .child(t(lang, "Tin nhắn nhanh", "Quick Snippets")),
                     )
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(12.0))
                             .text_color(pal.faint)
                             .child(t(
                                 lang,
@@ -2266,25 +2279,25 @@ impl ComposerView {
                     .gap(px(1.5))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
                             .truncate()
                             .child(t(
                                 lang,
-                                "Kho mẫu phản hồi nhanh",
+                                "Mẫu trả lời nhanh",
                                 "Quick Reply Templates",
                             )),
                     )
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .truncate()
                             .child(t(
                                 lang,
-                                "Hỗ trợ biến {ten}, {ngay}, {gio}",
-                                "Supports {ten}, {ngay}, {gio} variables",
+                                "Tự động điền biến {ten}, {ngay}, {gio}",
+                                "Auto-fills {ten}, {ngay}, {gio} variables",
                             )),
                     ),
             )
@@ -2292,21 +2305,21 @@ impl ComposerView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
+                    .gap(px(6.0))
                     .flex_shrink_0()
                     .child(
                         div()
                             .id("tpl-drawer-manage")
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .rounded(px(6.5))
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .rounded(px(8.0))
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.border)
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
-                            .text_size(px(11.0))
+                            .gap(px(5.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .cursor_pointer()
@@ -2320,14 +2333,14 @@ impl ComposerView {
                                     cx.notify();
                                 });
                             })
-                            .child(icon(IconKind::Settings, 11.5, pal.muted))
+                            .child(icon(IconKind::Settings, 13.0, pal.muted))
                             .child(t(lang, "Quản lý", "Manage")),
                     )
                     .child(
                         div()
                             .id("tpl-drawer-close")
-                            .size(px(24.0))
-                            .rounded(px(6.5))
+                            .size(px(28.0))
+                            .rounded(px(8.0))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2344,7 +2357,7 @@ impl ComposerView {
                                     cx.notify();
                                 });
                             })
-                            .child(icon(IconKind::Close, 13.0, pal.muted)),
+                            .child(icon(IconKind::Close, 14.0, pal.muted)),
                     ),
             );
 
@@ -2355,15 +2368,15 @@ impl ComposerView {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(4.0));
+            .gap(px(6.0));
         {
             let is_all = active_cat.is_empty();
             cat_row = cat_row.child(
                 div()
                     .id("tpl-cat-all")
-                    .h(px(23.0))
-                    .px(px(8.0))
-                    .rounded(px(6.5))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .bg(if is_all {
                         pal.accent_soft
                     } else {
@@ -2377,7 +2390,7 @@ impl ComposerView {
                     })
                     .flex()
                     .items_center()
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .font_weight(if is_all {
                         FontWeight::SEMIBOLD
                     } else {
@@ -2407,9 +2420,9 @@ impl ComposerView {
             cat_row = cat_row.child(
                 div()
                     .id(SharedString::from(format!("tpl-cat-{ci}")))
-                    .h(px(23.0))
-                    .px(px(8.0))
-                    .rounded(px(6.5))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .bg(if is_sel {
                         pal.accent_soft
                     } else {
@@ -2423,7 +2436,7 @@ impl ComposerView {
                     })
                     .flex()
                     .items_center()
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .font_weight(if is_sel {
                         FontWeight::SEMIBOLD
                     } else {
@@ -2454,22 +2467,22 @@ impl ComposerView {
             .w_full()
             .flex_1()
             .min_h(px(0.0))
-            .max_h(px(180.0))
+            .max_h(px(210.0))
             .overflow_y_scroll()
             .track_scroll(&self.template_scroll)
             .flex()
             .flex_col()
-            .gap(px(4.0));
+            .gap(px(6.0));
 
         if filtered.is_empty() {
             list = list.child(
                 div()
                     .w_full()
-                    .py(px(14.0))
+                    .py(px(16.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.5))
+                    .text_size(px(13.5))
                     .text_color(pal.muted)
                     .child(t(
                         lang,
@@ -2500,15 +2513,15 @@ impl ComposerView {
                     div()
                         .id(SharedString::from(format!("tpl-row-{idx}-{}", item.shortcut)))
                         .w_full()
-                        .px(px(9.0))
-                        .py(px(7.0))
-                        .rounded(px(8.0))
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .rounded(px(10.0))
                         .bg(pal.surface2)
                         .border_1()
                         .border_color(pal.border)
                         .flex()
                         .flex_col()
-                        .gap(px(3.5))
+                        .gap(px(4.0))
                         .cursor_pointer()
                         .hover(move |s| s.bg(pal.surface3).border_color(pal.accent_border))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -2528,18 +2541,18 @@ impl ComposerView {
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(8.0))
                                 .when(!shortcut_lbl.is_empty(), |el| {
                                     el.child(
                                         div()
-                                            .px(px(6.0))
-                                            .py(px(1.5))
-                                            .rounded(px(5.5))
+                                            .px(px(7.0))
+                                            .py(px(2.0))
+                                            .rounded(px(6.0))
                                             .bg(pal.accent_soft)
                                             .border_1()
                                             .border_color(pal.accent_border)
                                             .flex_shrink_0()
-                                            .text_size(px(10.5))
+                                            .text_size(px(12.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.accent_fg)
                                             .child(shortcut_lbl),
@@ -2549,7 +2562,7 @@ impl ComposerView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(12.0))
+                                        .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(pal.text)
                                         .truncate()
@@ -2562,14 +2575,14 @@ impl ComposerView {
                                 .when(active_cat.is_empty() && !cat_lbl.is_empty(), |el| {
                                     el.child(
                                         div()
-                                            .px(px(6.0))
-                                            .py(px(1.5))
-                                            .rounded(px(5.0))
+                                            .px(px(7.0))
+                                            .py(px(2.0))
+                                            .rounded(px(6.0))
                                             .bg(pal.surface)
                                             .border_1()
                                             .border_color(pal.border)
                                             .flex_shrink_0()
-                                            .text_size(px(10.0))
+                                            .text_size(px(11.5))
                                             .text_color(pal.muted)
                                             .child(cat_lbl),
                                     )
@@ -2578,7 +2591,7 @@ impl ComposerView {
                         .child(
                             div()
                                 .w_full()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .truncate()
                                 .child(preview_line),
@@ -2590,24 +2603,25 @@ impl ComposerView {
         div()
             .id("composer-template-drawer")
             .w_full()
-            .max_h(px(280.0))
-            .p(px(12.0))
-            .rounded(px(12.0))
+            .max_w(px(720.0))
+            .max_h(px(320.0))
+            .p(px(14.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
-            .border_color(pal.pane_border)
+            .border_color(pal.border)
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .shadow(vec![BoxShadow {
-                color: pal.scrim.alpha(if pal.is_dark { 0.34 } else { 0.10 }),
-                offset: point(px(0.0), px(4.0)),
-                blur_radius: px(16.0),
+                color: hexa(if pal.is_dark { 0x000000 } else { 0x18181b }, if pal.is_dark { 0.36 } else { 0.08 }),
+                offset: point(px(0.0), px(10.0)),
+                blur_radius: px(28.0),
                 spread_radius: px(0.0),
                 inset: false,
             }])
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(10.0))
             .child(header)
             .child(cat_row)
             .child(
@@ -2647,15 +2661,24 @@ impl ComposerView {
         let base = draft[..safe_at].to_string();
         let tail = draft[safe_end..].to_string();
         let mut list = div()
+            .w_full()
+            .max_w(px(720.0))
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(10.0))
-            .bg(pal.glass)
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(14.0))
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
+            .shadow(vec![BoxShadow {
+                color: hexa(if pal.is_dark { 0x000000 } else { 0x18181b }, if pal.is_dark { 0.36 } else { 0.08 }),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
             .child(
                 div()
                     .w_full()
@@ -2666,7 +2689,7 @@ impl ComposerView {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.muted)
                             .child(t(lang, "Nhắc thành viên", "Mention member")),
@@ -2829,23 +2852,24 @@ impl ComposerView {
         list.into_any_element()
     }
 
-    /// Nút kẹp giấy: bấm mở menu nổi `Chọn tệp` / `Chọn thư mục` ngay phía trên nút.
+    /// Nút `+ Đính kèm`: mở menu nổi chọn Ảnh / Tệp / Thư mục / Danh thiếp ngay phía trên nút.
     fn render_attach_button(&self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
         let open = self.attach_menu_open;
         let gen = self.attach_menu_gen;
         let button = div()
             .id("tool-file")
-            .size(px(28.0))
-            .rounded(px(7.0))
+            .h(px(34.0))
+            .px(px(12.0))
+            .rounded(px(10.0))
             .bg(if open {
                 pal.accent_soft
             } else {
                 gpui::transparent_black()
             })
-            .when(open, |el| el.border_1().border_color(pal.accent_border))
             .flex()
             .items_center()
             .justify_center()
+            .gap(px(5.0))
             .flex_shrink_0()
             .cursor_pointer()
             .hover(move |s| {
@@ -2857,13 +2881,16 @@ impl ComposerView {
             })
             .when(!open, |el| {
                 el.tooltip(move |window, cx| {
-                    Tooltip::new(t(lang, "Gửi tệp hoặc thư mục", "Send files or a folder"))
-                        .build(window, cx)
+                    Tooltip::new(t(
+                        lang,
+                        "Đính kèm hình ảnh, tệp, thư mục hoặc danh thiếp",
+                        "Attach images, files, folder or contact card",
+                    ))
+                    .build(window, cx)
                 })
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                // Bấm đúng nút khi menu đang mở: `on_mouse_down_out` đã đóng trước, không mở lại.
                 if this
                     .attach_menu_closed_at
                     .take()
@@ -2874,48 +2901,56 @@ impl ComposerView {
                 this.attach_menu_open = !this.attach_menu_open;
                 if this.attach_menu_open {
                     this.attach_menu_gen = this.attach_menu_gen.wrapping_add(1);
-                    // Hai popover không đè nhau: mở menu tệp thì đóng menu chụp màn hình.
                     this.screenshot_menu_open = false;
                 }
                 cx.notify();
             }))
             .child(icon(
-                IconKind::Paperclip,
-                17.0,
-                if open { pal.accent_fg } else { pal.muted },
-            ));
+                IconKind::Plus,
+                14.5,
+                if open { pal.accent_fg } else { pal.text2 },
+            ))
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if open { pal.accent_fg } else { pal.text2 })
+                    .whitespace_nowrap()
+                    .child(t(lang, "Đính kèm", "Attach")),
+            );
 
-        let item = |id: &'static str,
-                    kind: IconKind,
-                    title: &'static str,
-                    folder: bool,
-                    cx: &mut Context<Self>|
+        let make_attach_item = |id: &'static str,
+                                kind: IconKind,
+                                title: &'static str,
+                                action: u8,
+                                cx: &mut Context<Self>|
          -> AnyElement {
             div()
                 .id(id)
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .px(px(9.0))
-                .py(px(7.0))
-                .rounded(px(8.0))
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded(px(9.0))
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.hover_subtle))
+                .hover(move |s| s.bg(pal.surface2))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.attach_menu_open = false;
                     cx.notify();
-                    if folder {
-                        chat_actions::pick_folder_and_send(this.store.clone(), cx);
-                    } else {
-                        chat_actions::pick_file(this.store.clone(), cx);
+                    match action {
+                        0 => chat_actions::pick_image(this.store.clone(), cx),
+                        1 => chat_actions::pick_file(this.store.clone(), cx),
+                        2 => chat_actions::pick_folder_and_send(this.store.clone(), cx),
+                        _ => chat_actions::open_send_card(this.store.clone(), cx),
                     }
                 }))
                 .child(
                     div()
-                        .size(px(26.0))
+                        .size(px(28.0))
                         .flex_shrink_0()
-                        .rounded(px(7.0))
+                        .rounded(px(8.0))
                         .bg(pal.accent_soft)
                         .flex()
                         .items_center()
@@ -2924,7 +2959,7 @@ impl ComposerView {
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(13.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .child(title),
@@ -2932,18 +2967,32 @@ impl ComposerView {
                 .into_any_element()
         };
 
-        let file_item = item(
+        let image_item = make_attach_item(
+            "attach-image",
+            IconKind::Image,
+            t(lang, "Chọn hình ảnh", "Choose images"),
+            0,
+            cx,
+        );
+        let file_item = make_attach_item(
             "attach-file",
             IconKind::File,
             t(lang, "Chọn tệp", "Choose files"),
-            false,
+            1,
             cx,
         );
-        let folder_item = item(
+        let folder_item = make_attach_item(
             "attach-folder",
             IconKind::Folder,
             t(lang, "Chọn thư mục", "Choose folder"),
-            true,
+            2,
+            cx,
+        );
+        let card_item = make_attach_item(
+            "attach-contact-card",
+            IconKind::Contacts,
+            t(lang, "Gửi danh thiếp", "Send contact card"),
+            3,
             cx,
         );
 
@@ -2952,17 +3001,17 @@ impl ComposerView {
             let menu = div()
                 .id("attach-menu")
                 .absolute()
-                .left(px(-4.0))
-                .w(px(184.0))
-                .p(px(5.0))
-                .rounded(px(12.0))
-                .bg(pal.glass)
+                .left(px(0.0))
+                .w(px(210.0))
+                .p(px(6.0))
+                .rounded(px(14.0))
+                .bg(pal.surface)
                 .border_1()
-                .border_color(pal.border_strong)
+                .border_color(pal.border)
                 .shadow(vec![BoxShadow {
-                    color: hexa(0x000000, if pal.is_dark { 0.44 } else { 0.14 }),
-                    offset: point(px(0.0), px(6.0)),
-                    blur_radius: px(22.0),
+                    color: hexa(if pal.is_dark { 0x000000 } else { 0x18181b }, if pal.is_dark { 0.40 } else { 0.10 }),
+                    offset: point(px(0.0), px(8.0)),
+                    blur_radius: px(24.0),
                     spread_radius: px(0.0),
                     inset: false,
                 }])
@@ -2976,34 +3025,35 @@ impl ComposerView {
                         cx.notify();
                     }
                 }))
+                .child(image_item)
                 .child(file_item)
                 .child(folder_item)
+                .child(card_item)
                 .with_animation(
                     ("composer-attach-menu-in", gen),
                     gpui::Animation::new(Duration::from_millis(140))
                         .with_easing(gpui::ease_out_quint()),
-                    |el, delta| el.opacity(0.2 + 0.8 * delta).bottom(px(36.0 - (1.0 - delta) * 6.0)),
+                    |el, delta| el.opacity(0.2 + 0.8 * delta).bottom(px(42.0 - (1.0 - delta) * 6.0)),
                 );
             wrap = wrap.child(gpui::deferred(menu).with_priority(30));
         }
         wrap.into_any_element()
     }
 
-    /// Nút chụp màn hình: bấm mở popover 2 chế độ (kèm Zalux / không gồm Zalux)
+    /// Nút chụp màn hình: mở popover 2 chế độ (kèm ứng dụng / ẩn ứng dụng)
     /// ngay phía trên nút, kèm gợi ý phím tắt sống từ cài đặt.
     fn render_screenshot_button(&self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
         let open = self.screenshot_menu_open;
         let gen = self.screenshot_menu_gen;
         let button = div()
             .id("tool-screenshot")
-            .size(px(28.0))
-            .rounded(px(7.0))
+            .size(px(34.0))
+            .rounded(px(9.0))
             .bg(if open {
                 pal.accent_soft
             } else {
                 gpui::transparent_black()
             })
-            .when(open, |el| el.border_1().border_color(pal.accent_border))
             .flex()
             .items_center()
             .justify_center()
@@ -3024,7 +3074,6 @@ impl ComposerView {
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                // Bấm đúng nút khi menu đang mở: `on_mouse_down_out` đã đóng trước, không mở lại.
                 if this
                     .screenshot_menu_closed_at
                     .take()
@@ -3035,14 +3084,13 @@ impl ComposerView {
                 this.screenshot_menu_open = !this.screenshot_menu_open;
                 if this.screenshot_menu_open {
                     this.screenshot_menu_gen = this.screenshot_menu_gen.wrapping_add(1);
-                    // Hai popover không đè nhau: mở menu chụp màn hình thì đóng menu tệp.
                     this.attach_menu_open = false;
                 }
                 cx.notify();
             }))
             .child(icon(
                 IconKind::Screenshot,
-                17.0,
+                16.5,
                 if open { pal.accent_fg } else { pal.muted },
             ));
 
@@ -3749,60 +3797,16 @@ impl ComposerView {
         picker_open: bool,
         pick_tab: usize,
         fmt_open: bool,
-        snippet_active: bool,
         template_drawer_open: bool,
         send_on_enter: bool,
         can_send: bool,
+        draft_char_count: usize,
         lang: Lang,
         pal: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        type ToolClickCb = Box<dyn Fn(&mut Window, &mut App)>;
-        let tool_btn = |id: &'static str,
-                        tooltip: &'static str,
-                        kind: IconKind,
-                        active: bool,
-                        on_click: ToolClickCb|
-         -> AnyElement {
-            let bg = if active {
-                pal.accent_soft
-            } else {
-                gpui::transparent_black()
-            };
-            let fg = if active { pal.accent } else { pal.muted };
-            div()
-                .id(id)
-                .size(px(28.0))
-                .rounded(px(7.0))
-                .bg(bg)
-                .when(active, |el| el.border_1().border_color(pal.accent_border))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .hover(move |s| {
-                    s.bg(if active {
-                        pal.accent_soft
-                    } else {
-                        pal.surface2
-                    })
-                })
-                .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    on_click(window, cx);
-                })
-                .child(icon(kind, 15.5, fg))
-                .into_any_element()
-        };
-
-        let store_img = self.store.clone();
-        let store_card = self.store.clone();
         let store_send = self.store.clone();
-        let store_like = self.store.clone();
 
-        let kbd_short = if send_on_enter { "Enter" } else { "Ctrl+Enter" };
         let kbd_tip = if send_on_enter {
             t(
                 lang,
@@ -3817,175 +3821,28 @@ impl ComposerView {
             )
         };
 
-        let divider = || {
-            div()
-                .w(px(1.0))
-                .h(px(16.0))
-                .mx(px(4.0))
-                .bg(pal.border)
-                .flex_shrink_0()
-        };
-
         let left_cluster = div()
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(6.0))
             .min_w_0()
-            // Nhóm 1: Định dạng Aa & Tin nhắn nhanh (/)
-            .child(
-                div()
-                    .id("tool-fmt-aa")
-                    .h(px(28.0))
-                    .min_w(px(28.0))
-                    .px(px(6.5))
-                    .rounded(px(7.0))
-                    .bg(if fmt_open {
-                        pal.accent_soft
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(fmt_open, |el| {
-                        el.border_1().border_color(pal.accent_border)
-                    })
-                    .text_color(if fmt_open { pal.accent } else { pal.muted })
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        s.bg(if fmt_open {
-                            pal.accent_soft
-                        } else {
-                            pal.surface2
-                        })
-                    })
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Định dạng tin nhắn", "Format message"))
-                            .build(window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        let next = !this.store.read(cx).composer_fmt_open;
-                        if !next {
-                            this.show_symbols = false;
-                            this.store.update(cx, |s, cx| {
-                                s.composer_fmt.clear();
-                                s.rich_styles_json = None;
-                                s.composer_fmt_open = false;
-                                s.persist_composer_fmt_prefs();
-                                cx.notify();
-                            });
-                            sync_editor_decorations(
-                                &this.store.clone(),
-                                &this.draft_input.clone(),
-                                &mut this.last_emoji_spans,
-                                &this.had_editor_decorations,
-                                cx,
-                            );
-                        } else {
-                            this.store.update(cx, |s, cx| {
-                                s.composer_fmt_open = true;
-                                s.rich_styles_json = s.composer_fmt.to_zalo_styles_json(&s.draft);
-                                s.persist_composer_fmt_prefs();
-                                cx.notify();
-                            });
-                            sync_editor_decorations(
-                                &this.store.clone(),
-                                &this.draft_input.clone(),
-                                &mut this.last_emoji_spans,
-                                &this.had_editor_decorations,
-                                cx,
-                            );
-                        }
-                        this.focus_draft(window, cx);
-                    }))
-                    .child("Aa"),
-            )
-            .child(
-                div()
-                    .id("tool-snippet")
-                    .size(px(28.0))
-                    .rounded(px(7.0))
-                    .bg(if snippet_active {
-                        pal.accent_soft
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(snippet_active, |el| {
-                        el.border_1().border_color(pal.accent_border)
-                    })
-                    .text_color(if snippet_active { pal.accent } else { pal.muted })
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        s.bg(if snippet_active {
-                            pal.accent_soft
-                        } else {
-                            pal.surface2
-                        })
-                    })
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Tin nhắn nhanh (gõ /)", "Quick snippets (type /)"))
-                            .build(window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        let cur_draft = this.store.read(cx).draft.clone();
-                        let cursor = this.draft_input.read(cx).selected_range().end;
-                        if let Some((slash_pos, end, q)) = snippet_query_at_cursor(&cur_draft, cursor) {
-                            if this.snippet_dismissed_at == Some(slash_pos) {
-                                this.snippet_dismissed_at = None;
-                                this.focus_draft(window, cx);
-                                cx.notify();
-                            } else if q.is_empty() && end == cur_draft.len() {
-                                let trimmed = cur_draft[..slash_pos]
-                                    .strip_suffix('\n')
-                                    .unwrap_or(&cur_draft[..slash_pos])
-                                    .to_string();
-                                this.snippet_dismissed_at = None;
-                                this.set_draft_and_focus(trimmed, window, cx);
-                            } else {
-                                this.snippet_dismissed_at = Some(slash_pos);
-                                cx.notify();
-                            }
-                        } else {
-                            let next = if cur_draft.is_empty() || cur_draft.ends_with('\n') {
-                                format!("{cur_draft}/")
-                            } else {
-                                format!("{cur_draft}\n/")
-                            };
-                            this.snippet_dismissed_at = None;
-                            this.set_draft_and_focus(next, window, cx);
-                        }
-                    }))
-                    .child("/"),
-            )
+            // + Đính kèm (Ảnh / Tệp / Thư mục / Danh thiếp)
+            .child(self.render_attach_button(lang, pal, cx))
+            // Mẫu câu (Kho mẫu phản hồi nhanh)
             .child(
                 div()
                     .id("tool-work-templates")
-                    .h(px(28.0))
-                    .px(px(7.5))
-                    .rounded(px(7.0))
+                    .h(px(34.0))
+                    .px(px(12.0))
+                    .rounded(px(10.0))
                     .bg(if template_drawer_open {
                         pal.accent_soft
                     } else {
                         gpui::transparent_black()
                     })
-                    .when(template_drawer_open, |el| {
-                        el.border_1().border_color(pal.accent_border)
-                    })
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(4.5))
                     .flex_shrink_0()
                     .cursor_pointer()
                     .hover(move |s| {
@@ -3998,8 +3855,8 @@ impl ComposerView {
                     .tooltip(move |window, cx| {
                         Tooltip::new(t(
                             lang,
-                            "Kho mẫu phản hồi nhanh ({ten}, {ngay}, {gio})",
-                            "Quick reply templates ({ten}, {ngay}, {gio})",
+                            "Mẫu trả lời nhanh (gõ / hoặc bấm chọn)",
+                            "Quick reply templates (type / or click)",
                         ))
                         .build(window, cx)
                     })
@@ -4016,66 +3873,29 @@ impl ComposerView {
                         });
                         cx.notify();
                     }))
-                    .child(icon(
-                        IconKind::ListBullet,
-                        13.5,
-                        if template_drawer_open {
-                            pal.accent_fg
-                        } else {
-                            pal.muted
-                        },
-                    ))
                     .child(
                         div()
-                            .text_size(px(11.5))
-                            .font_weight(if template_drawer_open {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if template_drawer_open {
                                 pal.accent_fg
                             } else {
-                                pal.muted
+                                pal.text2
                             })
                             .whitespace_nowrap()
                             .child(t(lang, "Mẫu câu", "Templates")),
                     ),
             )
-            .child(divider())
-            // Nhóm 2: Hình ảnh · Tệp/Thư mục · Chụp màn hình/OCR · Danh thiếp · Sticker/Emoji
-            .child(tool_btn(
-                "tool-image",
-                t(lang, "Gửi hình ảnh", "Send images"),
-                IconKind::Image,
-                false,
-                Box::new(move |_, cx| {
-                    chat_actions::pick_image(store_img.clone(), cx);
-                }),
-            ))
-            .child(self.render_attach_button(lang, pal, cx))
-            .child(self.render_screenshot_button(lang, pal, cx))
-            .child(tool_btn(
-                "tool-contact-card",
-                t(lang, "Gửi danh thiếp", "Send contact card"),
-                IconKind::Contacts,
-                false,
-                Box::new(move |_, cx| {
-                    chat_actions::open_send_card(store_card.clone(), cx);
-                }),
-            ))
+            // Biểu tượng gọn yên tĩnh: Sticker/Emoji · Chụp màn hình · Định dạng Aa
             .child(
                 div()
                     .id("tool-picker")
-                    .size(px(28.0))
-                    .rounded(px(7.0))
+                    .size(px(34.0))
+                    .rounded(px(9.0))
                     .bg(if picker_open {
                         pal.accent_soft
                     } else {
                         gpui::transparent_black()
-                    })
-                    .when(picker_open, |el| {
-                        el.border_1().border_color(pal.accent_border)
                     })
                     .flex()
                     .items_center()
@@ -4130,43 +3950,97 @@ impl ComposerView {
                     }))
                     .child(icon(
                         IconKind::Smile,
-                        15.5,
-                        if picker_open { pal.accent } else { pal.muted },
+                        16.5,
+                        if picker_open { pal.accent_fg } else { pal.muted },
+                    )),
+            )
+            .child(self.render_screenshot_button(lang, pal, cx))
+            .child(
+                div()
+                    .id("tool-fmt-aa")
+                    .size(px(34.0))
+                    .rounded(px(9.0))
+                    .bg(if fmt_open {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if fmt_open {
+                            pal.accent_soft
+                        } else {
+                            pal.surface2
+                        })
+                    })
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(t(lang, "Định dạng văn bản (Aa)", "Format text (Aa)"))
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let next = !this.store.read(cx).composer_fmt_open;
+                        if !next {
+                            this.show_symbols = false;
+                            this.store.update(cx, |s, cx| {
+                                s.composer_fmt.clear();
+                                s.rich_styles_json = None;
+                                s.composer_fmt_open = false;
+                                s.persist_composer_fmt_prefs();
+                                cx.notify();
+                            });
+                            sync_editor_decorations(
+                                &this.store.clone(),
+                                &this.draft_input.clone(),
+                                &mut this.last_emoji_spans,
+                                &this.had_editor_decorations,
+                                cx,
+                            );
+                        } else {
+                            this.store.update(cx, |s, cx| {
+                                s.composer_fmt_open = true;
+                                s.rich_styles_json = s.composer_fmt.to_zalo_styles_json(&s.draft);
+                                s.persist_composer_fmt_prefs();
+                                cx.notify();
+                            });
+                            sync_editor_decorations(
+                                &this.store.clone(),
+                                &this.draft_input.clone(),
+                                &mut this.last_emoji_spans,
+                                &this.had_editor_decorations,
+                                cx,
+                            );
+                        }
+                        this.focus_draft(window, cx);
+                    }))
+                    .child(icon(
+                        IconKind::FormatAa,
+                        16.5,
+                        if fmt_open { pal.accent_fg } else { pal.muted },
                     )),
             );
 
-        let send_fg = if can_send {
-            gpui::hsla(0.0, 0.0, 1.0, 1.0)
-        } else {
-            pal.faint
-        };
+        let send_fg = if can_send { pal.accent_ink } else { pal.faint };
         let mut send_btn = div()
             .id("composer-send-btn")
-            .h(px(28.0))
-            .px(px(11.0))
-            .rounded(px(8.0))
+            .h(px(36.0))
+            .px(px(20.0))
+            .rounded(px(10.0))
             .bg(if can_send { pal.accent } else { pal.surface2 })
-            .border_1()
-            .border_color(if can_send {
-                pal.accent_border
-            } else {
-                pal.border
-            })
+            .when(!can_send, |el| el.border_1().border_color(pal.border))
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(5.0))
             .flex_shrink_0()
             .tooltip(move |window, cx| Tooltip::new(kbd_tip).build(window, cx))
-            .child(icon(IconKind::Send, 13.5, send_fg))
             .child(
                 div()
-                    .text_size(px(12.0))
-                    .font_weight(if can_send {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(send_fg)
                     .child(t(lang, "Gửi", "Send")),
             );
@@ -4181,56 +4055,27 @@ impl ComposerView {
                 });
         }
 
-        let mut right_cluster = div()
+        let right_cluster = div()
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(10.0))
             .flex_shrink_0()
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(pal.faint)
-                    .whitespace_nowrap()
-                    .child(kbd_short),
-            );
-
-        if !can_send {
-            right_cluster = right_cluster.child(
-                div()
-                    .id("composer-like-btn")
-                    .size(px(28.0))
-                    .rounded(px(7.0))
-                    .bg(pal.surface2)
-                    .border_1()
-                    .border_color(pal.border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
-                    .active(|s| s.opacity(0.84))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Gửi nhanh lượt thích", "Send quick like"))
-                            .build(window, cx)
-                    })
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        chat_actions::send_quick_like(store_like.clone(), cx);
-                    })
-                    .child(icon(IconKind::Like, 14.5, pal.muted)),
-            );
-        }
-
-        right_cluster = right_cluster.child(send_btn);
+            .when(draft_char_count > 500, |el| {
+                el.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(pal.muted)
+                        .whitespace_nowrap()
+                        .child(format!("{draft_char_count}")),
+                )
+            })
+            .child(send_btn);
 
         div()
             .w_full()
-            .bg(pal.surface)
-            .border_t_1()
-            .border_color(pal.border)
-            .px(px(8.0))
-            .py(px(5.5))
+            .px(px(12.0))
+            .pb(px(10.0))
+            .pt(px(2.0))
             .flex()
             .items_center()
             .justify_between()
@@ -4302,30 +4147,32 @@ impl Render for ComposerView {
                 .w_full()
                 .flex()
                 .flex_col()
+                .items_center()
                 .flex_shrink_0()
-                .px(px(12.0))
-                .pt(px(4.0))
-                .pb(px(10.0))
-                .bg(pal.chat_bg)
+                .px(px(if self.in_lightbox_window { 12.0 } else { 28.0 }))
+                .pt(px(6.0))
+                .pb(px(if self.in_lightbox_window { 12.0 } else { 18.0 }))
+                .bg(pal.surface)
                 .child(
                     div()
                         .id("composer-locked-banner")
                         .w_full()
-                        .min_h(px(46.0))
-                        .px(px(14.0))
-                        .py(px(11.0))
-                        .rounded(px(12.0))
-                        .bg(pal.composer_bg)
+                        .max_w(px(720.0))
+                        .min_h(px(52.0))
+                        .px(px(16.0))
+                        .py(px(13.0))
+                        .rounded(px(16.0))
+                        .bg(pal.surface2)
                         .border_1()
-                        .border_color(pal.border_strong)
+                        .border_color(pal.border)
                         .flex()
                         .items_center()
                         .justify_center()
                         .gap(px(8.0))
-                        .child(icon(IconKind::Lock, 15.0, pal.muted))
+                        .child(icon(IconKind::Lock, 15.5, pal.muted))
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(14.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.muted)
                                 .child(t(
@@ -4338,6 +4185,7 @@ impl Render for ComposerView {
                 .into_any_element();
         }
         let can_send = !draft.trim().is_empty() || !pending_att.is_empty();
+        let draft_char_count = draft.chars().count();
 
         let cursor_byte = self.draft_input.read(cx).selected_range().end;
         let mention_ctx = if is_group && draft.contains('@') {
@@ -4399,8 +4247,6 @@ impl Render for ComposerView {
         let snippet_ctx = snippet_ctx
             .filter(|(slash_pos, _, _, _)| self.snippet_dismissed_at != Some(*slash_pos));
 
-        let snippet_active = snippet_ctx.is_some();
-
         let store_paste = self.store.clone();
         let input_paste = self.draft_input.clone();
         let view_paste = cx.entity().downgrade();
@@ -4414,11 +4260,13 @@ impl Render for ComposerView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .items_center()
+            .gap(px(8.0))
             .flex_shrink_0()
-            .px(px(12.0))
-            .pt(px(4.0))
-            .pb(px(10.0))
+            .px(px(if self.in_lightbox_window { 12.0 } else { 28.0 }))
+            .pt(px(6.0))
+            .pb(px(if self.in_lightbox_window { 12.0 } else { 18.0 }))
+            .bg(pal.surface)
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     crate::ui::bubbles::clear_msg_hover(&st_comp_hov, cx);
@@ -4553,56 +4401,51 @@ impl Render for ComposerView {
             ));
         }
 
-        // Thẻ soạn tin 2 tầng chuẩn Linear/Slack Pro (trên: quote/tệp/khung viết; dưới: footer toolbar + nút Gửi).
+        // Thẻ soạn thảo nổi căn giữa 720px chuẩn Editorial Paper Desk
+        let ambient_shadow = BoxShadow {
+            color: hexa(
+                if pal.is_dark { 0x000000 } else { 0x18181b },
+                if pal.is_dark { 0.36 } else { 0.06 },
+            ),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
+            spread_radius: px(0.0),
+            inset: false,
+        };
         let mut shell = div()
             .id("composer-shell")
             .w_full()
+            .max_w(px(720.0))
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
-            .rounded(px(12.0))
-            .bg(if super::wallpaper::visible(self.store.read(cx)) {
-                gpui::Hsla { a: 1.0, ..pal.composer_bg }
-            } else {
-                pal.composer_bg
-            })
+            .rounded(px(16.0))
+            .bg(pal.surface)
             .border_1()
             .border_color(if is_focused {
                 pal.accent
             } else {
-                pal.border_strong
+                pal.border
             })
             .shadow(if is_focused {
                 vec![
                     BoxShadow {
-                        color: hexa(pal.accent_rgb, if pal.is_dark { 0.24 } else { 0.14 }),
+                        color: hexa(pal.accent_rgb, if pal.is_dark { 0.22 } else { 0.12 }),
                         offset: point(px(0.0), px(0.0)),
                         blur_radius: px(10.0),
                         spread_radius: px(0.5),
                         inset: false,
                     },
-                    BoxShadow {
-                        color: pal.scrim.alpha(if pal.is_dark { 0.28 } else { 0.08 }),
-                        offset: point(px(0.0), px(3.0)),
-                        blur_radius: px(12.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    },
+                    ambient_shadow,
                 ]
             } else {
-                vec![BoxShadow {
-                    color: pal.scrim.alpha(if pal.is_dark { 0.26 } else { 0.07 }),
-                    offset: point(px(0.0), px(3.0)),
-                    blur_radius: px(12.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }]
+                vec![ambient_shadow]
             })
             .overflow_hidden();
 
         // Tầng trên: Thanh trả lời (`reply_to`), dải đính kèm (`pending_attachments`), thanh định dạng `Aa` (nếu bật)
-        // và khung soạn thảo toàn chiều rộng không bị chắn.
+        // và khung soạn thảo rộng thoáng 15.5px.
         if let Some(ref reply) = reply_to {
             shell = shell.child(self.render_reply_bar(reply, lang, pal, cx));
         }
@@ -4620,9 +4463,9 @@ impl Render for ComposerView {
             && fmt.spans[0].start == 0
             && fmt.spans[0].end == draft.len()
         {
-            fmt.spans[0].style.font_size.map(|v| v as f32).unwrap_or(14.0)
+            fmt.spans[0].style.font_size.map(|v| v as f32).unwrap_or(15.5)
         } else {
-            14.0
+            15.5
         };
         let st_tok = self.store.clone();
         let tok_size_px = (uniform_font_px * 1.32).round().clamp(18.0, 24.0);
@@ -4631,7 +4474,7 @@ impl Render for ComposerView {
         let ta = Textarea::new(&self.draft_input)
             .font_family(cx.theme().font_family.clone())
             .text_size(px(uniform_font_px))
-            .line_height(px((uniform_font_px * 1.42).round()))
+            .line_height(px((uniform_font_px * 1.48).round()))
             .appearance(false)
             .bordered(false)
             .token(move |ctx: &InlineTokenContext, _window, cx| {
@@ -4755,9 +4598,9 @@ impl Render for ComposerView {
 
         let textarea_wrap = div()
             .w_full()
-            .px(px(12.0))
-            .pt(px(9.0))
-            .pb(px(7.0))
+            .px(px(16.0))
+            .pt(px(12.0))
+            .pb(px(8.0))
             .child(ta);
 
         shell = shell
@@ -4766,10 +4609,10 @@ impl Render for ComposerView {
                 picker_open,
                 pick_tab,
                 fmt_open,
-                snippet_active,
                 template_drawer_open,
                 send_on_enter,
                 can_send,
+                draft_char_count,
                 lang,
                 pal,
                 cx,

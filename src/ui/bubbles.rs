@@ -26,7 +26,7 @@ use crate::app::{
 };
 use crate::i18n::{Lang, t, tr};
 use crate::ui::common::{
-    MentionSegment, TextLinkPart, avatar_squircle, fmt_day_sep, fmt_size, fmt_time, initials,
+    MentionSegment, TextLinkPart, fmt_day_sep, fmt_size, fmt_time, initials,
     is_placeholder_text, render_async_img, render_avatar, render_inline_preview_text,
     render_sticker_img_interactive, request_emoji_for_store, split_mentions, split_urls,
 };
@@ -1885,21 +1885,28 @@ pub fn render_message_row(
             if work_stream {
                 return div()
                     .w_full()
-                    .px(px(20.0))
-                    .py(px(12.0))
+                    .px(px(28.0))
+                    .py(px(16.0))
                     .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(div().flex_1().h(px(1.0)).bg(pal.border))
+                    .justify_center()
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(pal.muted)
-                            .child(label),
+                            .w_full()
+                            .max_w(px(720.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(14.0))
+                            .child(div().flex_1().h(px(1.0)).bg(pal.border))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.muted)
+                                    .child(label),
+                            )
+                            .child(div().flex_1().h(px(1.0)).bg(pal.border)),
                     )
-                    .child(div().flex_1().h(px(1.0)).bg(pal.border))
                     .into_any_element();
             }
             div()
@@ -1983,24 +1990,24 @@ pub fn render_message_row(
                 return div().into_any_element();
             };
 
-            let font_px = 14.0_f32;
+            let font_px = if work_stream { 16.0_f32 } else { 14.5_f32 };
             let chat_w = chat_pane_width(store, window, cx);
             let is_narrow_chat = chat_w < 560.0;
             let rail_compact_hint = BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()).is_some();
             let bubble_max_w = if work_stream {
                 if rail_compact_hint {
-                    (chat_w - 64.0).max(160.0)
+                    (chat_w - 32.0).max(180.0)
                 } else {
-                    (chat_w.min(760.0) - 80.0).max(220.0)
+                    (chat_w.min(720.0) - 36.0).max(240.0)
                 }
             } else {
                 responsive_bubble_max_w(chat_w, *mine)
             };
             let inner_text_max_w = if work_stream {
                 if rail_compact_hint {
-                    (chat_w - 76.0).max(140.0)
+                    (chat_w - 40.0).max(160.0)
                 } else {
-                    (chat_w.min(760.0) - 96.0).max(200.0)
+                    (chat_w.min(720.0) - 44.0).max(220.0)
                 }
             } else {
                 (bubble_max_w - 28.0).max(140.0)
@@ -3265,7 +3272,7 @@ fn render_work_stream_row(
     lang: Lang,
     cx: &mut App,
 ) -> AnyElement {
-    let (tid, my_av, my_name, is_bookmarked) = {
+    let (tid, my_name, is_bookmarked) = {
         let s = store.read(cx);
         let tid = s.active.clone().unwrap_or_default();
         let my_name = if !s.me.name.trim().is_empty() {
@@ -3276,11 +3283,11 @@ fn render_work_stream_row(
             t(lang, "Bạn", "You").to_string()
         };
         let bm = s.is_msg_bookmarked(&tid, &msg.id, msg.ts);
-        (tid, s.me.avatar.clone(), my_name, bm)
+        (tid, my_name, bm)
     };
 
-    let (av_src, sender_display, is_creator, is_admin, person_opt) = if mine {
-        (my_av, my_name, false, false, None)
+    let (sender_display, is_creator, is_admin, person_opt) = if mine {
+        (my_name, false, false, None)
     } else {
         let (resolved_av, resolved_name, _) = sender_avatar_for_msg(
             store.read(cx),
@@ -3315,67 +3322,20 @@ fn render_work_stream_row(
             group_creator_id,
             member_index,
         );
-        (resolved_av, sname, creator, admin, person)
+        (sname, creator, admin, person)
     };
 
     let time_str = fmt_time(msg.ts);
 
-    // 1. Cột lề trái 34px: avatar squircle 30px ở tin đầu cụm, giờ HH:MM mảnh khi hover tin nối tiếp
-    let left_gutter: AnyElement = if first_of_group {
-        let av_el = avatar_squircle(store, &av_src, &sender_display, 30.0, 8.0, false, pal, cx);
-        if let Some(p) = person_opt.clone() {
-            let st_p = store.clone();
-            div()
-                .id(ElementId::Name(SharedString::from(format!("ws-av-{msg_idx}"))))
-                .w(px(34.0))
-                .flex_shrink_0()
-                .pt(px(2.0))
-                .flex()
-                .justify_center()
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    social_actions::open_person_card(st_p.clone(), p.clone(), cx);
-                })
-                .child(av_el)
-                .into_any_element()
-        } else {
-            div()
-                .w(px(34.0))
-                .flex_shrink_0()
-                .pt(px(2.0))
-                .flex()
-                .justify_center()
-                .child(av_el)
-                .into_any_element()
-        }
-    } else {
-        div()
-            .w(px(34.0))
-            .flex_shrink_0()
-            .pt(px(4.0))
-            .flex()
-            .justify_center()
-            .when(is_row_hovered && !time_str.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(pal.faint)
-                        .child(time_str.clone()),
-                )
-            })
-            .into_any_element()
-    };
-
-    // 2. Cột nội dung bên phải: hàng tiêu đề (đầu cụm) + trích dẫn + thân tin + cảm xúc + trạng thái gửi
+    // 1. Cột nội dung Editorial Paper Desk toàn chiều rộng cột đọc 720px (không cột avatar chật bên trái)
     let mut content_col = div()
         .flex_1()
+        .w_full()
         .min_w(px(0.0))
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(3.0));
+        .gap(px(4.0));
 
     if first_of_group {
         let name_color = if mine {
@@ -3394,7 +3354,7 @@ fn render_work_stream_row(
             .id(ElementId::Name(SharedString::from(format!(
                 "ws-sender-{msg_idx}"
             ))))
-            .text_size(px(13.0))
+            .text_size(px(15.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(name_color)
             .child(sender_display.clone());
@@ -3414,20 +3374,21 @@ fn render_work_stream_row(
 
         let mut hdr = div()
             .w_full()
+            .mb(px(2.0))
             .flex()
             .items_center()
             .flex_wrap()
-            .gap(px(6.0))
+            .gap(px(10.0))
             .child(name_el);
 
         if mine {
             hdr = hdr.child(
                 div()
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded(px(4.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.accent_soft)
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.accent_fg)
                     .child(t(lang, "Bạn", "You")),
@@ -3448,12 +3409,12 @@ fn render_work_stream_row(
             };
             hdr = hdr.child(
                 div()
-                    .px(px(5.0))
-                    .py(px(0.5))
-                    .rounded(px(4.0))
+                    .px(px(7.0))
+                    .py(px(1.5))
+                    .rounded(px(6.0))
                     .bg(badge_bg)
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(badge_fg)
                     .child(badge_txt),
             );
@@ -3462,7 +3423,7 @@ fn render_work_stream_row(
         if !time_str.is_empty() {
             hdr = hdr.child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .text_color(pal.muted)
                     .child(time_str.clone()),
             );
@@ -3473,21 +3434,21 @@ fn render_work_stream_row(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(3.0))
-                    .px(px(5.0))
-                    .py(px(1.0))
-                    .rounded(px(4.0))
+                    .gap(px(4.0))
+                    .px(px(7.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.accent_soft)
-                    .text_size(px(10.0))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.accent_fg)
-                    .child(icon(IconKind::EyeOff, 10.0, pal.accent_fg))
+                    .child(icon(IconKind::EyeOff, 12.0, pal.accent_fg))
                     .child(t(lang, "Đã ẩn", "Hidden")),
             );
         }
 
         if msg.starred {
-            hdr = hdr.child(icon(IconKind::StarFilled, 11.0, pal.star));
+            hdr = hdr.child(icon(IconKind::StarFilled, 12.5, pal.star));
         }
 
         if is_bookmarked {
@@ -3495,15 +3456,15 @@ fn render_work_stream_row(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(3.0))
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded(px(4.0))
+                    .gap(px(4.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.accent_soft)
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.accent_fg)
-                    .child(icon(IconKind::BookmarkFilled, 11.0, pal.accent_fg))
+                    .child(icon(IconKind::BookmarkFilled, 12.0, pal.accent_fg))
                     .child(t(lang, "Đã đánh dấu", "Bookmarked")),
             );
         }
@@ -3513,40 +3474,40 @@ fn render_work_stream_row(
         let mut mini_meta = div()
             .flex()
             .items_center()
-            .gap(px(6.0));
+            .gap(px(8.0));
         if is_bookmarked {
             mini_meta = mini_meta.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(3.0))
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded(px(4.0))
+                    .gap(px(4.0))
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.accent_soft)
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.accent_fg)
-                    .child(icon(IconKind::BookmarkFilled, 11.0, pal.accent_fg))
+                    .child(icon(IconKind::BookmarkFilled, 12.0, pal.accent_fg))
                     .child(t(lang, "Đã đánh dấu", "Bookmarked")),
             );
         }
         if msg.starred {
-            mini_meta = mini_meta.child(icon(IconKind::StarFilled, 11.0, pal.star));
+            mini_meta = mini_meta.child(icon(IconKind::StarFilled, 12.5, pal.star));
         }
         if msg.hidden && reveal_hidden_msgs {
             mini_meta = mini_meta.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(3.0))
-                    .px(px(5.0))
-                    .py(px(1.0))
-                    .rounded(px(4.0))
+                    .gap(px(4.0))
+                    .px(px(7.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
                     .bg(pal.accent_soft)
-                    .text_size(px(10.0))
+                    .text_size(px(12.0))
                     .text_color(pal.accent_fg)
-                    .child(icon(IconKind::EyeOff, 10.0, pal.accent_fg))
+                    .child(icon(IconKind::EyeOff, 12.0, pal.accent_fg))
                     .child(t(lang, "Đã ẩn", "Hidden")),
             );
         }
@@ -3720,50 +3681,36 @@ fn render_work_stream_row(
         }
     }
 
-    // 3. Khung đọc căn trái tối đa 760px; tin của mình dùng lớp phủ Pine tinh tế + viền hairline đồng nhất
-    let mine_bg = hexa(pal.accent_rgb, if pal.is_dark { 0.08 } else { 0.05 });
-    let mine_border = hexa(pal.accent_rgb, if pal.is_dark { 0.16 } else { 0.12 });
+    // 2. Thẻ đọc căn giữa tối đa 720px chuẩn Editorial Paper Desk;
+    //    tin của mình dùng mặt giấy xanh xô thơm (`pal.mine` + `pal.mine_border`), tin đến trong suốt có hover dịu.
+    let card_bg = if is_selected {
+        pal.accent_soft
+    } else if mine {
+        pal.mine
+    } else if is_flashing {
+        hexa(pal.accent_rgb, if pal.is_dark { 0.14 } else { 0.08 })
+    } else if is_row_hovered {
+        pal.hover_subtle
+    } else {
+        gpui::transparent_black()
+    };
+    let card_border = if is_selected {
+        pal.accent_border
+    } else if mine {
+        if msg.failed {
+            pal.danger_border
+        } else if is_flashing {
+            pal.accent2
+        } else {
+            pal.mine_border
+        }
+    } else if is_flashing {
+        pal.accent2
+    } else {
+        gpui::transparent_black()
+    };
 
-    let mut inner = div()
-        .id(ElementId::Name(SharedString::from(format!("ws-inner-{msg_idx}"))))
-        .relative()
-        .max_w(px(760.0))
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(px(12.0))
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(10.0))
-        .when(msg.pending, |el| el.opacity(0.76))
-        .when(mine, |el| {
-            el.bg(mine_bg).border_1().border_color(if msg.failed {
-                pal.danger_border
-            } else if is_flashing {
-                pal.accent2
-            } else {
-                mine_border
-            })
-        })
-        .when(!mine && is_flashing, |el| {
-            el.border_1().border_color(pal.accent2)
-        })
-        .child(left_gutter)
-        .child(content_col);
-
-    if let Some(bursts) = render_heart_bursts(store, msg, pal, cx) {
-        inner = inner.child(bursts);
-    }
-
-    let st_ctx = store.clone();
-    inner = inner.on_mouse_down(MouseButton::Right, move |ev, _, cx| {
-        cx.stop_propagation();
-        open_bubble_menu(&st_ctx, msg_idx, ev, cx);
-    });
-
-    // 4. Floating Work Action Pill khi hover (+ Việc, Đánh dấu, Trả lời, Phản ứng, Thêm)
+    // 3. Minimal Hover Action Pill (+ Việc, Đánh dấu, Trả lời, ...) neo góc trên phải của thẻ 720px
     let action_pill: Option<AnyElement> = if !select_mode && !is_recalled && is_row_hovered {
         let preview = work_msg_preview(msg, lang);
         let task_title = work_task_title_from_preview(&preview, &sender_display, lang);
@@ -3778,7 +3725,6 @@ fn render_work_stream_row(
         let st_task = store.clone();
         let st_bm = store.clone();
         let st_reply = store.clone();
-        let st_rx = store.clone();
         let st_more = store.clone();
 
         let tid_task = tid.clone();
@@ -3788,24 +3734,31 @@ fn render_work_stream_row(
         let preview_task = preview.clone();
         let preview_bm = preview;
 
-        let make_icon_btn = |id: String,
-                             tip: &'static str,
-                             kind: IconKind,
-                             ico_color: Hsla,
+        let make_text_btn = |id: String,
+                             label: &'static str,
+                             fg: Hsla,
+                             bold: bool,
                              on_press: Box<dyn Fn(&gpui::MouseDownEvent, &mut App)>| {
             let st_h = st_btn_hov.clone();
             let hov_bg = pal.surface2;
             div()
                 .id(ElementId::Name(SharedString::from(id)))
-                .h(px(26.0))
-                .w(px(26.0))
-                .rounded(px(6.0))
+                .h(px(28.0))
+                .px(px(10.0))
+                .rounded(px(7.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .text_size(px(13.0))
+                .font_weight(if bold {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(fg)
+                .whitespace_nowrap()
                 .hover(move |s| s.bg(hov_bg))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
                 .on_hover(move |hovered, _, cx| {
                     if *hovered {
                         set_msg_hover(&st_h, msg_idx, true, cx);
@@ -3815,100 +3768,109 @@ fn render_work_stream_row(
                     cx.stop_propagation();
                     on_press(ev, cx);
                 })
-                .child(icon(kind, 13.5, ico_color))
+                .child(label)
         };
 
-        let st_task_hov = st_btn_hov.clone();
-        let task_btn = div()
+        let st_more_hov = st_btn_hov.clone();
+        let more_btn = div()
             .id(ElementId::Name(SharedString::from(format!(
-                "ws-act-task-{msg_idx}"
+                "ws-act-more-{msg_idx}"
             ))))
-            .h(px(26.0))
-            .px(px(7.0))
-            .rounded(px(6.0))
+            .size(px(28.0))
+            .rounded(px(7.0))
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .justify_center()
             .cursor_pointer()
-            .text_size(px(11.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(pal.text)
-            .hover(move |s| s.bg(pal.accent_soft).text_color(pal.accent_fg))
-            .tooltip(move |window, cx| {
-                Tooltip::new(t(lang, "Tạo đầu việc gắn tin nhắn này", "Create task from message"))
-                    .build(window, cx)
-            })
+            .hover(move |s| s.bg(pal.surface2))
+            .tooltip(move |window, cx| Tooltip::new(t(lang, "Thêm", "More")).build(window, cx))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
-                    set_msg_hover(&st_task_hov, msg_idx, true, cx);
+                    set_msg_hover(&st_more_hov, msg_idx, true, cx);
                 }
             })
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
                 cx.stop_propagation();
-                work_actions::create_work_task(
-                    st_task.clone(),
-                    tid_task.clone(),
-                    tname_task.clone(),
-                    msg_id_task.clone(),
-                    msg_ts,
-                    preview_task.clone(),
-                    task_title.clone(),
-                    0,
-                    None,
-                    cx,
-                );
-                st_task.update(cx, |s, cx| {
-                    s.show_info = true;
+                let x = logical(ev.position.x) as f64;
+                let y = logical(ev.position.y) as f64;
+                st_more.update(cx, |s, cx| {
+                    s.close_popovers();
+                    s.msg_menu = Some((msg_idx, x, y));
+                    s.menu_more = false;
                     cx.notify();
                 });
             })
-            .child(icon(IconKind::CheckSquare, 13.0, pal.accent_fg))
-            .child(t(lang, "Việc", "Task"));
+            .child(icon(IconKind::MoreHoriz, 15.0, pal.muted));
 
         let pill = div()
             .id(ElementId::Name(SharedString::from(format!(
                 "ws-action-pill-{msg_idx}"
             ))))
             .absolute()
-            .top(px(-8.0))
-            .right(px(if rail_compact || is_narrow_chat {
-                12.0
-            } else {
-                24.0
-            }))
+            .top(px(-10.0))
+            .right(px(16.0))
             .bg(pal.surface)
             .border_1()
-            .border_color(pal.pane_border)
-            .rounded(px(8.0))
-            .px(px(4.0))
-            .py(px(3.0))
-            .shadow_sm()
+            .border_color(pal.border)
+            .rounded(px(10.0))
+            .px(px(6.0))
+            .py(px(4.0))
+            .shadow_md()
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(4.0))
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
                     set_msg_hover(&st_pill_hov, msg_idx, true, cx);
                 }
             })
-            .child(task_btn)
-            .child(make_icon_btn(
+            .when(!first_of_group && !time_str.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pl(px(4.0))
+                        .pr(px(4.0))
+                        .text_size(px(12.0))
+                        .text_color(pal.muted)
+                        .child(time_str.clone()),
+                )
+            })
+            .child(make_text_btn(
+                format!("ws-act-task-{msg_idx}"),
+                t(lang, "+ Việc", "+ Task"),
+                pal.accent_fg,
+                true,
+                Box::new(move |_, cx| {
+                    work_actions::create_work_task(
+                        st_task.clone(),
+                        tid_task.clone(),
+                        tname_task.clone(),
+                        msg_id_task.clone(),
+                        msg_ts,
+                        preview_task.clone(),
+                        task_title.clone(),
+                        0,
+                        None,
+                        cx,
+                    );
+                    st_task.update(cx, |s, cx| {
+                        s.show_info = true;
+                        cx.notify();
+                    });
+                }),
+            ))
+            .child(make_text_btn(
                 format!("ws-act-bm-{msg_idx}"),
                 if is_bookmarked {
-                    t(lang, "Bỏ đánh dấu", "Remove bookmark")
+                    t(lang, "Bỏ dấu", "Saved")
                 } else {
                     t(lang, "Đánh dấu", "Bookmark")
                 },
                 if is_bookmarked {
-                    IconKind::BookmarkFilled
-                } else {
-                    IconKind::Bookmark
-                },
-                if is_bookmarked {
                     pal.accent_fg
                 } else {
-                    pal.muted
+                    pal.text2
                 },
+                false,
                 Box::new(move |_, cx| {
                     work_actions::toggle_work_bookmark(
                         st_bm.clone(),
@@ -3921,11 +3883,11 @@ fn render_work_stream_row(
                     );
                 }),
             ))
-            .child(make_icon_btn(
+            .child(make_text_btn(
                 format!("ws-act-reply-{msg_idx}"),
                 t(lang, "Trả lời", "Reply"),
-                IconKind::Reply,
-                pal.muted,
+                pal.text2,
+                false,
                 Box::new(move |_, cx| {
                     st_reply.update(cx, |s, cx| {
                         s.reply_to = Some(reply_msg.clone());
@@ -3934,56 +3896,77 @@ fn render_work_stream_row(
                     });
                 }),
             ))
-            .child(make_icon_btn(
-                format!("ws-act-react-{msg_idx}"),
-                t(lang, "Phản ứng", "React"),
-                IconKind::Smile,
-                pal.muted,
-                Box::new(move |ev, cx| {
-                    let x = logical(ev.position.x) as f64;
-                    let y = logical(ev.position.y) as f64;
-                    st_rx.update(cx, |s, cx| {
-                        s.close_popovers();
-                        s.react_at = (x, y);
-                        s.react_for = Some(msg_idx);
-                        s.react_more_open = false;
-                        cx.notify();
-                    });
-                }),
-            ))
-            .child(make_icon_btn(
-                format!("ws-act-more-{msg_idx}"),
-                t(lang, "Thêm", "More"),
-                IconKind::MoreHoriz,
-                pal.muted,
-                Box::new(move |ev, cx| {
-                    let x = logical(ev.position.x) as f64;
-                    let y = logical(ev.position.y) as f64;
-                    st_more.update(cx, |s, cx| {
-                        s.close_popovers();
-                        s.msg_menu = Some((msg_idx, x, y));
-                        s.menu_more = false;
-                        cx.notify();
-                    });
-                }),
-            ));
+            .child(more_btn);
 
         Some(gpui::deferred(pill).with_priority(9).into_any_element())
     } else {
         None
     };
 
-    // 5. Hàng ngoài cùng toàn chiều rộng
-    let row_bg = if is_selected {
-        pal.accent_soft
-    } else if is_flashing {
-        hexa(pal.accent_rgb, if pal.is_dark { 0.14 } else { 0.10 })
-    } else if is_row_hovered {
-        pal.hover_subtle
-    } else {
-        gpui::transparent_black()
-    };
+    let mut inner = div()
+        .id(ElementId::Name(SharedString::from(format!("ws-inner-{msg_idx}"))))
+        .relative()
+        .w_full()
+        .max_w(px(720.0))
+        .min_w(px(0.0))
+        .rounded(px(14.0))
+        .px(px(18.0))
+        .py(if first_of_group { px(13.0) } else { px(6.0) })
+        .bg(card_bg)
+        .border_1()
+        .border_color(card_border)
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.0))
+        .when(msg.pending, |el| el.opacity(0.76));
 
+    if select_mode {
+        let chk_bg = if is_selected {
+            pal.accent
+        } else {
+            gpui::transparent_black()
+        };
+        let chk_border = if is_selected {
+            pal.accent
+        } else {
+            pal.border_strong
+        };
+        inner = inner.child(
+            div()
+                .mt(px(3.0))
+                .size(px(18.0))
+                .rounded(px(5.0))
+                .bg(chk_bg)
+                .border_1()
+                .border_color(chk_border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .when(is_selected, |el| {
+                    el.child(icon(IconKind::Check, 12.0, pal.accent_ink))
+                }),
+        );
+    }
+
+    inner = inner.child(content_col);
+
+    if let Some(bursts) = render_heart_bursts(store, msg, pal, cx) {
+        inner = inner.child(bursts);
+    }
+
+    if let Some(pill) = action_pill {
+        inner = inner.child(pill);
+    }
+
+    let st_ctx = store.clone();
+    inner = inner.on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+        cx.stop_propagation();
+        open_bubble_menu(&st_ctx, msg_idx, ev, cx);
+    });
+
+    // 4. Hàng ngoài cùng căn giữa cột đọc 720px
     let st_row_hov = store.clone();
     let st_row_mm = store.clone();
     let st_row_md = store.clone();
@@ -3994,16 +3977,14 @@ fn render_work_stream_row(
         .relative()
         .w_full()
         .px(px(if rail_compact || is_narrow_chat {
-            10.0
+            14.0
         } else {
-            20.0
+            28.0
         }))
-        .pt(if first_of_group { px(10.0) } else { px(2.0) })
-        .pb(px(3.0))
-        .bg(row_bg)
+        .pt(if first_of_group { px(16.0) } else { px(4.0) })
+        .pb(px(2.0))
         .flex()
-        .items_start()
-        .gap(px(8.0))
+        .justify_center()
         .on_hover(move |hovered, _, cx| {
             set_msg_hover(&st_row_hov, msg_idx, *hovered, cx);
         })
@@ -4043,44 +4024,12 @@ fn render_work_stream_row(
         });
 
     if select_mode {
-        let chk_bg = if is_selected {
-            pal.accent
-        } else {
-            gpui::transparent_black()
-        };
-        let chk_border = if is_selected {
-            pal.accent
-        } else {
-            pal.border_strong
-        };
-        outer = outer
-            .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-            })
-            .child(
-                div()
-                    .mt(px(8.0))
-                    .size(px(18.0))
-                    .rounded(px(5.0))
-                    .bg(chk_bg)
-                    .border_1()
-                    .border_color(chk_border)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .when(is_selected, |el| {
-                        el.child(icon(IconKind::Check, 12.0, pal.accent_ink))
-                    }),
-            );
+        outer = outer.cursor_pointer().on_click(move |_, _, cx| {
+            cx.stop_propagation();
+        });
     }
 
-    outer = outer.child(inner);
-    if let Some(pill) = action_pill {
-        outer = outer.child(pill);
-    }
-    outer.into_any_element()
+    outer.child(inner).into_any_element()
 }
 
 // ---------------------------------------------------------------------------
@@ -9018,7 +8967,11 @@ fn render_bubble_rich_text(
 
     let seed = hash_u64(text);
     let emoji_px = (font_px * 1.24).round().clamp(16.0, 24.0);
-    let line_h = px((font_px * 1.35).round());
+    let line_h = px(if font_px >= 15.5 {
+        ((font_px * 1.59375) * 2.0).round() / 2.0
+    } else {
+        (font_px * 1.40).round()
+    });
 
     let mut col = div()
         .max_w(px(max_inner_w))
@@ -9183,7 +9136,11 @@ fn render_mention_rich_text(
 
     let seed = hash_u64(text) ^ (msg_idx as u64 * 131);
     let emoji_px = (font_px * 1.24).round().clamp(16.0, 24.0);
-    let line_h = px((font_px * 1.35).round());
+    let line_h = px(if font_px >= 15.5 {
+        ((font_px * 1.59375) * 2.0).round() / 2.0
+    } else {
+        (font_px * 1.40).round()
+    });
 
     // Nhánh chuẩn (#19): khi tin nhắn có `@mention` nhưng không chứa sprite emoji Zalo nội tuyến,
     // render trọn gói qua `TextView::html(...).selectable(true)` để bôi đen & `Ctrl+C` được bất kỳ

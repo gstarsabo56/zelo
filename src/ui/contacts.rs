@@ -16,8 +16,8 @@ use gpui::prelude::*;
 use crate::ui::zoom::{logical, px};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, Context, ElementId, Entity,
-    FontWeight, ListAlignment, ListState, MouseButton, ScrollHandle, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, div, ease_out_quint, list, point,
+    Focusable, FontWeight, ListAlignment, ListState, MouseButton, ScrollHandle, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, div, ease_out_quint, list, point,
     uniform_list,
 };
 use gpui_component::Sizable as _;
@@ -96,7 +96,7 @@ pub fn render_contacts_sidebar(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.5))
+                    .text_size(px(14.0))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -120,15 +120,15 @@ pub fn render_contacts_sidebar(
         .size_full()
         .flex()
         .flex_col()
-        .bg(pal.bg2)
+        .bg(pal.bg)
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
-                .px(px(14.0))
-                .py(px(12.0))
+                .px(px(16.0))
+                .py(px(14.0))
                 .border_b_1()
                 .border_color(pal.border)
                 .child(
@@ -145,14 +145,14 @@ pub fn render_contacts_sidebar(
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .text_size(px(15.0))
+                                        .text_size(px(16.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(pal.text)
                                         .child(t(lang, "Danh bạ", "Contacts")),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(pal.muted)
                                         .child(format!(
                                             "{friends_count} {} · {groups_count} {}",
@@ -222,12 +222,12 @@ pub fn render_contacts_sidebar(
                         .items_center()
                         .justify_center()
                         .gap(px(6.0))
-                        .py(px(9.0))
-                        .px(px(12.0))
+                        .h(px(38.0))
+                        .px(px(14.0))
                         .rounded(px(10.0))
                         .bg(pal.accent)
                         .text_color(pal.accent_ink)
-                        .text_size(px(13.0))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .hover(move |s| s.bg(pal.accent2))
@@ -457,6 +457,7 @@ impl ContactsPaneView {
         let tab = s.contacts_tab;
         let query = crate::ui::sidebar::fold_vi_search(self.search_input.read(cx).value().trim());
         let only_online = self.only_online;
+        let total_friends_cnt = s.friends.len();
         let online_cnt = s.friends.iter().filter(|f| f.online).count();
         let shown_friends = s
             .friends
@@ -469,6 +470,7 @@ impl ContactsPaneView {
                         && crate::ui::sidebar::fold_vi_search(&f.zalo_name).contains(&query))
             })
             .count();
+        let total_groups_cnt = s.threads.iter().filter(|th| th.group).count();
         let groups_cnt = s
             .threads
             .iter()
@@ -482,9 +484,8 @@ impl ContactsPaneView {
         let friends_loading = s.friends_loading;
         let reqs_loading = s.reqs_loading;
 
-        let (hdr_ico, hdr_title, hdr_sub) = match tab {
+        let (hdr_title, hdr_sub) = match tab {
             0 => (
-                IconKind::Users,
                 t(lang, "Danh sách bạn bè", "Friends list").to_string(),
                 format!(
                     "{shown_friends} {} · {online_cnt} {}",
@@ -493,7 +494,6 @@ impl ContactsPaneView {
                 ),
             ),
             1 => (
-                IconKind::Chat,
                 format!("{} ({groups_cnt})", t(lang, "Danh sách nhóm", "Groups list")),
                 t(
                     lang,
@@ -503,7 +503,6 @@ impl ContactsPaneView {
                 .to_string(),
             ),
             2 => (
-                IconKind::UserPlus,
                 t(lang, "Lời mời kết bạn", "Friend requests").to_string(),
                 format!(
                     "{incoming_cnt} {} · {sent_cnt} {}",
@@ -512,7 +511,6 @@ impl ContactsPaneView {
                 ),
             ),
             _ => (
-                IconKind::Search,
                 t(
                     lang,
                     "Tìm & Thêm bạn bằng số điện thoại",
@@ -528,119 +526,142 @@ impl ContactsPaneView {
             ),
         };
 
-        let right_action: Option<AnyElement> = match tab {
+        let st_create_grp = self.store.clone();
+        let create_group_btn = div()
+            .id("contacts-top-create-group")
+            .h(px(36.0))
+            .px(px(14.0))
+            .rounded(px(10.0))
+            .bg(pal.accent)
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .text_size(px(14.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.accent_ink)
+            .hover(move |s| s.bg(pal.accent2))
+            .active(|s| s.opacity(0.84))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let need_load = st_create_grp.read(cx).friends.is_empty();
+                st_create_grp.update(cx, |s, cx| {
+                    s.create_group_open = true;
+                    cx.notify();
+                });
+                if need_load {
+                    social_actions::load_contacts_now(st_create_grp.clone(), cx);
+                }
+            })
+            .child(icon(IconKind::UserPlus, 15.0, pal.accent_ink))
+            .child(t(lang, "Tạo nhóm", "New group"));
+
+        let mut right_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .flex_shrink_0()
+            .child(create_group_btn);
+
+        match tab {
             0 => {
                 let st_mgr = self.store.clone();
                 let st_refresh = self.store.clone();
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .id("contacts-top-manage-friends")
-                                .h(px(32.0))
-                                .px(px(11.0))
-                                .rounded(px(9.0))
-                                .bg(pal.accent_soft)
-                                .border_1()
-                                .border_color(hexa(0x3f9bff, 0.30))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .cursor_pointer()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.accent_fg)
-                                .hover(move |s| s.bg(pal.surface3))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    st_mgr.update(cx, |s, cx| {
-                                        s.close_popovers();
-                                        s.contact_manager_open = Some(0);
-                                        cx.notify();
-                                    });
-                                })
-                                .child(icon(IconKind::Users, 14.5, pal.accent_fg))
-                                .child(t(lang, "Quản lý bạn bè", "Manage friends")),
-                        )
-                        .child(contact_tip_icon_btn(
-                            "contacts-top-refresh",
-                            IconKind::Refresh,
-                            15.5,
-                            if friends_loading {
-                                t(lang, "Đang tải lại…", "Refreshing…")
-                            } else {
-                                t(lang, "Làm mới danh sách bạn", "Refresh friends")
-                            },
-                            false,
-                            pal,
-                            move |_, _, cx| {
-                                social_actions::load_contacts_force(st_refresh.clone(), cx);
-                            },
-                        ))
-                        .into_any_element(),
-                )
+                right_actions = right_actions
+                    .child(
+                        div()
+                            .id("contacts-top-manage-friends")
+                            .h(px(36.0))
+                            .px(px(14.0))
+                            .rounded(px(10.0))
+                            .bg(pal.accent_soft)
+                            .border_1()
+                            .border_color(pal.accent_border)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .cursor_pointer()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.accent_fg)
+                            .hover(move |s| s.border_color(pal.accent))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_mgr.update(cx, |s, cx| {
+                                    s.close_popovers();
+                                    s.contact_manager_open = Some(0);
+                                    cx.notify();
+                                });
+                            })
+                            .child(icon(IconKind::Users, 15.0, pal.accent_fg))
+                            .child(t(lang, "Quản lý bạn bè", "Manage friends")),
+                    )
+                    .child(contact_tip_icon_btn(
+                        "contacts-top-refresh",
+                        IconKind::Refresh,
+                        16.0,
+                        if friends_loading {
+                            t(lang, "Đang tải lại…", "Refreshing…")
+                        } else {
+                            t(lang, "Làm mới danh sách bạn", "Refresh friends")
+                        },
+                        false,
+                        pal,
+                        move |_, _, cx| {
+                            social_actions::load_contacts_force(st_refresh.clone(), cx);
+                        },
+                    ));
             }
             1 => {
                 let st_mgr = self.store.clone();
                 let st_refresh = self.store.clone();
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .id("contacts-top-manage-groups")
-                                .h(px(32.0))
-                                .px(px(11.0))
-                                .rounded(px(9.0))
-                                .bg(pal.accent_soft)
-                                .border_1()
-                                .border_color(hexa(0x3f9bff, 0.30))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .cursor_pointer()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.accent_fg)
-                                .hover(move |s| s.bg(pal.surface3))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    st_mgr.update(cx, |s, cx| {
-                                        s.close_popovers();
-                                        s.contact_manager_open = Some(1);
-                                        cx.notify();
-                                    });
-                                })
-                                .child(icon(IconKind::Users, 14.5, pal.accent_fg))
-                                .child(t(lang, "Quản lý nhóm", "Manage groups")),
-                        )
-                        .child(contact_tip_icon_btn(
-                            "contacts-groups-refresh",
-                            IconKind::Refresh,
-                            15.5,
-                            t(lang, "Làm mới danh sách nhóm", "Refresh groups"),
-                            false,
-                            pal,
-                            move |_, _, cx| {
-                                social_actions::load_contacts_force(st_refresh.clone(), cx);
-                            },
-                        ))
-                        .into_any_element(),
-                )
+                right_actions = right_actions
+                    .child(
+                        div()
+                            .id("contacts-top-manage-groups")
+                            .h(px(36.0))
+                            .px(px(14.0))
+                            .rounded(px(10.0))
+                            .bg(pal.accent_soft)
+                            .border_1()
+                            .border_color(pal.accent_border)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .cursor_pointer()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.accent_fg)
+                            .hover(move |s| s.border_color(pal.accent))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_mgr.update(cx, |s, cx| {
+                                    s.close_popovers();
+                                    s.contact_manager_open = Some(1);
+                                    cx.notify();
+                                });
+                            })
+                            .child(icon(IconKind::Users, 15.0, pal.accent_fg))
+                            .child(t(lang, "Quản lý nhóm", "Manage groups")),
+                    )
+                    .child(contact_tip_icon_btn(
+                        "contacts-groups-refresh",
+                        IconKind::Refresh,
+                        16.0,
+                        t(lang, "Làm mới danh sách nhóm", "Refresh groups"),
+                        false,
+                        pal,
+                        move |_, _, cx| {
+                            social_actions::load_contacts_force(st_refresh.clone(), cx);
+                        },
+                    ));
             }
             2 => {
                 let st_req_refresh = self.store.clone();
-                Some(contact_tip_icon_btn(
+                right_actions = right_actions.child(contact_tip_icon_btn(
                     "contacts-reqs-refresh",
                     IconKind::Refresh,
-                    15.5,
+                    16.0,
                     if reqs_loading {
                         t(lang, "Đang tải…", "Loading…")
                     } else {
@@ -651,52 +672,163 @@ impl ContactsPaneView {
                     move |_, _, cx| {
                         social_actions::load_friend_requests_now(st_req_refresh.clone(), cx);
                     },
-                ))
+                ));
             }
-            _ => None,
-        };
+            _ => {}
+        }
+
+        let mut subtabs_bar = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0));
+
+        let subtabs: [(usize, &'static str, Option<(usize, bool)>); 4] = [
+            (
+                0,
+                t(lang, "Bạn bè", "Friends"),
+                Some((total_friends_cnt, false)),
+            ),
+            (
+                1,
+                t(lang, "Nhóm", "Groups"),
+                Some((total_groups_cnt, false)),
+            ),
+            (
+                2,
+                t(lang, "Lời mời", "Requests"),
+                if incoming_cnt > 0 {
+                    Some((incoming_cnt, true))
+                } else {
+                    Some((sent_cnt, false))
+                },
+            ),
+            (3, t(lang, "Tìm SĐT", "Find by phone"), None),
+        ];
+
+        for (idx, label, badge) in subtabs {
+            let active = tab == idx;
+            let st_tab = self.store.clone();
+            let mut pill = div()
+                .id(ElementId::Name(SharedString::from(format!(
+                    "contacts-subtab-{idx}"
+                ))))
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
+                .bg(if active { pal.accent_soft } else { pal.surface2 })
+                .border_1()
+                .border_color(if active {
+                    pal.accent_border
+                } else {
+                    pal.border
+                })
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .text_size(px(14.0))
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if active { pal.accent_fg } else { pal.text2 })
+                .cursor_pointer()
+                .hover(move |s| {
+                    if active {
+                        s.border_color(pal.accent)
+                    } else {
+                        s.bg(pal.surface3).text_color(pal.text)
+                    }
+                })
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    st_tab.update(cx, |s, cx| {
+                        s.contacts_tab = idx;
+                        cx.notify();
+                    });
+                    if idx == 0 {
+                        social_actions::load_contacts_now(st_tab.clone(), cx);
+                    } else if idx == 2 {
+                        social_actions::load_friend_requests_now(st_tab.clone(), cx);
+                    }
+                })
+                .child(label);
+
+            if let Some((cnt, is_alert)) = badge.filter(|(n, _)| *n > 0) {
+                pill = pill.child(
+                    div()
+                        .px(px(6.5))
+                        .py(px(1.5))
+                        .rounded(px(6.0))
+                        .bg(if is_alert {
+                            pal.badge
+                        } else if active {
+                            pal.surface
+                        } else {
+                            pal.surface3
+                        })
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if is_alert {
+                            pal.badge_fg
+                        } else if active {
+                            pal.accent_fg
+                        } else {
+                            pal.muted
+                        })
+                        .child(cnt.to_string()),
+                );
+            }
+            subtabs_bar = subtabs_bar.child(pill);
+        }
 
         div()
-            .h(px(58.0))
             .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .px(px(20.0))
-            .bg(pal.glass)
+            .w_full()
+            .px(px(28.0))
+            .pt(px(22.0))
+            .pb(px(16.0))
+            .bg(pal.surface)
             .border_b_1()
             .border_color(pal.border)
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
             .child(
                 div()
+                    .w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(11.0))
-                    .min_w_0()
-                    .child(icon(hdr_ico, 18.0, pal.accent_fg))
+                    .justify_between()
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .flex_col()
+                            .gap(px(3.0))
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(15.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(22.0))
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(pal.text)
                                     .truncate()
                                     .child(hdr_title),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(14.0))
                                     .text_color(pal.muted)
                                     .truncate()
                                     .child(hdr_sub),
                             ),
-                    ),
+                    )
+                    .child(right_actions),
             )
-            .when_some(right_action, |el, btn| el.child(btn))
+            .child(subtabs_bar)
             .into_any_element()
     }
 
@@ -771,14 +903,20 @@ impl ContactsPaneView {
         let chip = |id: &'static str, label: String, active: bool, pal: Palette| {
             div()
                 .id(id)
-                .px(px(11.0))
-                .py(px(6.0))
-                .rounded_full()
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
                 .bg(if active { pal.accent_soft } else { pal.surface2 })
                 .border_1()
-                .border_color(if active { pal.accent } else { pal.border })
+                .border_color(if active {
+                    pal.accent_border
+                } else {
+                    pal.border
+                })
+                .flex()
+                .items_center()
                 .text_color(if active { pal.accent_fg } else { pal.text2 })
-                .text_size(px(12.5))
+                .text_size(px(13.5))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -793,16 +931,46 @@ impl ContactsPaneView {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
-            .px(px(20.0))
-            .py(px(12.0))
+            .gap(px(10.0))
+            .px(px(28.0))
+            .py(px(14.0))
             .border_b_1()
             .border_color(pal.line_soft)
             .child(
                 div()
+                    .id("contacts-friends-search-box")
                     .flex_1()
-                    .min_w(px(200.0))
-                    .child(Input::new(&self.search_input).small().cleanable(true)),
+                    .min_w(px(220.0))
+                    .h(px(40.0))
+                    .px(px(12.0))
+                    .rounded(px(10.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_text()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            let fh = this.search_input.focus_handle(cx);
+                            window.focus(&fh, cx);
+                        }),
+                    )
+                    .child(icon(IconKind::Search, 16.0, pal.muted))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search_input)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .bg(gpui::transparent_black())
+                                .px(px(0.0))
+                                .text_size(px(14.5))
+                                .cleanable(true),
+                        ),
+                    ),
             )
             .child(
                 chip(
@@ -877,16 +1045,16 @@ impl ContactsPaneView {
                 match entry {
                     FriendListItem::Letter(letter) => div()
                         .w_full()
-                        .px(px(22.0))
-                        .pt(px(12.0))
-                        .pb(px(4.0))
-                        .text_size(px(11.5))
+                        .px(px(30.0))
+                        .pt(px(14.0))
+                        .pb(px(6.0))
+                        .text_size(px(13.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(pal.accent_fg)
                         .child(letter.clone())
                         .into_any_element(),
                     FriendListItem::Friend(f) => {
-                        let av = render_avatar(&store_item, &f.avatar, &f.name, 40.0, f.online, pal, cx);
+                        let av = render_avatar(&store_item, &f.avatar, &f.name, 42.0, f.online, pal, cx);
                         let sub = if f.online {
                             t(lang, "Đang hoạt động", "Online").to_string()
                         } else if !f.sdob.is_empty() {
@@ -923,20 +1091,20 @@ impl ContactsPaneView {
 
                         div()
                             .w_full()
-                            .px(px(14.0))
-                            .py(px(3.5))
+                            .px(px(28.0))
+                            .py(px(4.0))
                             .when(is_last_mobile, |d| d.pb(px(88.0)))
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "friend-row-{uid_key}"
                                     ))))
-                                    .min_h(px(56.0))
+                                    .min_h(px(64.0))
                                     .flex()
                                     .items_center()
-                                    .gap(px(11.0))
-                                    .px(px(12.0))
-                                    .py(px(8.0))
+                                    .gap(px(14.0))
+                                    .px(px(16.0))
+                                    .py(px(10.0))
                                     .rounded(px(12.0))
                                     .bg(pal.surface)
                                     .border_1()
@@ -958,10 +1126,10 @@ impl ContactsPaneView {
                                             .min_w_0()
                                             .flex()
                                             .flex_col()
-                                            .gap(px(2.0))
+                                            .gap(px(3.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(13.5))
+                                                    .text_size(px(15.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(pal.text)
                                                     .truncate()
@@ -969,7 +1137,7 @@ impl ContactsPaneView {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.5))
+                                                    .text_size(px(13.5))
                                                     .text_color(sub_color)
                                                     .truncate()
                                                     .child(sub),
@@ -1136,19 +1304,50 @@ impl ContactsPaneView {
         let toolbar = div()
             .flex()
             .items_center()
-            .gap(px(10.0))
-            .px(px(20.0))
-            .py(px(12.0))
+            .gap(px(12.0))
+            .px(px(28.0))
+            .py(px(14.0))
             .border_b_1()
             .border_color(pal.line_soft)
             .child(
                 div()
+                    .id("contacts-groups-search-box")
                     .flex_1()
-                    .child(Input::new(&self.search_input).small().cleanable(true)),
+                    .h(px(40.0))
+                    .px(px(12.0))
+                    .rounded(px(10.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_text()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            let fh = this.search_input.focus_handle(cx);
+                            window.focus(&fh, cx);
+                        }),
+                    )
+                    .child(icon(IconKind::Search, 16.0, pal.muted))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search_input)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .bg(gpui::transparent_black())
+                                .px(px(0.0))
+                                .text_size(px(14.5))
+                                .cleanable(true),
+                        ),
+                    ),
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.muted)
                     .child(format!(
                         "{} {}",
@@ -1173,7 +1372,7 @@ impl ContactsPaneView {
                 range
                     .map(|ix| {
                 let Some(g) = groups_rc.get(ix) else {
-                    return div().h(px(64.0)).into_any_element();
+                    return div().h(px(72.0)).into_any_element();
                 };
                 let av = render_group_avatar(
                     &store_item,
@@ -1181,7 +1380,7 @@ impl ContactsPaneView {
                     &g.name,
                     &g.member_avatars,
                     g.member,
-                    40.0,
+                    42.0,
                     pal.surface,
                     pal,
                     cx,
@@ -1201,20 +1400,20 @@ impl ContactsPaneView {
 
                 div()
                     .w_full()
-                    .h(px(64.0))
-                    .px(px(16.0))
+                    .h(px(72.0))
+                    .px(px(28.0))
                     .py(px(4.0))
                     .child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "group-row-{gid_key}"
                             ))))
-                            .h(px(56.0))
+                            .h(px(64.0))
                             .flex()
                             .items_center()
-                            .gap(px(12.0))
-                            .px(px(14.0))
-                            .py(px(8.0))
+                            .gap(px(14.0))
+                            .px(px(16.0))
+                            .py(px(10.0))
                             .rounded(px(12.0))
                             .bg(pal.surface)
                             .border_1()
@@ -1227,10 +1426,10 @@ impl ContactsPaneView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.0))
+                                    .gap(px(3.0))
                                     .child(
                                         div()
-                                            .text_size(px(13.5))
+                                            .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
                                             .truncate()
@@ -1238,7 +1437,7 @@ impl ContactsPaneView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(px(13.5))
                                             .text_color(pal.muted)
                                             .truncate()
                                             .child(sub),
@@ -1333,8 +1532,8 @@ impl ContactsPaneView {
         let mut card = div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .p(px(16.0))
+            .gap(px(14.0))
+            .p(px(20.0))
             .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
@@ -1344,10 +1543,10 @@ impl ContactsPaneView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(icon(IconKind::Search, 16.0, pal.accent_fg))
+                    .child(icon(IconKind::Search, 17.0, pal.accent_fg))
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(px(15.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
                             .child(t(
@@ -1361,21 +1560,52 @@ impl ContactsPaneView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
+                            .id("contacts-phone-search-box")
                             .flex_1()
-                            .child(Input::new(&self.phone_input).small().cleanable(true)),
+                            .h(px(40.0))
+                            .px(px(12.0))
+                            .rounded(px(10.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .cursor_text()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    let fh = this.phone_input.focus_handle(cx);
+                                    window.focus(&fh, cx);
+                                }),
+                            )
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.phone_input)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                        .bg(gpui::transparent_black())
+                                        .px(px(0.0))
+                                        .text_size(px(14.5))
+                                        .cleanable(true),
+                                ),
+                            ),
                     )
                     .child(
                         div()
                             .id("contacts-phone-search-btn")
-                            .px(px(14.0))
-                            .py(px(7.0))
-                            .rounded(px(9.0))
+                            .h(px(40.0))
+                            .px(px(18.0))
+                            .rounded(px(10.0))
                             .bg(pal.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .text_color(pal.accent_ink)
-                            .text_size(px(13.0))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(move |s| s.bg(pal.accent2))
@@ -1394,12 +1624,12 @@ impl ContactsPaneView {
             card = card.child(
                 div()
                     .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(9.0))
-                    .bg(hexa(0xf05d67, 0.14))
+                    .py(px(9.0))
+                    .rounded(px(10.0))
+                    .bg(pal.danger_soft)
                     .border_1()
-                    .border_color(hexa(0xf05d67, 0.35))
-                    .text_size(px(12.5))
+                    .border_color(pal.danger_border)
+                    .text_size(px(13.5))
                     .text_color(pal.danger)
                     .child(err),
             );
@@ -1448,7 +1678,7 @@ impl ContactsPaneView {
                                 .gap(px(2.0))
                                 .child(
                                     div()
-                                        .text_size(px(15.0))
+                                        .text_size(px(15.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(pal.text)
                                         .truncate()
@@ -1456,7 +1686,7 @@ impl ContactsPaneView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.5))
                                         .text_color(pal.muted)
                                         .truncate()
                                         .child(meta_line),
@@ -1484,7 +1714,11 @@ impl ContactsPaneView {
                 let greeting_val = self.greeting_input.read(cx).value().to_string();
 
                 user_box = user_box
-                    .child(Input::new(&self.greeting_input).small())
+                    .child(
+                        Input::new(&self.greeting_input)
+                            .h(px(38.0))
+                            .text_size(px(14.0)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1777,13 +2011,19 @@ impl ContactsPaneView {
 
         let summary_pill = |label: String, highlight: bool| {
             div()
-                .px(px(10.0))
-                .py(px(4.5))
-                .rounded_full()
+                .h(px(32.0))
+                .px(px(12.0))
+                .rounded(px(9.0))
                 .bg(if highlight { pal.accent_soft } else { pal.surface2 })
                 .border_1()
-                .border_color(if highlight { pal.accent } else { pal.border })
-                .text_size(px(11.5))
+                .border_color(if highlight {
+                    pal.accent_border
+                } else {
+                    pal.border
+                })
+                .flex()
+                .items_center()
+                .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if highlight { pal.accent_fg } else { pal.text2 })
                 .whitespace_nowrap()
@@ -1805,17 +2045,17 @@ impl ContactsPaneView {
             div()
                 .id(id)
                 .flex_1()
-                .h(px(32.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
+                .h(px(36.0))
+                .px(px(12.0))
+                .rounded(px(9.0))
                 .bg(bg)
                 .border_1()
                 .border_color(border)
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(5.0))
-                .text_size(px(12.0))
+                .gap(px(6.0))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg)
                 .whitespace_nowrap()
@@ -1826,7 +2066,7 @@ impl ContactsPaneView {
                     cx.stop_propagation();
                     on_click(window, cx);
                 })
-                .child(icon(ico, 13.0, fg))
+                .child(icon(ico, 14.0, fg))
                 .child(label)
                 .into_any_element()
         };
@@ -1838,10 +2078,11 @@ impl ContactsPaneView {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.reqs_scroll)
-            .p(px(if compact_cards { 14.0 } else { 20.0 }))
+            .px(px(if compact_cards { 16.0 } else { 28.0 }))
+            .py(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(18.0))
+            .gap(px(20.0))
             .child(
                 div()
                     .w_full()
@@ -1883,12 +2124,12 @@ impl ContactsPaneView {
         if incoming.is_empty() {
             inc_sec = inc_sec.child(
                 div()
-                    .p(px(14.0))
+                    .p(px(16.0))
                     .rounded(px(12.0))
-                    .bg(pal.surface)
+                    .bg(pal.surface2)
                     .border_1()
-                    .border_color(pal.line_soft)
-                    .text_size(px(12.5))
+                    .border_color(pal.border)
+                    .text_size(px(14.0))
                     .text_color(pal.muted)
                     .child(if loading {
                         t(
@@ -1960,7 +2201,7 @@ impl ContactsPaneView {
                                     .gap(px(2.0))
                                     .child(
                                         div()
-                                            .text_size(px(13.5))
+                                            .text_size(px(14.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
                                             .truncate()
@@ -1969,7 +2210,7 @@ impl ContactsPaneView {
                                     .when(!when.is_empty(), |el| {
                                         el.child(
                                             div()
-                                                .text_size(px(11.5))
+                                                .text_size(px(13.0))
                                                 .text_color(pal.muted)
                                                 .child(when),
                                         )
@@ -1985,7 +2226,7 @@ impl ContactsPaneView {
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.line_soft)
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .text_color(pal.text2)
                             .child(r.msg.clone()),
                     );
@@ -2053,7 +2294,7 @@ impl ContactsPaneView {
                     .bg(pal.surface)
                     .border_1()
                     .border_color(pal.line_soft)
-                    .text_size(px(12.5))
+                    .text_size(px(14.0))
                     .text_color(pal.muted)
                     .child(t(
                         lang,
@@ -2119,7 +2360,7 @@ impl ContactsPaneView {
                                     .gap(px(2.0))
                                     .child(
                                         div()
-                                            .text_size(px(13.5))
+                                            .text_size(px(14.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
                                             .truncate()
@@ -2127,7 +2368,7 @@ impl ContactsPaneView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(px(13.0))
                                             .text_color(pal.muted)
                                             .child(sub),
                                     ),
@@ -2142,7 +2383,7 @@ impl ContactsPaneView {
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.line_soft)
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .text_color(pal.text2)
                             .child(r.msg.clone()),
                     );
@@ -2196,7 +2437,7 @@ impl ContactsPaneView {
                         ))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(format!(
                                     "{} {shown_sg}/{total_sg}",
@@ -2263,7 +2504,7 @@ impl ContactsPaneView {
                                         .gap(px(2.0))
                                         .child(
                                             div()
-                                                .text_size(px(13.5))
+                                                .text_size(px(14.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(pal.text)
                                                 .truncate()
@@ -2271,7 +2512,7 @@ impl ContactsPaneView {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.5))
+                                                .text_size(px(13.0))
                                                 .text_color(pal.muted)
                                                 .child(t(lang, "Gợi ý kết bạn", "Friend suggestion")),
                                         ),
@@ -2321,7 +2562,7 @@ impl ContactsPaneView {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
-                                .text_size(px(12.5))
+                                .text_size(px(14.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_fg)
                                 .cursor_pointer()
@@ -2348,7 +2589,7 @@ impl ContactsPaneView {
                                     .bg(pal.surface2)
                                     .border_1()
                                     .border_color(pal.border)
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text2)
                                     .cursor_pointer()
@@ -2393,18 +2634,19 @@ impl ContactsPaneView {
         let mobile_pb = if self.store.read(cx).mobile_layout {
             96.0
         } else {
-            20.0
+            28.0
         };
         div()
             .id("phone-find-scroll")
             .flex_1()
             .overflow_y_scroll()
-            .p(px(20.0))
+            .px(px(28.0))
+            .pt(px(24.0))
             .pb(px(mobile_pb))
             .child(
                 div()
                     .w_full()
-                    .max_w(px(480.0))
+                    .max_w(px(560.0))
                     .child(self.render_find_by_phone_card(pal, lang, cx)),
             )
             .into_any_element()
@@ -2440,7 +2682,7 @@ impl Render for ContactsPaneView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(pal.chat_bg)
+            .bg(pal.surface)
             .child(self.render_top_bar(pal, lang, cx))
             .child(body)
             .when_some(more_popup, |el, p| el.child(p))
@@ -3657,7 +3899,7 @@ impl Render for InviteMembersModalView {
 
 fn section_title(text: String, pal: Palette) -> AnyElement {
     div()
-        .text_size(px(13.5))
+        .text_size(px(15.5))
         .font_weight(FontWeight::BOLD)
         .text_color(pal.text)
         .child(text)
@@ -3673,7 +3915,7 @@ fn empty_notice(text: &'static str, pal: Palette) -> AnyElement {
         .p(px(32.0))
         .child(
             div()
-                .text_size(px(13.5))
+                .text_size(px(14.5))
                 .text_color(pal.muted)
                 .child(text),
         )
@@ -3711,7 +3953,7 @@ fn contact_tip_icon_btn(
     };
     div()
         .id(id)
-        .size(px(32.0))
+        .size(px(34.0))
         .rounded(px(9.0))
         .bg(bg)
         .flex()

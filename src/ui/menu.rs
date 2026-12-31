@@ -1302,10 +1302,14 @@ pub fn render_thread_context_menu(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let (lang, pal, tid, raw_x, raw_y, thread, labels, mute_sub, vp) = {
+    let (lang, pal, tid, raw_x, raw_y, thread, labels, mute_sub, vp, is_in_split, is_needs_reply) = {
         let s = store.read(cx);
         let (tid, raw_x, raw_y) = s.thread_menu.clone()?;
         let thread = s.threads.iter().find(|t| t.id == tid)?.clone();
+        let is_in_split = s.split_thread_id.as_deref() == Some(tid.as_str());
+        let is_needs_reply = s
+            .work_meta_for(&tid)
+            .is_some_and(|m| m.triage_state() == zalo_app::work::WorkTriageState::NeedsReply);
         (
             s.lang(),
             palette(&s.shell_settings.theme),
@@ -1316,14 +1320,16 @@ pub fn render_thread_context_menu(
             s.conv_labels.clone(),
             s.thread_mute_sub,
             live_viewport(s, window),
+            is_in_split,
+            is_needs_reply,
         )
     };
 
-    let mw = 248.0;
-    let est_h = if labels.is_empty() { 340.0 } else { 408.0 };
+    let mw = 256.0;
+    let est_h = if labels.is_empty() { 412.0 } else { 480.0 };
     let (mx, my) = clamp_popover_pos(raw_x + 2.0, raw_y + 2.0, mw, est_h, vp);
 
-    let mute_row_idx = if labels.is_empty() { 3 } else { 5 };
+    let mute_row_idx = if labels.is_empty() { 5 } else { 7 };
     let mute_sub_w = 224.0;
     let mute_sub_h = menu_h(4, 0);
     let (sub_x, sub_y, _) = clamp_submenu_pos(
@@ -1350,6 +1356,65 @@ pub fn render_thread_context_menu(
             }
         })
     };
+
+    // Open / Close Split-View
+    {
+        let st = store.clone();
+        let tid_sp = tid.clone();
+        panel = panel.child(ctx_row(
+            "tctx-split-view",
+            IconKind::SplitPane,
+            if is_in_split {
+                t(lang, "Đóng khỏi khung song song", "Close from split view")
+            } else {
+                t(lang, "Mở ở khung song song", "Open in split view")
+            },
+            false,
+            false,
+            false,
+            pal,
+            Some(make_close_mute(store.clone())),
+            move |_, cx| {
+                close_thread_menu(&st, cx);
+                if is_in_split {
+                    crate::app::work_actions::close_split_thread(st.clone(), cx);
+                } else {
+                    crate::app::work_actions::open_split_thread(st.clone(), tid_sp.clone(), cx);
+                }
+            },
+        ));
+    }
+
+    // Mark / Unmark Needs Reply
+    {
+        let st = store.clone();
+        let tid_tr = tid.clone();
+        panel = panel.child(ctx_row(
+            "tctx-triage-reply",
+            IconKind::Inbox,
+            if is_needs_reply {
+                t(lang, "Đánh dấu Hoàn tất", "Mark as done")
+            } else {
+                t(lang, "Đánh dấu Cần trả lời", "Mark needs reply")
+            },
+            false,
+            false,
+            false,
+            pal,
+            Some(make_close_mute(store.clone())),
+            move |_, cx| {
+                close_thread_menu(&st, cx);
+                let next = if is_needs_reply {
+                    zalo_app::work::WorkTriageState::Done
+                } else {
+                    zalo_app::work::WorkTriageState::NeedsReply
+                };
+                crate::app::work_actions::set_thread_triage(st.clone(), tid_tr.clone(), next, cx);
+            },
+        ));
+    }
+
+    panel = panel.child(ctx_sep(pal));
 
     // Pin / Unpin
     {

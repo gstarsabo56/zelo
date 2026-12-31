@@ -20,7 +20,6 @@ use gpui::{
     MouseButton, ObjectFit, Pixels, Render, ScrollHandle, SharedString, StyledText, Subscription, Window,
     canvas, div, img, linear_color_stop, linear_gradient, relative,
 };
-use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use serde_json::json;
@@ -397,26 +396,26 @@ fn grouped_toggle_row(
     let mut row = div()
         .id(id)
         .w_full()
-        .px(px(14.0))
-        .py(px(10.5))
+        .px(px(18.0))
+        .py(px(14.0))
         .when(with_top_divider, |d| {
             d.border_t_1().border_color(pal.border)
         })
         .flex()
         .items_center()
-        .gap(px(11.0))
+        .gap(px(13.0))
         .when(disabled, |d| d.opacity(0.55))
         .when(!disabled, |d| {
             d.cursor_pointer().hover(move |s| s.bg(pal.surface2))
         })
         .child(
             div()
-                .w(px(18.0))
+                .w(px(20.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(kind, 15.5, pal.muted)),
+                .child(icon(kind, 16.5, pal.muted)),
         )
         .child(
             div()
@@ -424,10 +423,10 @@ fn grouped_toggle_row(
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(3.0))
                 .child(
                     div()
-                        .text_size(px(13.5))
+                        .text_size(px(14.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .whitespace_normal()
@@ -435,7 +434,7 @@ fn grouped_toggle_row(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(pal.muted)
                         .whitespace_normal()
                         .child(desc.into()),
@@ -462,19 +461,19 @@ fn kbd_row(label: &'static str, keys: &'static str, pal: Palette) -> AnyElement 
     div()
         .flex_1()
         .min_w(px(0.0))
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(8.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(10.0))
         .bg(pal.surface2)
         .border_1()
         .border_color(pal.line_soft)
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(px(10.0))
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(px(13.5))
                 .text_color(pal.text2)
                 .whitespace_nowrap()
                 .truncate()
@@ -482,13 +481,13 @@ fn kbd_row(label: &'static str, keys: &'static str, pal: Palette) -> AnyElement 
         )
         .child(
             div()
-                .px(px(6.5))
-                .py(px(2.5))
-                .rounded(px(5.0))
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
                 .bg(pal.surface3)
                 .border_1()
                 .border_color(pal.border_strong)
-                .text_size(px(10.5))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal.text)
                 .whitespace_nowrap()
@@ -682,7 +681,7 @@ fn render_release_markdown(
     pal: Palette,
     lang: Lang,
 ) -> AnyElement {
-    let mut col = div().w_full().flex().flex_col().gap(px(5.0));
+    let mut col = div().w_full().flex().flex_col().gap(px(6.0));
     let mut has_any = false;
     let mut in_section = false;
     for raw_line in body.lines() {
@@ -694,22 +693,21 @@ fn render_release_markdown(
         if let Some(rest) = line.strip_prefix("### ") {
             col = col.child(
                 div()
-                    .when(has_any, |d| d.mt(px(6.0)))
-                    .pl(px(4.0))
+                    .when(has_any, |d| d.mt(px(8.0)))
+                    .pl(px(2.0))
                     .flex()
                     .items_center()
                     .gap(px(7.0))
                     .child(
                         div()
-                            .w(px(2.5))
-                            .h(px(12.0))
+                            .size(px(6.0))
                             .rounded_full()
                             .bg(pal.accent)
                             .flex_shrink_0(),
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.accent_fg)
                             .whitespace_normal()
@@ -725,11 +723,11 @@ fn render_release_markdown(
             }
             col = col.child(
                 div()
-                    .when(has_any, |d| d.mt(px(8.0)))
-                    .pb(px(4.0))
+                    .when(has_any, |d| d.mt(px(10.0)))
+                    .pb(px(5.0))
                     .border_b_1()
                     .border_color(pal.line_soft)
-                    .text_size(px(13.0))
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(pal.text)
                     .whitespace_normal()
@@ -746,9 +744,9 @@ fn render_release_markdown(
             let base_pl = if in_section { 12.0 } else { 4.0 };
             let pl = base_pl + (indent_level as f32) * 18.0;
             let (text_size, line_h) = if indent_level == 0 {
-                (px(12.0), px(18.5))
+                (px(13.5), px(21.0))
             } else {
-                (px(11.8), px(18.0))
+                (px(13.0), px(20.0))
             };
             let marker_el: AnyElement = if indent_level == 0 {
                 let lc = cleaned.to_ascii_lowercase();
@@ -764,15 +762,15 @@ fn render_release_markdown(
                     ("+", pal.green)
                 };
                 div()
-                    .w(px(14.0))
-                    .h(px(16.0))
-                    .mt(px(1.0))
-                    .rounded(px(4.0))
+                    .w(px(18.0))
+                    .h(px(18.0))
+                    .mt(px(1.5))
+                    .rounded(px(5.0))
                     .bg(pal.surface2)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(marker_color)
                     .flex_shrink_0()
@@ -780,8 +778,8 @@ fn render_release_markdown(
                     .into_any_element()
             } else {
                 let dot = div()
-                    .size(px(4.5))
-                    .mt(px(7.0))
+                    .size(px(5.0))
+                    .mt(px(8.0))
                     .rounded_full()
                     .flex_shrink_0();
                 if indent_level == 1 {
@@ -796,7 +794,7 @@ fn render_release_markdown(
                     .pl(px(pl))
                     .flex()
                     .items_start()
-                    .gap(px(7.0))
+                    .gap(px(8.0))
                     .child(marker_el)
                     .child(
                         div()
@@ -815,19 +813,19 @@ fn render_release_markdown(
             let base_pl = if in_section { 12.0 } else { 4.0 };
             let pl = base_pl + (indent_level as f32) * 18.0;
             let (text_size, line_h) = if indent_level == 0 {
-                (px(12.0), px(18.5))
+                (px(13.5), px(21.0))
             } else {
-                (px(11.8), px(18.0))
+                (px(13.0), px(20.0))
             };
             let marker_el: AnyElement = if indent_level == 0 {
                 div()
-                    .min_w(px(14.0))
-                    .h(px(16.0))
-                    .mt(px(1.0))
+                    .min_w(px(18.0))
+                    .h(px(18.0))
+                    .mt(px(1.5))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(pal.accent_fg)
                     .flex_shrink_0()
@@ -835,8 +833,8 @@ fn render_release_markdown(
                     .into_any_element()
             } else {
                 let dot = div()
-                    .size(px(4.5))
-                    .mt(px(7.0))
+                    .size(px(5.0))
+                    .mt(px(8.0))
                     .rounded_full()
                     .flex_shrink_0();
                 if indent_level == 1 {
@@ -851,7 +849,7 @@ fn render_release_markdown(
                     .pl(px(pl))
                     .flex()
                     .items_start()
-                    .gap(px(7.0))
+                    .gap(px(8.0))
                     .child(marker_el)
                     .child(
                         div()
@@ -877,12 +875,14 @@ fn render_release_markdown(
                     .child(
                         div()
                             .w_full()
-                            .pl(px(10.0))
-                            .py(px(3.0))
-                            .border_l_2()
-                            .border_color(pal.accent_border)
-                            .text_size(px(11.8))
-                            .line_height(px(18.0))
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .text_size(px(13.0))
+                            .line_height(px(20.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(clean_inline_md(content)),
@@ -895,8 +895,8 @@ fn render_release_markdown(
                 div()
                     .w_full()
                     .pl(px(pl))
-                    .text_size(px(12.0))
-                    .line_height(px(18.5))
+                    .text_size(px(13.5))
+                    .line_height(px(21.0))
                     .text_color(pal.text2)
                     .whitespace_normal()
                     .child(clean_inline_md(line)),
@@ -907,7 +907,7 @@ fn render_release_markdown(
     if !has_any {
         col = col.child(
             div()
-                .text_size(px(12.0))
+                .text_size(px(13.5))
                 .text_color(pal.muted)
                 .child(t(
                     lang,
@@ -927,10 +927,10 @@ fn footer_link(
 ) -> AnyElement {
     div()
         .id(id)
-        .px(px(4.0))
-        .py(px(2.0))
-        .rounded(px(5.0))
-        .text_size(px(11.5))
+        .px(px(6.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .text_size(px(13.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(pal.muted)
         .cursor_pointer()
@@ -1036,17 +1036,17 @@ fn seg_btn(
         .when(opt_icon.is_some(), |d| d.flex_auto())
         .when(opt_icon.is_none(), |d| d.flex_1())
         .min_w_0()
-        .h(px(26.0))
-        .px(px(7.0))
-        .rounded(px(6.5))
+        .h(px(34.0))
+        .px(px(13.0))
+        .rounded(px(8.0))
         .bg(bg)
         .border_1()
         .border_color(border)
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(5.0))
-        .text_size(px(12.0))
+        .gap(px(6.0))
+        .text_size(px(13.5))
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {
@@ -1067,7 +1067,7 @@ fn seg_btn(
             on_click(window, cx);
         });
     if let Some(ico) = opt_icon {
-        btn = btn.child(icon(ico, 13.0, fg));
+        btn = btn.child(icon(ico, 14.5, fg));
     }
     btn.child(label).into_any_element()
 }
@@ -1112,14 +1112,14 @@ fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, lev
     );
     let glyph = gpui::svg()
         .path(crate::ui::icons::icon_path(IconKind::Contrast))
-        .size(px(14.5))
+        .size(px(15.5))
         .text_color(pal.muted.blend(hex(0xffffff).opacity(level)))
         .with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI * level)));
     let button = div()
         .id("set-oled-dark")
-        .size(px(26.0))
+        .size(px(34.0))
         .flex_shrink_0()
-        .rounded(px(6.5))
+        .rounded(px(8.0))
         .border_1()
         .border_color(pal.accent_border.opacity(level))
         .bg(pal.accent_soft.opacity(level))
@@ -1140,10 +1140,10 @@ fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, lev
         })
         .child(glyph);
 
-    // 26 + 4 + 1 + 1 px. Bù cả gap 3px của thanh khi thu gọn.
+    // 34 + 4 + 1 + 1 px. Bù cả gap 3px của thanh khi thu gọn.
     div()
-        .w(px(32.0 * reveal))
-        .h(px(26.0))
+        .w(px(40.0 * reveal))
+        .h(px(34.0))
         .mr(px(-3.0 * (1.0 - reveal)))
         .flex_shrink_0()
         .overflow_hidden()
@@ -1151,7 +1151,7 @@ fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, lev
         .flex()
         .items_center()
         .child(button)
-        .child(div().flex_shrink_0().ml(px(4.0)).w(px(1.0)).h(px(14.0)).bg(pal.border_strong))
+        .child(div().flex_shrink_0().ml(px(4.0)).w(px(1.0)).h(px(18.0)).bg(pal.border_strong))
         .into_any_element()
 }
 
@@ -1166,15 +1166,15 @@ fn picker_overlay(popup: impl IntoElement, offset: Pixels, priority: usize) -> i
 
 fn appearance_icon(kind: IconKind, pal: Palette) -> gpui::Div {
     div()
-        .w(px(18.0))
+        .w(px(20.0))
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .child(icon(kind, 15.5, pal.muted))
+        .child(icon(kind, 16.5, pal.muted))
 }
 
-const APPEARANCE_CONTROL_WIDTH: f32 = 282.0;
+const APPEARANCE_CONTROL_WIDTH: f32 = 356.0;
 
 fn grouped_seg_row(
     kind: IconKind,
@@ -1190,7 +1190,7 @@ fn grouped_seg_row(
         .items_center()
         .gap(px(3.0))
         .p(px(3.0))
-        .rounded(px(9.0))
+        .rounded(px(10.0))
         .bg(pill_bg)
         .border_1()
         .border_color(pal.border)
@@ -1210,8 +1210,8 @@ fn appearance_row(
 ) -> AnyElement {
     div()
         .w_full()
-        .px(px(14.0))
-        .py(px(9.0))
+        .px(px(18.0))
+        .py(px(14.0))
         .when(with_top_divider, |d| {
             d.border_t_1().border_color(pal.border)
         })
@@ -1219,17 +1219,17 @@ fn appearance_row(
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .min_w_0()
                 .child(appearance_icon(kind, pal))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(14.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .child(title),
@@ -1261,15 +1261,15 @@ fn toggle_row(
     let mut row = div()
         .id(id)
         .w_full()
-        .px(px(14.0))
-        .py(px(11.0))
-        .rounded(px(12.0))
+        .px(px(18.0))
+        .py(px(14.0))
+        .rounded(px(14.0))
         .bg(pal.surface)
         .border_1()
         .border_color(pal.border)
         .flex()
         .items_center()
-        .gap(px(11.0))
+        .gap(px(13.0))
         .when(disabled, |d| d.opacity(0.55))
         .when(!disabled, |d| {
             d.cursor_pointer()
@@ -1277,12 +1277,12 @@ fn toggle_row(
         })
         .child(
             div()
-                .w(px(18.0))
+                .w(px(20.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(kind, 15.5, pal.muted)),
+                .child(icon(kind, 16.5, pal.muted)),
         )
         .child(
             div()
@@ -1290,10 +1290,10 @@ fn toggle_row(
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(3.0))
                 .child(
                     div()
-                        .text_size(px(13.5))
+                        .text_size(px(14.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .whitespace_normal()
@@ -1301,7 +1301,7 @@ fn toggle_row(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(pal.muted)
                         .whitespace_normal()
                         .child(desc.into()),
@@ -1324,13 +1324,14 @@ fn toggle_row(
 }
 
 fn section_title(label: impl Into<SharedString>, pal: Palette) -> AnyElement {
-    let eyebrow = label.into().to_uppercase();
     div()
+        .mt(px(20.0))
+        .mb(px(8.0))
         .px(px(2.0))
-        .text_size(px(11.0))
+        .text_size(px(13.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.muted)
-        .child(eyebrow)
+        .child(label.into())
         .into_any_element()
 }
 
@@ -1386,8 +1387,6 @@ pub struct SettingsModalView {
     account_seen_loaded_gen: u64,
     last_lang: Lang,
     body_scroll: ScrollHandle,
-    sound_ring_scroll: ScrollHandle,
-    sound_noti_scroll: ScrollHandle,
     /// Cần tự cuộn tới đúng dòng Nhạc chuông / Thông báo đang dùng khi vừa vào mục này.
     sound_focus_pending: bool,
     release_notes_scroll: ScrollHandle,
@@ -1661,8 +1660,6 @@ impl SettingsModalView {
             account_seen_loaded_gen: 0,
             last_lang: lang,
             body_scroll: ScrollHandle::new(),
-            sound_ring_scroll: ScrollHandle::new(),
-            sound_noti_scroll: ScrollHandle::new(),
             sound_focus_pending: true,
             release_notes_scroll: ScrollHandle::new(),
             recording_hotkey: None,
@@ -2423,13 +2420,13 @@ impl SettingsModalView {
 
         let card = div()
             .id("sidebar-config-popup-card")
-            .w(px(456.0))
-            .max_w(px(480.0))
-            .max_h(px((modal_h - 24.0).clamp(320.0, 660.0)))
-            .rounded(px(15.0))
-            .bg(pal.glass)
+            .w(px(520.0))
+            .max_w(px(540.0))
+            .max_h(px((modal_h - 24.0).clamp(320.0, 680.0)))
+            .rounded(px(16.0))
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
             .shadow_lg()
             .overflow_hidden()
             .occlude()
@@ -2439,31 +2436,31 @@ impl SettingsModalView {
             .child(
                 div()
                     .w_full()
-                    .px(px(15.0))
-                    .py(px(11.0))
+                    .px(px(20.0))
+                    .py(px(14.0))
                     .border_b_1()
                     .border_color(pal.border)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(
                                 div()
-                                    .w(px(18.0))
+                                    .w(px(20.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .flex_shrink_0()
-                                    .child(icon(IconKind::Sliders, 15.0, pal.muted)),
+                                    .child(icon(IconKind::Sliders, 16.5, pal.muted)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(14.0))
+                                    .text_size(px(16.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(pal.text)
                                     .child(t(
@@ -2476,13 +2473,13 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("scfg-close-x")
-                            .size(px(26.0))
-                            .rounded(px(7.0))
+                            .size(px(34.0))
+                            .rounded(px(9.0))
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
+                            .hover(move |s| s.bg(pal.surface2))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 view_close_hdr.update(cx, |this, cx| {
@@ -2490,7 +2487,7 @@ impl SettingsModalView {
                                     cx.notify();
                                 });
                             })
-                            .child(icon(IconKind::Close, 14.0, pal.muted)),
+                            .child(icon(IconKind::Close, 16.5, pal.muted)),
                     ),
             )
             .child(
@@ -2500,10 +2497,10 @@ impl SettingsModalView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p(px(13.0))
+                    .p(px(18.0))
                     .flex()
                     .flex_col()
-                    .gap(px(9.5))
+                    .gap(px(14.0))
                     // 0. Xem trước 1:1 trực tiếp giọt nước & thẻ bubble mẫu
                     .child({
                         let view_prev = cx.entity().clone();
@@ -2531,19 +2528,19 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.text)
                                     .child(t(lang, "Kiểu mở lại", "Reveal trigger")),
                             )
                             .child(
                                 div()
-                                    .w(px(236.0))
+                                    .w(px(280.0))
                                     .p(px(3.0))
-                                    .rounded(px(9.0))
+                                    .rounded(px(10.0))
                                     .bg(pill_bg)
                                     .border_1()
                                     .border_color(pal.border)
@@ -2586,23 +2583,23 @@ impl SettingsModalView {
                     .child(
                         div()
                             .w_full()
-                            .p(px(11.0))
-                            .rounded(px(11.0))
+                            .p(px(16.0))
+                            .rounded(px(14.0))
                             .bg(pal.surface)
                             .border_1()
                             .border_color(pal.border)
                             .flex()
                             .flex_col()
-                            .gap(px(9.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(6.0))
+                                    .gap(px(8.0))
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(14.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
                                             .child(t(lang, "Hình dáng giọt nước", "Droplet shape")),
@@ -2611,13 +2608,13 @@ impl SettingsModalView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(4.0))
+                                            .gap(px(6.0))
                                             .child(
                                                 div()
                                                     .id("scfg-pre-std")
-                                                    .px(px(7.0))
-                                                    .py(px(3.0))
-                                                    .rounded(px(6.0))
+                                                    .px(px(10.0))
+                                                    .py(px(5.0))
+                                                    .rounded(px(8.0))
                                                     .bg(if is_preset_std {
                                                         pal.accent_soft
                                                     } else {
@@ -2629,7 +2626,7 @@ impl SettingsModalView {
                                                     } else {
                                                         pal.border
                                                     })
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(13.0))
                                                     .font_weight(if is_preset_std {
                                                         FontWeight::SEMIBOLD
                                                     } else {
@@ -2659,9 +2656,9 @@ impl SettingsModalView {
                                             .child(
                                                 div()
                                                     .id("scfg-pre-med")
-                                                    .px(px(7.0))
-                                                    .py(px(3.0))
-                                                    .rounded(px(6.0))
+                                                    .px(px(10.0))
+                                                    .py(px(5.0))
+                                                    .rounded(px(8.0))
                                                     .bg(if is_preset_med {
                                                         pal.accent_soft
                                                     } else {
@@ -2673,7 +2670,7 @@ impl SettingsModalView {
                                                     } else {
                                                         pal.border
                                                     })
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(13.0))
                                                     .font_weight(if is_preset_med {
                                                         FontWeight::SEMIBOLD
                                                     } else {
@@ -2703,9 +2700,9 @@ impl SettingsModalView {
                                             .child(
                                                 div()
                                                     .id("scfg-pre-big")
-                                                    .px(px(7.0))
-                                                    .py(px(3.0))
-                                                    .rounded(px(6.0))
+                                                    .px(px(10.0))
+                                                    .py(px(5.0))
+                                                    .rounded(px(8.0))
                                                     .bg(if is_preset_big {
                                                         pal.accent_soft
                                                     } else {
@@ -2717,7 +2714,7 @@ impl SettingsModalView {
                                                     } else {
                                                         pal.border
                                                     })
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(13.0))
                                                     .font_weight(if is_preset_big {
                                                         FontWeight::SEMIBOLD
                                                     } else {
@@ -2823,19 +2820,19 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.text)
                                     .child(t(lang, "Màu giọt chưa đọc", "Unread droplet")),
                             )
                             .child(
                                 div()
-                                    .w(px(236.0))
+                                    .w(px(280.0))
                                     .p(px(3.0))
-                                    .rounded(px(9.0))
+                                    .rounded(px(10.0))
                                     .bg(pill_bg)
                                     .border_1()
                                     .border_color(pal.border)
@@ -2846,8 +2843,8 @@ impl SettingsModalView {
                                         div()
                                             .id("scfg-col-red")
                                             .flex_1()
-                                            .h(px(26.0))
-                                            .rounded(px(6.5))
+                                            .h(px(34.0))
+                                            .rounded(px(8.0))
                                             .bg(if cur_drop_col != "primary" {
                                                 hex(0xe11d48)
                                             } else {
@@ -2856,7 +2853,7 @@ impl SettingsModalView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(11.5))
+                                            .text_size(px(13.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(if cur_drop_col != "primary" {
                                                 hex(0xffffff)
@@ -2879,8 +2876,8 @@ impl SettingsModalView {
                                         div()
                                             .id("scfg-col-primary")
                                             .flex_1()
-                                            .h(px(26.0))
-                                            .rounded(px(6.5))
+                                            .h(px(34.0))
+                                            .rounded(px(8.0))
                                             .bg(if cur_drop_col == "primary" {
                                                 pal.accent
                                             } else {
@@ -2889,7 +2886,7 @@ impl SettingsModalView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(11.5))
+                                            .text_size(px(13.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(if cur_drop_col == "primary" {
                                                 pal.accent_ink
@@ -2917,19 +2914,19 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.text)
                                     .child(t(lang, "Tự thu bubble sau", "Bubble auto-hide")),
                             )
                             .child(
                                 div()
-                                    .w(px(236.0))
+                                    .w(px(280.0))
                                     .p(px(3.0))
-                                    .rounded(px(9.0))
+                                    .rounded(px(10.0))
                                     .bg(pill_bg)
                                     .border_1()
                                     .border_color(pal.border)
@@ -2992,17 +2989,17 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(1.5))
+                                    .gap(px(2.5))
                                     .child(
                                         div()
-                                            .text_size(px(12.5))
+                                            .text_size(px(14.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
                                             .child(t(
@@ -3013,7 +3010,7 @@ impl SettingsModalView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(13.0))
                                             .text_color(pal.muted)
                                             .child(t(
                                                 lang,
@@ -3039,7 +3036,7 @@ impl SettingsModalView {
                     })
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .child({
                                 #[cfg(target_os = "macos")]
@@ -3061,24 +3058,27 @@ impl SettingsModalView {
             .child(
                 div()
                     .w_full()
-                    .px(px(14.0))
-                    .py(px(10.0))
+                    .px(px(20.0))
+                    .py(px(14.0))
                     .border_t_1()
                     .border_color(pal.border)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .id("scfg-reset-default")
-                            .px(px(10.0))
-                            .py(px(5.5))
-                            .rounded(px(8.0))
+                            .h(px(36.0))
+                            .px(px(14.0))
+                            .rounded(px(10.0))
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.border)
-                            .text_size(px(12.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text2)
                             .cursor_pointer()
@@ -3106,11 +3106,14 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("scfg-done-btn")
-                            .px(px(16.0))
-                            .py(px(6.0))
-                            .rounded(px(8.0))
+                            .h(px(36.0))
+                            .px(px(18.0))
+                            .rounded(px(10.0))
                             .bg(pal.accent)
-                            .text_size(px(12.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.accent_ink)
                             .cursor_pointer()
@@ -3184,7 +3187,7 @@ impl SettingsModalView {
 
         let appearance_group = div()
             .w_full()
-            .rounded(px(12.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
@@ -3348,13 +3351,13 @@ impl SettingsModalView {
                 let mut wall_swatches = div()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
+                    .gap(px(6.0))
                     .flex_shrink_0()
                     .child(
                         div()
                             .id("set-wall-default")
-                            .size(px(26.0))
-                            .rounded(px(7.0))
+                            .size(px(28.0))
+                            .rounded(px(7.5))
                             .overflow_hidden()
                             .border_1()
                             .border_color(pal.border_strong)
@@ -3382,8 +3385,8 @@ impl SettingsModalView {
                     wall_swatches = wall_swatches.child(
                         div()
                             .id(("set-wall-preset", i))
-                            .size(px(26.0))
-                            .rounded(px(7.0))
+                            .size(px(28.0))
+                            .rounded(px(7.5))
                             .overflow_hidden()
                             .border_1()
                             .border_color(pal.border_strong)
@@ -3416,23 +3419,23 @@ impl SettingsModalView {
                     .w_full()
                     .border_t_1()
                     .border_color(pal.border)
-                    .px(px(14.0))
-                    .py(px(9.0))
+                    .px(px(18.0))
+                    .py(px(14.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .min_w_0()
                             .child(appearance_icon(IconKind::Image, pal))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Hình nền", "Wallpaper")),
@@ -3440,20 +3443,20 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .w(px(282.0))
+                            .w(px(APPEARANCE_CONTROL_WIDTH))
                             .max_w_full()
                             .flex_shrink_0()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .child(wall_swatches)
                             .child(
                                 div()
                                     .id("set-wallpaper")
-                                    .h(px(28.0))
-                                    .px(px(8.5))
-                                    .rounded(px(8.0))
+                                    .h(px(36.0))
+                                    .px(px(14.0))
+                                    .rounded(px(10.0))
                                     .bg(pal.surface2)
                                     .border_1()
                                     .border_color(if is_custom {
@@ -3463,9 +3466,9 @@ impl SettingsModalView {
                                     })
                                     .flex()
                                     .items_center()
-                                    .gap(px(5.0))
+                                    .gap(px(6.0))
                                     .flex_shrink_0()
-                                    .text_size(px(11.5))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .cursor_pointer()
@@ -3486,7 +3489,7 @@ impl SettingsModalView {
                                         cx.stop_propagation();
                                         crate::app::wallpaper::open(&st_wallpaper, None, cx);
                                     })
-                                    .child(icon(IconKind::Settings, 13.0, pal.muted))
+                                    .child(icon(IconKind::Settings, 14.5, pal.muted))
                                     .child(t(lang, "Chi tiết", "Details")),
                             ),
                     )
@@ -3527,7 +3530,7 @@ impl SettingsModalView {
                 let dd_open = self.font_dropdown_open;
                 let view_toggle = cx.entity().clone();
                 let view_out = cx.entity().clone();
-                let dd_w = px(200.0);
+                let dd_w = px(236.0);
 
                 let mut dd_wrap = div()
                     .relative()
@@ -3537,9 +3540,9 @@ impl SettingsModalView {
                         div()
                             .id("set-font-dd-btn")
                             .w(dd_w)
-                            .h(px(30.0))
-                            .px(px(10.0))
-                            .rounded(px(8.0))
+                            .h(px(36.0))
+                            .px(px(12.0))
+                            .rounded(px(10.0))
                             .bg(pal.control_track)
                             .border_1()
                             .border_color(if dd_open { pal.accent } else { pal.border })
@@ -3573,7 +3576,7 @@ impl SettingsModalView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .truncate()
@@ -3585,7 +3588,7 @@ impl SettingsModalView {
                                 } else {
                                     IconKind::ChevronDown
                                 },
-                                14.0,
+                                15.0,
                                 pal.muted,
                             )),
                     );
@@ -3595,8 +3598,8 @@ impl SettingsModalView {
                         .id("set-font-dd-popup")
                         .occlude()
                         .w(dd_w)
-                        .p(px(4.0))
-                        .rounded(px(10.0))
+                        .p(px(5.0))
+                        .rounded(px(12.0))
                         .bg(pal.surface)
                         .border_1()
                         .border_color(pal.border_strong)
@@ -3618,7 +3621,7 @@ impl SettingsModalView {
                         });
                     let mut list = div()
                         .id("set-font-list")
-                        .max_h(px(202.0))
+                        .max_h(px(220.0))
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
@@ -3635,9 +3638,9 @@ impl SettingsModalView {
                                 .id(SharedString::from(format!("set-ff-opt-{fkey}")))
                                 .flex_shrink_0()
                                 .w_full()
-                                .px(px(9.0))
-                                .py(px(6.5))
-                                .rounded(px(7.0))
+                                .px(px(11.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
                                 .bg(if is_sel {
                                     pal.accent_soft
                                 } else {
@@ -3646,7 +3649,7 @@ impl SettingsModalView {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(6.0))
+                                .gap(px(8.0))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(pal.surface2))
                                 .on_click(move |_, _, cx| {
@@ -3657,7 +3660,7 @@ impl SettingsModalView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.5))
                                         .font_weight(if is_sel {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -3672,7 +3675,7 @@ impl SettingsModalView {
                                         .child(flabel.to_owned()),
                                 )
                                 .when(is_sel, |d| {
-                                    d.child(icon(IconKind::Check, 13.5, pal.accent_fg))
+                                    d.child(icon(IconKind::Check, 14.5, pal.accent_fg))
                                 }),
                         );
                     }
@@ -3681,18 +3684,18 @@ impl SettingsModalView {
                         div()
                             .border_t_1()
                             .border_color(pal.line_soft)
-                            .pt(px(3.0))
+                            .pt(px(4.0))
                             .flex_shrink_0()
                             .child(
                                 div()
                                     .id("set-font-add")
-                                    .rounded(px(7.0))
-                                    .px(px(9.0))
-                                    .py(px(6.5))
+                                    .rounded(px(8.0))
+                                    .px(px(11.0))
+                                    .py(px(8.0))
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .cursor_pointer()
@@ -3701,34 +3704,34 @@ impl SettingsModalView {
                                         cx.stop_propagation();
                                         view_add.update(cx, |this, cx| this.select_font(None, cx));
                                     })
-                                    .child(icon(IconKind::Plus, 14.0, pal.muted))
+                                    .child(icon(IconKind::Plus, 15.0, pal.muted))
                                     .child(t(lang, "Thêm phông chữ…", "Add font…")),
                             ),
                     );
-                    dd_wrap = dd_wrap.child(picker_overlay(popup, px(34.0), 72));
+                    dd_wrap = dd_wrap.child(picker_overlay(popup, px(40.0), 72));
                 }
 
                 div()
                     .w_full()
                     .border_t_1()
                     .border_color(pal.border)
-                    .px(px(14.0))
-                    .py(px(9.0))
+                    .px(px(18.0))
+                    .py(px(14.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .min_w_0()
                             .child(appearance_icon(IconKind::Sparkles, pal))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Phông chữ", "Font")),
@@ -3791,15 +3794,15 @@ impl SettingsModalView {
                 let mut hex_wrap = div().relative().flex_shrink_0().child(
                     div()
                         .id("set-pri-hex-trigger")
-                        .h(px(26.0))
-                        .px(px(7.0))
-                        .rounded(px(7.0))
+                        .h(px(34.0))
+                        .px(px(10.0))
+                        .rounded(px(9.0))
                         .bg(if hex_open { pal.surface3 } else { pal.surface2 })
                         .border_1()
                         .border_color(if hex_open { pal.accent } else { pal.border })
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(6.0))
                         .cursor_pointer()
                         .hover(move |s| s.bg(pal.surface3))
                         .tooltip(move |window, cx| {
@@ -3833,15 +3836,15 @@ impl SettingsModalView {
                         })
                         .child(
                             div()
-                                .size(px(11.0))
-                                .rounded(px(3.0))
+                                .size(px(13.0))
+                                .rounded(px(3.5))
                                 .bg(hex(cur_pri_rgb))
                                 .border_1()
                                 .border_color(pal.border_strong),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text2)
                                 .child(cur_pri_hex),
@@ -4060,9 +4063,9 @@ impl SettingsModalView {
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .w(px(28.0))
-                                        .h(px(26.0))
-                                        .rounded(px(6.5))
+                                        .w(px(32.0))
+                                        .h(px(34.0))
+                                        .rounded(px(8.0))
                                         .bg(hex(picked_rgb))
                                         .border_1()
                                         .border_color(pal.border_strong)
@@ -4070,7 +4073,7 @@ impl SettingsModalView {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(picked_ink)
                                         .child("Aa"),
@@ -4079,19 +4082,22 @@ impl SettingsModalView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(Input::new(&self.primary_hex_input).small()),
+                                        .child(
+                                            Input::new(&self.primary_hex_input)
+                                                .text_size(px(13.5)),
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .id("set-pri-hex-apply")
-                                        .px(px(9.0))
-                                        .h(px(26.0))
-                                        .rounded(px(6.5))
+                                        .px(px(12.0))
+                                        .h(px(34.0))
+                                        .rounded(px(8.0))
                                         .bg(pal.accent)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(pal.accent_ink)
                                         .cursor_pointer()
@@ -4104,30 +4110,30 @@ impl SettingsModalView {
                                         .child(t(lang, "Xong", "Done")),
                                 ),
                         );
-                    hex_wrap = hex_wrap.child(picker_overlay(pop, px(30.0), 74));
+                    hex_wrap = hex_wrap.child(picker_overlay(pop, px(38.0), 74));
                 }
 
                 div()
                     .w_full()
                     .border_t_1()
                     .border_color(pal.border)
-                    .px(px(14.0))
-                    .py(px(9.0))
+                    .px(px(18.0))
+                    .py(px(14.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .min_w_0()
                             .child(appearance_icon(IconKind::Star, pal))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Màu chủ đạo", "Primary color")),
@@ -4141,7 +4147,7 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .child(swatches)
                             .child(hex_wrap),
                     )
@@ -4181,23 +4187,23 @@ impl SettingsModalView {
                     .w_full()
                     .border_t_1()
                     .border_color(pal.border)
-                    .px(px(14.0))
-                    .py(px(9.0))
+                    .px(px(18.0))
+                    .py(px(14.0))
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(12.0))
                             .min_w_0()
                             .child(appearance_icon(IconKind::ChevronLeft, pal))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .child(t(lang, "Ẩn danh sách chat", "Sidebar collapse")),
@@ -4210,13 +4216,13 @@ impl SettingsModalView {
                             .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .p(px(3.0))
-                                    .rounded(px(9.0))
+                                    .rounded(px(10.0))
                                     .bg(pill_bg)
                                     .border_1()
                                     .border_color(pal.border)
@@ -4257,17 +4263,17 @@ impl SettingsModalView {
                             .child(
                                 div()
                                     .id("set-sb-detail-btn")
-                                    .h(px(32.0))
-                                    .px(px(9.0))
-                                    .rounded(px(8.5))
+                                    .h(px(36.0))
+                                    .px(px(14.0))
+                                    .rounded(px(10.0))
                                     .bg(pal.surface2)
                                     .border_1()
                                     .border_color(pal.border)
                                     .flex()
                                     .items_center()
-                                    .gap(px(5.0))
+                                    .gap(px(6.0))
                                     .flex_shrink_0()
-                                    .text_size(px(11.5))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .cursor_pointer()
@@ -4291,7 +4297,7 @@ impl SettingsModalView {
                                             cx.notify();
                                         });
                                     })
-                                    .child(icon(IconKind::Settings, 13.0, pal.muted))
+                                    .child(icon(IconKind::Settings, 14.5, pal.muted))
                                     .child(t(lang, "Chi tiết", "Details")),
                             ),
                     )
@@ -4299,7 +4305,7 @@ impl SettingsModalView {
 
         let messaging_group = div()
             .w_full()
-            .rounded(px(12.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
@@ -4415,25 +4421,25 @@ impl SettingsModalView {
             .to_string();
             div()
                 .w_full()
-                .px(px(14.0))
-                .py(px(11.0))
+                .px(px(18.0))
+                .py(px(14.0))
                 .flex()
                 .flex_col()
-                .gap(px(9.0))
+                .gap(px(12.0))
                 .child(
                     div()
                         .w_full()
                         .flex()
                         .items_center()
-                        .gap(px(11.0))
+                        .gap(px(13.0))
                         .child(
                             div()
-                                .w(px(18.0))
+                                .w(px(20.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .child(icon(IconKind::Folder, 15.5, pal.muted)),
+                                .child(icon(IconKind::Folder, 16.5, pal.muted)),
                         )
                         .child(
                             div()
@@ -4441,10 +4447,10 @@ impl SettingsModalView {
                                 .min_w(px(0.0))
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.0))
+                                .gap(px(3.0))
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(px(14.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text)
                                         .whitespace_nowrap()
@@ -4457,7 +4463,7 @@ impl SettingsModalView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(pal.muted)
                                         .whitespace_nowrap()
                                         .truncate()
@@ -4468,26 +4474,26 @@ impl SettingsModalView {
                 .child(
                     div()
                         .w_full()
-                        .pl(px(29.0))
+                        .pl(px(33.0))
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .id("set-dl-pick")
-                                .h(px(28.0))
-                                .px(px(10.0))
-                                .rounded(px(7.0))
+                                .h(px(36.0))
+                                .px(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
                                 .flex()
                                 .items_center()
-                                .gap(px(5.0))
+                                .gap(px(6.0))
                                 .whitespace_nowrap()
                                 .flex_shrink_0()
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text)
                                 .cursor_pointer()
@@ -4520,25 +4526,25 @@ impl SettingsModalView {
                                     })
                                     .detach();
                                 })
-                                .child(icon(IconKind::Folder, 13.0, pal.muted))
+                                .child(icon(IconKind::Folder, 14.5, pal.muted))
                                 .child(t(lang, "Chọn thư mục", "Choose folder")),
                         )
                         .when(is_custom, |el| {
                             el.child(
                                 div()
                                     .id("set-dl-reset")
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .rounded(px(7.0))
+                                    .h(px(36.0))
+                                    .px(px(14.0))
+                                    .rounded(px(10.0))
                                     .bg(pal.surface2)
                                     .border_1()
                                     .border_color(pal.border)
                                     .flex()
                                     .items_center()
-                                    .gap(px(5.0))
+                                    .gap(px(6.0))
                                     .whitespace_nowrap()
                                     .flex_shrink_0()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.text)
                                     .cursor_pointer()
@@ -4554,25 +4560,25 @@ impl SettingsModalView {
                                             cx,
                                         );
                                     })
-                                    .child(icon(IconKind::Refresh, 12.5, pal.muted))
+                                    .child(icon(IconKind::Refresh, 14.5, pal.muted))
                                     .child(t(lang, "Mặc định", "Reset")),
                             )
                         })
                         .child(
                             div()
                                 .id("set-open-storage")
-                                .h(px(28.0))
-                                .px(px(10.0))
-                                .rounded(px(7.0))
+                                .h(px(36.0))
+                                .px(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
                                 .flex()
                                 .items_center()
-                                .gap(px(5.0))
+                                .gap(px(6.0))
                                 .whitespace_nowrap()
                                 .flex_shrink_0()
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text)
                                 .cursor_pointer()
@@ -4587,7 +4593,7 @@ impl SettingsModalView {
                                         cx.notify();
                                     });
                                 })
-                                .child(icon(IconKind::PieChart, 13.0, pal.muted))
+                                .child(icon(IconKind::PieChart, 14.5, pal.muted))
                                 .child(t(lang, "Dung lượng", "Storage")),
                         ),
                 )
@@ -4598,13 +4604,13 @@ impl SettingsModalView {
         let sync_row = div()
             .id("set-sync-from-phone")
             .w_full()
-            .px(px(14.0))
-            .py(px(10.5))
+            .px(px(18.0))
+            .py(px(14.0))
             .border_t_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(11.0))
+            .gap(px(13.0))
             .cursor_pointer()
             .hover(move |s| s.bg(pal.surface2))
             .on_click(move |_, _, cx| {
@@ -4617,12 +4623,12 @@ impl SettingsModalView {
             })
             .child(
                 div()
-                    .w(px(18.0))
+                    .w(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Sync, 15.5, pal.muted)),
+                    .child(icon(IconKind::Sync, 16.5, pal.muted)),
             )
             .child(
                 div()
@@ -4630,10 +4636,10 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .whitespace_nowrap()
@@ -4642,7 +4648,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(t(
@@ -4652,19 +4658,19 @@ impl SettingsModalView {
                             )),
                     ),
             )
-            .child(icon(IconKind::ChevronRight, 14.5, pal.muted));
+            .child(icon(IconKind::ChevronRight, 16.0, pal.muted));
 
         // Lối tắt Đa hồ sơ tài khoản (2-3 tài khoản) -> chuyển thẳng sang tab Hệ thống.
         let profiles_shortcut_row = div()
             .id("set-gen-goto-profiles")
             .w_full()
-            .px(px(14.0))
-            .py(px(10.5))
+            .px(px(18.0))
+            .py(px(14.0))
             .border_t_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(11.0))
+            .gap(px(13.0))
             .cursor_pointer()
             .hover(move |s| s.bg(pal.surface2))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -4673,12 +4679,12 @@ impl SettingsModalView {
             }))
             .child(
                 div()
-                    .w(px(18.0))
+                    .w(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Users, 15.5, pal.muted)),
+                    .child(icon(IconKind::Users, 16.5, pal.muted)),
             )
             .child(
                 div()
@@ -4686,10 +4692,10 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .whitespace_nowrap()
@@ -4702,7 +4708,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(t(
@@ -4717,20 +4723,20 @@ impl SettingsModalView {
                 pal.surface2,
                 pal.muted,
             ))
-            .child(icon(IconKind::ChevronRight, 14.5, pal.muted));
+            .child(icon(IconKind::ChevronRight, 16.0, pal.muted));
 
         // Lối tắt Sao lưu & Khôi phục mã hoá (.zelo-backup) -> mở thẳng modal Backup.
         let st_gen_backup = self.store.clone();
         let backup_shortcut_row = div()
             .id("set-gen-open-backup")
             .w_full()
-            .px(px(14.0))
-            .py(px(10.5))
+            .px(px(18.0))
+            .py(px(14.0))
             .border_t_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(11.0))
+            .gap(px(13.0))
             .cursor_pointer()
             .hover(move |s| s.bg(pal.surface2))
             .on_click(move |_, _, cx| {
@@ -4746,12 +4752,12 @@ impl SettingsModalView {
             })
             .child(
                 div()
-                    .w(px(18.0))
+                    .w(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Cloud, 15.5, pal.muted)),
+                    .child(icon(IconKind::Cloud, 16.5, pal.muted)),
             )
             .child(
                 div()
@@ -4759,10 +4765,10 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .whitespace_nowrap()
@@ -4775,7 +4781,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(t(
@@ -4785,11 +4791,11 @@ impl SettingsModalView {
                             )),
                     ),
             )
-            .child(icon(IconKind::ChevronRight, 14.5, pal.muted));
+            .child(icon(IconKind::ChevronRight, 16.0, pal.muted));
 
         let storage_backup_group = div()
             .w_full()
-            .rounded(px(12.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
@@ -4801,20 +4807,26 @@ impl SettingsModalView {
             .child(profiles_shortcut_row)
             .child(backup_shortcut_row);
 
-        // Bố cục 1 cột biên tập chuẩn Linear / macOS Sequoia System Settings (max_w 680px).
+        // Bố cục 1 cột biên tập chuẩn Editorial Paper Desk (max_w 660px).
         div()
             .w_full()
-            .max_w(px(680.0))
             .flex()
             .flex_col()
-            .gap(px(20.0))
+            .gap(px(4.0))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(7.0))
-                    .child(section_title(t(lang, "Giao diện", "Appearance"), pal))
+                    .child(
+                        div()
+                            .mb(px(8.0))
+                            .px(px(2.0))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.muted)
+                            .child(t(lang, "Giao diện", "Appearance")),
+                    )
                     .child(appearance_group),
             )
             .child(
@@ -4822,7 +4834,6 @@ impl SettingsModalView {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(7.0))
                     .child(section_title(
                         t(lang, "Soạn thảo & thông báo", "Messaging & notifications"),
                         pal,
@@ -4834,7 +4845,6 @@ impl SettingsModalView {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(7.0))
                     .child(section_title(
                         t(
                             lang,
@@ -4893,8 +4903,8 @@ impl SettingsModalView {
             let pin_header_store = self.store.clone();
             let timer_store = self.store.clone();
             let status_pill = div()
-                .px(px(7.0))
-                .py(px(2.5))
+                .px(px(9.0))
+                .py(px(3.0))
                 .rounded_full()
                 .bg(if enabled {
                     hexa(0x22c55e, if pal.is_dark { 0.16 } else { 0.12 })
@@ -4907,7 +4917,7 @@ impl SettingsModalView {
                 } else {
                     pal.border
                 })
-                .text_size(px(10.0))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .flex_shrink_0()
@@ -4932,12 +4942,12 @@ impl SettingsModalView {
             };
             let icon_badge = |kind: IconKind, _size: f32| {
                 div()
-                    .w(px(18.0))
+                    .w(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(kind, 16.0, pal.muted))
+                    .child(icon(kind, 16.5, pal.muted))
             };
             let mut card = div()
                 .w_full()
@@ -4952,11 +4962,11 @@ impl SettingsModalView {
                     div()
                         .id("app-pin-header")
                         .w_full()
-                        .px(px(14.0))
-                        .py(px(12.0))
+                        .px(px(18.0))
+                        .py(px(14.0))
                         .flex()
                         .items_center()
-                        .gap(px(11.0))
+                        .gap(px(13.0))
                         .when(!busy, |d| {
                             d.cursor_pointer().on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -4970,15 +4980,15 @@ impl SettingsModalView {
                                 .min_w(px(0.0))
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.0))
+                                .gap(px(3.0))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(7.0))
+                                        .gap(px(8.0))
                                         .child(
                                             div()
-                                                .text_size(px(13.5))
+                                                .text_size(px(14.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(pal.text)
                                                 .child(t(lang, "Khoá ứng dụng", "App lock")),
@@ -4987,7 +4997,7 @@ impl SettingsModalView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(pal.muted)
                                         .whitespace_normal()
                                         .child(desc),
@@ -5007,13 +5017,13 @@ impl SettingsModalView {
                     div()
                         .id("app-auto-lock-row")
                         .w_full()
-                        .px(px(14.0))
-                        .py(px(10.0))
+                        .px(px(18.0))
+                        .py(px(14.0))
                         .border_t_1()
                         .border_color(pal.line_soft)
                         .flex()
                         .items_center()
-                        .gap(px(11.0))
+                        .gap(px(13.0))
                         .when(!busy, |d| {
                             d.cursor_pointer().on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -5034,17 +5044,17 @@ impl SettingsModalView {
                                 .min_w(px(0.0))
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.0))
+                                .gap(px(3.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(14.5))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text)
                                         .child(t(lang, "Tự khoá", "Auto-lock")),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(pal.muted)
                                         .child(t(
                                             lang,
@@ -5073,24 +5083,24 @@ impl SettingsModalView {
                     card = card.child(
                         div()
                             .w_full()
-                            .px(px(14.0))
-                            .py(px(8.0))
+                            .px(px(18.0))
+                            .py(px(12.0))
                             .border_t_1()
                             .border_color(pal.line_soft)
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(13.5))
                                     .text_color(pal.muted)
                                     .child(idle_lbl),
                             )
                             .child(
                                 div()
-                                    .w(px(248.0))
+                                    .w(px(268.0))
                                     .max_w_full()
                                     .flex_shrink_0()
                                     .child(SteppedSlider {
@@ -5144,8 +5154,8 @@ impl SettingsModalView {
             card = card.child(
                 div()
                     .w_full()
-                    .px(px(14.0))
-                    .py(px(8.0))
+                    .px(px(18.0))
+                    .py(px(11.0))
                     .border_t_1()
                     .border_color(pal.line_soft)
                     .bg(if pal.is_dark {
@@ -5155,13 +5165,13 @@ impl SettingsModalView {
                     })
                     .flex()
                     .items_center()
-                    .gap(px(7.0))
-                    .child(icon(IconKind::Shield, 12.0, pal.muted))
+                    .gap(px(8.0))
+                    .child(icon(IconKind::Shield, 14.0, pal.muted))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .child(hint),
                     ),
@@ -5172,27 +5182,27 @@ impl SettingsModalView {
         let info_note = div()
             .w_full()
             .overflow_hidden()
-            .px(px(12.0))
-            .py(px(9.0))
-            .rounded(px(10.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .rounded(px(12.0))
             .bg(hexa(pal.accent_rgb, if pal.is_dark { 0.07 } else { 0.06 }))
             .border_1()
             .border_color(hexa(pal.accent_rgb, 0.20))
             .flex()
             .items_start()
-            .gap(px(8.0))
+            .gap(px(10.0))
             .child(
                 div()
-                    .mt(px(1.0))
+                    .mt(px(2.0))
                     .flex_shrink_0()
-                    .child(icon(IconKind::Info, 15.0, pal.accent_fg)),
+                    .child(icon(IconKind::Info, 16.0, pal.accent_fg)),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .whitespace_normal()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(pal.text2)
                     .child(t(
                         lang,
@@ -5227,9 +5237,9 @@ impl SettingsModalView {
         let status_strip = div()
             .w_full()
             .overflow_hidden()
-            .px(px(13.0))
-            .py(px(10.0))
-            .rounded(px(11.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .rounded(px(12.0))
             .bg(if count > 0 {
                 hexa(0x22c55e, if pal.is_dark { 0.11 } else { 0.10 })
             } else {
@@ -5243,7 +5253,7 @@ impl SettingsModalView {
             })
             .flex()
             .items_center()
-            .gap(px(9.0))
+            .gap(px(10.0))
             .child(
                 div()
                     .size(px(8.0))
@@ -5256,7 +5266,7 @@ impl SettingsModalView {
                     .flex_1()
                     .min_w_0()
                     .whitespace_normal()
-                    .text_size(px(12.0))
+                    .text_size(px(13.5))
                     .text_color(if count > 0 { pal.green } else { pal.muted })
                     .child(status_text),
             );
@@ -5264,7 +5274,7 @@ impl SettingsModalView {
         let shields_col = div()
             .flex()
             .flex_col()
-            .gap(px(9.0))
+            .gap(px(10.0))
             .child(section_title(
                 t(
                     lang,
@@ -5328,38 +5338,17 @@ impl SettingsModalView {
             ))
             .child(account_seen_toggle);
 
-        if is_wide {
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(9.0))
-                        .child(pin_row)
-                        .child(status_strip)
-                        .child(info_note),
-                )
-                .child(div().flex_1().min_w(px(0.0)).child(shields_col))
-                .into_any_element()
-        } else {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(9.0))
-                .child(pin_row)
-                .child(shields_col)
-                .child(info_note)
-                .child(status_strip)
-                .into_any_element()
-        }
+        let _ = is_wide;
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(pin_row)
+            .child(shields_col)
+            .child(status_strip)
+            .child(info_note)
+            .into_any_element()
     }
 
 #[allow(clippy::too_many_arguments)]
@@ -5405,20 +5394,20 @@ impl SettingsModalView {
 
             let right_el: AnyElement = if is_selected {
                 div()
-                    .px(px(10.0))
-                    .py(px(4.0))
+                    .h(px(34.0))
+                    .px(px(12.0))
                     .rounded_full()
                     .bg(hexa(0x22c55e, if pal.is_dark { 0.22 } else { 0.16 }))
                     .border_1()
                     .border_color(hexa(0x22c55e, 0.55))
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(5.0))
                     .flex_shrink_0()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.green)
-                    .child(icon(IconKind::Check, 11.5, pal.green))
+                    .child(icon(IconKind::Check, 13.5, pal.green))
                     .child(t(lang, "Đang dùng", "In use"))
                     .into_any_element()
             } else {
@@ -5426,15 +5415,18 @@ impl SettingsModalView {
                     .id(ElementId::Name(SharedString::from(format!(
                         "set-snd-pick-{sub}-{idx}"
                     ))))
-                    .px(px(12.0))
-                    .py(px(4.0))
-                    .rounded_full()
+                    .h(px(34.0))
+                    .px(px(14.0))
+                    .rounded(px(10.0))
                     .bg(pal.surface2)
                     .border_1()
                     .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .flex_shrink_0()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.text2)
                     .cursor_pointer()
                     .hover(move |s| s.bg(pal.accent_soft).text_color(pal.accent_fg))
@@ -5453,31 +5445,21 @@ impl SettingsModalView {
 
             let mut row = div()
                 .w_full()
-                .px(px(11.0))
-                .py(px(8.0))
-                .rounded(px(11.0))
+                .px(px(16.0))
+                .py(px(12.0))
+                .rounded(px(12.0))
                 .bg(row_bg)
                 .border_1()
                 .border_color(row_border)
                 .flex()
                 .items_center()
-                .gap(px(10.0))
-                .when(is_selected, |d| {
-                    d.child(
-                        div()
-                            .w(px(3.5))
-                            .h(px(22.0))
-                            .rounded_full()
-                            .bg(pal.green)
-                            .flex_shrink_0(),
-                    )
-                })
+                .gap(px(12.0))
                 .child(
                     div()
                         .id(ElementId::Name(SharedString::from(format!(
                             "set-snd-play-{sub}-{idx}"
                         ))))
-                        .size(px(28.0))
+                        .size(px(34.0))
                         .rounded_full()
                         .bg(if is_playing { pal.accent } else { pal.surface2 })
                         .border_1()
@@ -5501,7 +5483,7 @@ impl SettingsModalView {
                             } else {
                                 IconKind::Play
                             },
-                            12.0,
+                            14.0,
                             if is_playing {
                                 pal.accent_ink
                             } else {
@@ -5513,7 +5495,7 @@ impl SettingsModalView {
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .text_size(px(13.0))
+                        .text_size(px(14.5))
                         .font_weight(if is_selected {
                             FontWeight::SEMIBOLD
                         } else {
@@ -5607,21 +5589,11 @@ impl SettingsModalView {
             .iter()
             .position(|i| i.file == effective_noti)
             .unwrap_or(0);
-        let active_ring_name = ringtones
-            .get(active_ring_idx)
-            .map(|i| i.name.clone())
-            .unwrap_or_default();
-        let active_noti_name = notis
-            .get(active_noti_idx)
-            .map(|i| i.name.clone())
-            .unwrap_or_default();
         let sub = self.sound_sub;
 
         // Khi vừa mở phân mục Nhạc chuông & Thông báo (hoặc đổi sub-tab), tự cuộn ngay
         // tới đúng dòng đang chọn sau 1 nhịp layout để người dùng thấy rõ ngay lập tức.
         if self.sound_focus_pending {
-            let ring_h = self.sound_ring_scroll.clone();
-            let noti_h = self.sound_noti_scroll.clone();
             let body_h = self.body_scroll.clone();
             let narrow_idx = if sub == 0 {
                 active_ring_idx
@@ -5638,13 +5610,8 @@ impl SettingsModalView {
                     }
                     view.sound_focus_pending = false;
                     if view.tab == SettingsTab::Sound && view.audio_call_section == 1 {
-                        if is_wide {
-                            ring_h.scroll_to_item(active_ring_idx);
-                            noti_h.scroll_to_item(active_noti_idx);
-                        } else {
-                            let target_y = -((narrow_idx as f32 * 52.0).max(0.0));
-                            body_h.set_offset(gpui::point(px(0.0), px(target_y)));
-                        }
+                        let target_y = -((narrow_idx as f32 * 64.0).max(0.0));
+                        body_h.set_offset(gpui::point(px(0.0), px(target_y)));
                         cx.notify();
                     }
                 });
@@ -5674,189 +5641,6 @@ impl SettingsModalView {
             },
         );
 
-        if is_wide {
-            let ring_rows = self.sound_list_rows(
-                0,
-                ringtones,
-                effective_ringtone.clone(),
-                &dir,
-                lang,
-                pal,
-                cx,
-            );
-            let noti_rows = self.sound_list_rows(
-                1,
-                notis,
-                effective_noti.clone(),
-                &dir,
-                lang,
-                pal,
-                cx,
-            );
-            return div()
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .w_full()
-                        .child(self.audio_call_segmented(lang, pal, cx)),
-                )
-                .child(div().flex_shrink_0().w_full().child(master_toggle))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .gap(px(16.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(6.0))
-                                        .child(section_title(
-                                            t(lang, "Nhạc chuông", "Ringtones"),
-                                            pal,
-                                        ))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .when(!active_ring_name.is_empty(), |d| {
-                                                    d.child(pill_badge(
-                                                        active_ring_name.clone(),
-                                                        hexa(0x22c55e, if pal.is_dark { 0.18 } else { 0.12 }),
-                                                        pal.green,
-                                                    ))
-                                                })
-                                                .child(pill_badge(
-                                                    ring_count.to_string(),
-                                                    pal.surface3,
-                                                    pal.muted,
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .relative()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .w_full()
-                                        .overflow_hidden()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .id("set-sound-ring-scroll")
-                                                .flex_1()
-                                                .min_h_0()
-                                                .w_full()
-                                                .overflow_y_scroll()
-                                                .track_scroll(&self.sound_ring_scroll)
-                                                .pr(px(8.0))
-                                                .pb(px(6.0))
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(6.0))
-                                                .children(ring_rows),
-                                        )
-                                        .child(vertical_scrollbar(
-                                            "set-sound-ring-scrollbar",
-                                            &self.sound_ring_scroll,
-                                            pal,
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(6.0))
-                                        .child(section_title(
-                                            t(lang, "Âm thanh thông báo", "Notification sounds"),
-                                            pal,
-                                        ))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .when(!active_noti_name.is_empty(), |d| {
-                                                    d.child(pill_badge(
-                                                        active_noti_name.clone(),
-                                                        hexa(0x22c55e, if pal.is_dark { 0.18 } else { 0.12 }),
-                                                        pal.green,
-                                                    ))
-                                                })
-                                                .child(pill_badge(
-                                                    noti_count.to_string(),
-                                                    pal.surface3,
-                                                    pal.muted,
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .relative()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .w_full()
-                                        .overflow_hidden()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .id("set-sound-noti-scroll")
-                                                .flex_1()
-                                                .min_h_0()
-                                                .w_full()
-                                                .overflow_y_scroll()
-                                                .track_scroll(&self.sound_noti_scroll)
-                                                .pr(px(8.0))
-                                                .pb(px(6.0))
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(6.0))
-                                                .children(noti_rows),
-                                        )
-                                        .child(vertical_scrollbar(
-                                            "set-sound-noti-scrollbar",
-                                            &self.sound_noti_scroll,
-                                            pal,
-                                        )),
-                                ),
-                        ),
-                )
-                .into_any_element();
-        }
-
         let list = if sub == 0 { ringtones } else { notis };
         let current_file = if sub == 0 {
             effective_ringtone
@@ -5882,13 +5666,13 @@ impl SettingsModalView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .children(list_rows);
 
         div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(14.0))
             .child(self.audio_call_segmented(lang, pal, cx))
             .child(master_toggle)
             // 2 sub-tabs: Nhạc chuông / Thông báo
@@ -5897,13 +5681,13 @@ impl SettingsModalView {
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .id("set-snd-sub-ring")
                             .flex_1()
-                            .px(px(10.0))
-                            .py(px(8.0))
+                            .h(px(40.0))
+                            .px(px(14.0))
                             .rounded(px(10.0))
                             .bg(if sub == 0 { pal.accent_soft } else { pal.surface })
                             .border_1()
@@ -5915,7 +5699,7 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .cursor_pointer()
                             .hover(move |s| {
                                 if sub == 0 {
@@ -5927,12 +5711,12 @@ impl SettingsModalView {
                             .on_click(on_sub0)
                             .child(icon(
                                 IconKind::Phone,
-                                14.0,
+                                15.5,
                                 if sub == 0 { pal.accent_fg } else { pal.muted },
                             ))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if sub == 0 { pal.accent_fg } else { pal.text2 })
                                     .child(t(lang, "Nhạc chuông", "Ringtones")),
@@ -5951,8 +5735,8 @@ impl SettingsModalView {
                         div()
                             .id("set-snd-sub-noti")
                             .flex_1()
-                            .px(px(10.0))
-                            .py(px(8.0))
+                            .h(px(40.0))
+                            .px(px(14.0))
                             .rounded(px(10.0))
                             .bg(if sub == 1 { pal.accent_soft } else { pal.surface })
                             .border_1()
@@ -5964,7 +5748,7 @@ impl SettingsModalView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .cursor_pointer()
                             .hover(move |s| {
                                 if sub == 1 {
@@ -5976,12 +5760,12 @@ impl SettingsModalView {
                             .on_click(on_sub1)
                             .child(icon(
                                 IconKind::Bell,
-                                14.0,
+                                15.5,
                                 if sub == 1 { pal.accent_fg } else { pal.muted },
                             ))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if sub == 1 { pal.accent_fg } else { pal.text2 })
                                     .child(t(lang, "Thông báo", "Notifications")),
@@ -6016,11 +5800,11 @@ impl SettingsModalView {
         let sub = self.quick_reply_sub;
         let view_s0 = cx.entity().clone();
         let view_s1 = cx.entity().clone();
-        let pill_bg = if pal.is_dark { pal.surface } else { pal.surface2 };
+        let pill_bg = pal.control_track;
         let sub_switch = div()
             .w_full()
             .p(px(3.0))
-            .rounded(px(9.0))
+            .rounded(px(10.0))
             .bg(pill_bg)
             .border_1()
             .border_color(pal.border)
@@ -6074,17 +5858,17 @@ impl SettingsModalView {
             this.add_quick_reply(window, cx);
         });
 
-        let mut list_col = div().w_full().flex().flex_col().gap(px(7.0));
+        let mut list_col = div().w_full().flex().flex_col().gap(px(8.0));
         if replies.is_empty() {
             list_col = list_col.child(
                 div()
                     .w_full()
-                    .p(px(12.0))
-                    .rounded(px(11.0))
+                    .p(px(18.0))
+                    .rounded(px(14.0))
                     .bg(pal.surface)
                     .border_1()
                     .border_color(pal.border)
-                    .text_size(px(12.0))
+                    .text_size(px(13.5))
                     .text_color(pal.muted)
                     .child(t(
                         lang,
@@ -6098,14 +5882,14 @@ impl SettingsModalView {
                 let st_del = self.store.clone();
 
                 let num_badge = div()
-                    .size(px(22.0))
-                    .rounded(px(7.0))
+                    .size(px(26.0))
+                    .rounded(px(8.0))
                     .bg(pal.surface3)
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(pal.muted)
                     .child(format!("{}", idx + 1));
@@ -6120,29 +5904,33 @@ impl SettingsModalView {
                     list_col = list_col.child(
                         div()
                             .w_full()
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded(px(11.0))
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .rounded(px(12.0))
                             .bg(pal.accent_soft)
                             .border_1()
                             .border_color(hexa(pal.accent_rgb, 0.55))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(num_badge)
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&self.qr_edit_input).small().w_full()),
+                                    .child(
+                                        Input::new(&self.qr_edit_input)
+                                            .w_full()
+                                            .text_size(px(14.0)),
+                                    ),
                             )
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "set-qr-save-{idx}"
                                     ))))
-                                    .size(px(28.0))
-                                    .rounded(px(7.0))
+                                    .size(px(34.0))
+                                    .rounded(px(9.0))
                                     .bg(pal.accent)
                                     .flex()
                                     .items_center()
@@ -6150,22 +5938,22 @@ impl SettingsModalView {
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(pal.accent2))
                                     .on_click(on_save)
-                                    .child(icon(IconKind::Check, 14.0, pal.accent_ink)),
+                                    .child(icon(IconKind::Check, 15.5, pal.accent_ink)),
                             )
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "set-qr-cancel-{idx}"
                                     ))))
-                                    .size(px(28.0))
-                                    .rounded(px(7.0))
+                                    .size(px(34.0))
+                                    .rounded(px(9.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(pal.surface3))
                                     .on_click(on_cancel)
-                                    .child(icon(IconKind::Close, 14.0, pal.muted)),
+                                    .child(icon(IconKind::Close, 15.5, pal.muted)),
                             ),
                     );
                 } else {
@@ -6197,15 +5985,15 @@ impl SettingsModalView {
                     list_col = list_col.child(
                         div()
                             .w_full()
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(11.0))
+                            .px(px(14.0))
+                            .py(px(11.0))
+                            .rounded(px(12.0))
                             .bg(pal.surface)
                             .border_1()
                             .border_color(pal.border)
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(num_badge)
                             .child(
                                 div()
@@ -6214,10 +6002,10 @@ impl SettingsModalView {
                                     ))))
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .px(px(6.0))
-                                    .py(px(4.0))
-                                    .rounded(px(7.0))
-                                    .text_size(px(12.5))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(8.0))
+                                    .text_size(px(14.0))
                                     .text_color(pal.text)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(pal.surface2))
@@ -6229,30 +6017,30 @@ impl SettingsModalView {
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "set-qr-edit-{idx}"
                                     ))))
-                                    .size(px(28.0))
-                                    .rounded(px(7.0))
+                                    .size(px(34.0))
+                                    .rounded(px(9.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(pal.accent_soft))
                                     .on_click(on_start_edit_btn)
-                                    .child(icon(IconKind::Edit, 13.5, pal.accent_fg)),
+                                    .child(icon(IconKind::Edit, 15.0, pal.accent_fg)),
                             )
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "set-qr-del-{idx}"
                                     ))))
-                                    .size(px(28.0))
-                                    .rounded(px(7.0))
+                                    .size(px(34.0))
+                                    .rounded(px(9.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hexa(0xf05d67, 0.18)))
                                     .on_click(on_del)
-                                    .child(icon(IconKind::Trash, 14.0, pal.danger)),
+                                    .child(icon(IconKind::Trash, 15.0, pal.danger)),
                             ),
                     );
                 }
@@ -6260,154 +6048,119 @@ impl SettingsModalView {
         }
 
         let toggle_el = toggle_row(
-                "set-qr-enabled",
-                IconKind::Sparkles,
-                t(
-                    lang,
-                    "Phản hồi nhanh khi từ chối cuộc gọi",
-                    "Quick reply when declining calls",
-                ),
-                t(
-                    lang,
-                    "Rê chuột vào nút Từ chối cuộc gọi đến (1-1) để chọn và gửi ngay",
-                    "Hover over the Decline button on incoming 1-on-1 calls to send a quick reply",
-                ),
-                cfg.quick_reply_enabled,
-                false,
-                pal,
-                move |v, window, cx| {
-                    apply_shell_patch(
-                        &st_toggle,
-                        json!({ "quick_reply_enabled": v }),
-                        Some(window),
-                        cx,
-                    );
-                },
+            "set-qr-enabled",
+            IconKind::Sparkles,
+            t(
+                lang,
+                "Phản hồi nhanh khi từ chối cuộc gọi",
+                "Quick reply when declining calls",
+            ),
+            t(
+                lang,
+                "Rê chuột vào nút Từ chối cuộc gọi đến (1-1) để chọn và gửi ngay",
+                "Hover over the Decline button on incoming 1-on-1 calls to send a quick reply",
+            ),
+            cfg.quick_reply_enabled,
+            false,
+            pal,
+            move |v, window, cx| {
+                apply_shell_patch(
+                    &st_toggle,
+                    json!({ "quick_reply_enabled": v }),
+                    Some(window),
+                    cx,
+                );
+            },
+        );
+        let head_el = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.text2)
+                    .child(head_label),
+            )
+            .child(
+                div()
+                    .id("set-qr-reset")
+                    .h(px(34.0))
+                    .px(px(12.0))
+                    .rounded(px(9.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal.accent_fg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.accent_soft))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.editing_qr_idx = None;
+                        apply_shell_patch(
+                            &st_reset,
+                            json!({ "quick_replies": window_state::default_quick_replies() }),
+                            Some(window),
+                            cx,
+                        );
+                    }))
+                    .child(icon(IconKind::RotateCw, 14.0, pal.accent_fg))
+                    .child(t(lang, "Khôi phục mẫu", "Reset defaults")),
             );
-        let head_el = 
+        let add_el = div()
+            .w_full()
+            .pt(px(12.0))
+            .border_t_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div().flex_1().child(
+                    Input::new(&self.qr_input)
+                        .disabled(count >= 5)
+                        .w_full()
+                        .text_size(px(14.0)),
+                ),
+            )
+            .child(
                 div()
-                    .w_full()
+                    .id("set-qr-add")
+                    .h(px(36.0))
+                    .px(px(16.0))
+                    .rounded(px(10.0))
+                    .bg(pal.accent)
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.text2)
-                            .child(head_label),
-                    )
-                    .child(
-                        div()
-                            .id("set-qr-reset")
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(7.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.accent_fg)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(pal.accent_soft))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.editing_qr_idx = None;
-                                apply_shell_patch(
-                                    &st_reset,
-                                    json!({ "quick_replies": window_state::default_quick_replies() }),
-                                    Some(window),
-                                    cx,
-                                );
-                            }))
-                            .child(icon(IconKind::RotateCw, 12.5, pal.accent_fg))
-                            .child(t(lang, "Khôi phục mẫu", "Reset defaults")),
-                    );
-        let add_el = 
-                div()
-                    .w_full()
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(pal.border)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div().flex_1().child(
-                            Input::new(&self.qr_input)
-                                .small()
-                                .disabled(count >= 5)
-                                .w_full(),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .id("set-qr-add")
-                            .px(px(13.0))
-                            .py(px(6.0))
-                            .rounded(px(8.0))
-                            .bg(pal.accent)
-                            .text_color(pal.accent_ink)
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(count >= 5, |d| d.opacity(0.45))
-                            .when(count < 5, |d| {
-                                d.cursor_pointer()
-                                    .hover(move |s| s.bg(pal.accent2))
-                                    .on_click(on_add)
-                            })
-                            .child(t(lang, "Thêm", "Add")),
-                    );
+                    .justify_center()
+                    .text_color(pal.accent_ink)
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(count >= 5, |d| d.opacity(0.45))
+                    .when(count < 5, |d| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(pal.accent2))
+                            .on_click(on_add)
+                    })
+                    .child(t(lang, "Thêm", "Add")),
+            );
 
-        let call_body = if is_wide {
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(toggle_el)
-                        .child(list_col),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(head_el)
-                        .child(add_el),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(toggle_el)
-                .child(head_el)
-                .child(list_col)
-                .child(add_el)
-                .into_any_element()
-        };
-
+        let _ = is_wide;
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(14.0))
             .child(sub_switch)
-            .child(call_body)
+            .child(toggle_el)
+            .child(head_el)
+            .child(list_col)
+            .child(add_el)
             .into_any_element()
     }
 
@@ -6434,10 +6187,10 @@ impl SettingsModalView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(10.0))
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text2)
                     .child(head_label),
@@ -6445,13 +6198,13 @@ impl SettingsModalView {
             .child(
                 div()
                     .id("set-snip-reset")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(7.0))
+                    .h(px(34.0))
+                    .px(px(12.0))
+                    .rounded(px(9.0))
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
-                    .text_size(px(12.0))
+                    .gap(px(6.0))
+                    .text_size(px(13.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.accent_fg)
                     .cursor_pointer()
@@ -6466,26 +6219,26 @@ impl SettingsModalView {
                             cx,
                         );
                     }))
-                    .child(icon(IconKind::RotateCw, 12.5, pal.accent_fg))
+                    .child(icon(IconKind::RotateCw, 14.0, pal.accent_fg))
                     .child(t(lang, "Khôi phục mẫu", "Reset defaults")),
             );
 
-        let mut list_col = div().w_full().flex().flex_col().gap(px(7.0));
+        let mut list_col = div().w_full().flex().flex_col().gap(px(8.0));
         if snippets.is_empty() {
             list_col = list_col.child(
                 div()
                     .w_full()
-                    .p(px(12.0))
-                    .rounded(px(11.0))
+                    .p(px(18.0))
+                    .rounded(px(14.0))
                     .bg(pal.surface)
                     .border_1()
                     .border_color(pal.border)
-                    .text_size(px(12.0))
+                    .text_size(px(13.5))
                     .text_color(pal.muted)
                     .child(t(
                         lang,
-                        "Chưa có mẫu tin nhắn nhanh - tạo mới bên cạnh hoặc bấm Khôi phục mẫu.",
-                        "No chat snippets yet - add one or click Reset defaults.",
+                        "Chưa có mẫu tin nhắn nhanh - tạo mới bên trên hoặc bấm Khôi phục mẫu.",
+                        "No chat snippets yet - add one above or click Reset defaults.",
                     )),
             );
         } else {
@@ -6504,9 +6257,9 @@ impl SettingsModalView {
                             "set-snip-row-{idx}"
                         ))))
                         .w_full()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(11.0))
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .rounded(px(12.0))
                         .bg(if is_editing { pal.accent_soft } else { pal.surface })
                         .border_1()
                         .border_color(if is_editing {
@@ -6516,7 +6269,7 @@ impl SettingsModalView {
                         })
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .child(
                             div()
                                 .id(ElementId::Name(SharedString::from(format!(
@@ -6526,7 +6279,7 @@ impl SettingsModalView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(3.0))
+                                .gap(px(4.0))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.start_edit_chat_snippet(
@@ -6540,16 +6293,16 @@ impl SettingsModalView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(px(8.0))
                                         .child(
                                             div()
-                                                .px(px(7.0))
-                                                .py(px(2.0))
-                                                .rounded(px(6.0))
+                                                .px(px(9.0))
+                                                .py(px(3.0))
+                                                .rounded(px(7.0))
                                                 .bg(pal.accent_soft)
                                                 .border_1()
                                                 .border_color(pal.accent_border)
-                                                .text_size(px(11.5))
+                                                .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(pal.accent_fg)
                                                 .child(shortcut_lbl),
@@ -6557,7 +6310,7 @@ impl SettingsModalView {
                                         .when(!title_lbl.is_empty(), |d| {
                                             d.child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(14.5))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(pal.text)
                                                     .truncate()
@@ -6567,7 +6320,7 @@ impl SettingsModalView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(pal.muted)
                                         .truncate()
                                         .child(body_lbl),
@@ -6578,8 +6331,8 @@ impl SettingsModalView {
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "set-snip-edit-{idx}"
                                 ))))
-                                .size(px(28.0))
-                                .rounded(px(7.0))
+                                .size(px(34.0))
+                                .rounded(px(9.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -6594,15 +6347,15 @@ impl SettingsModalView {
                                         cx,
                                     );
                                 }))
-                                .child(icon(IconKind::Edit, 13.5, pal.accent_fg)),
+                                .child(icon(IconKind::Edit, 15.0, pal.accent_fg)),
                         )
                         .child(
                             div()
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "set-snip-del-{idx}"
                                 ))))
-                                .size(px(28.0))
-                                .rounded(px(7.0))
+                                .size(px(34.0))
+                                .rounded(px(9.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -6629,7 +6382,7 @@ impl SettingsModalView {
                                         );
                                     }
                                 }))
-                                .child(icon(IconKind::Trash, 14.0, pal.danger)),
+                                .child(icon(IconKind::Trash, 15.0, pal.danger)),
                         ),
                 );
             }
@@ -6649,8 +6402,8 @@ impl SettingsModalView {
 
         let form_card = div()
             .w_full()
-            .p(px(12.0))
-            .rounded(px(11.0))
+            .p(px(18.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(if is_editing_any {
@@ -6660,10 +6413,10 @@ impl SettingsModalView {
             })
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(10.0))
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(14.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.text)
                     .child(form_title),
@@ -6672,21 +6425,33 @@ impl SettingsModalView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .w(px(150.0))
+                            .w(px(164.0))
                             .flex_shrink_0()
-                            .child(Input::new(&self.snippet_shortcut_input).small().w_full()),
+                            .child(
+                                Input::new(&self.snippet_shortcut_input)
+                                    .w_full()
+                                    .text_size(px(14.0)),
+                            ),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.snippet_title_input).small().w_full()),
+                            .child(
+                                Input::new(&self.snippet_title_input)
+                                    .w_full()
+                                    .text_size(px(14.0)),
+                            ),
                     ),
             )
-            .child(Input::new(&self.snippet_content_input).small().w_full())
+            .child(
+                Input::new(&self.snippet_content_input)
+                    .w_full()
+                    .text_size(px(14.0)),
+            )
             .child(
                 div()
                     .w_full()
@@ -6698,13 +6463,16 @@ impl SettingsModalView {
                         d.child(
                             div()
                                 .id("set-snip-cancel")
-                                .px(px(12.0))
-                                .py(px(6.0))
-                                .rounded(px(8.0))
+                                .h(px(36.0))
+                                .px(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
-                                .text_size(px(12.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text2)
                                 .cursor_pointer()
@@ -6718,12 +6486,15 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("set-snip-save")
-                            .px(px(13.0))
-                            .py(px(6.0))
-                            .rounded(px(8.0))
+                            .h(px(36.0))
+                            .px(px(14.0))
+                            .rounded(px(10.0))
                             .bg(pal.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .text_color(pal.accent_ink)
-                            .text_size(px(12.5))
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(move |s| s.bg(pal.accent2))
@@ -6734,52 +6505,16 @@ impl SettingsModalView {
                     ),
             );
 
-        let body = if is_wide {
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(head_el)
-                        .child(list_col),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(form_card),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(head_el)
-                .child(form_card)
-                .child(list_col)
-                .into_any_element()
-        };
-
+        let _ = is_wide;
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(14.0))
             .child(sub_switch)
-            .child(body)
+            .child(head_el)
+            .child(form_card)
+            .child(list_col)
             .into_any_element()
     }
 
@@ -6839,7 +6574,7 @@ impl SettingsModalView {
 
         let mut card = div()
             .w_full()
-            .rounded(px(12.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
@@ -6850,37 +6585,37 @@ impl SettingsModalView {
             .child(
                 div()
                     .w_full()
-                    .px(px(12.0))
-                    .py(px(9.0))
+                    .px(px(18.0))
+                    .py(px(14.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .w(px(18.0))
+                                    .w(px(20.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .flex_shrink_0()
-                                    .child(icon(IconKind::Users, 15.5, pal.muted)),
+                                    .child(icon(IconKind::Users, 16.5, pal.muted)),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(px(8.0))
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(14.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.text)
                                             .child(t(
@@ -6904,16 +6639,16 @@ impl SettingsModalView {
                         d.child(
                             div()
                                 .id("set-sys-profile-add-open")
-                                .px(px(9.0))
-                                .py(px(5.0))
-                                .rounded(px(8.0))
+                                .h(px(36.0))
+                                .px(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(pal.accent_soft)
                                 .border_1()
                                 .border_color(pal.accent_border)
                                 .flex()
                                 .items_center()
-                                .gap(px(5.0))
-                                .text_size(px(11.5))
+                                .gap(px(6.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_fg)
                                 .whitespace_nowrap()
@@ -6941,7 +6676,7 @@ impl SettingsModalView {
                                     });
                                     cx.notify();
                                 }))
-                                .child(icon(IconKind::UserPlus, 13.0, pal.accent_fg))
+                                .child(icon(IconKind::UserPlus, 14.5, pal.accent_fg))
                                 .child(t(lang, "Thêm tài khoản", "Add account")),
                         )
                     }),
@@ -6952,28 +6687,35 @@ impl SettingsModalView {
             card = card.child(
                 div()
                     .w_full()
-                    .px(px(12.0))
-                    .py(px(8.0))
+                    .px(px(18.0))
+                    .py(px(12.0))
                     .border_t_1()
                     .border_color(pal.line_soft)
                     .bg(pal.surface2)
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(Input::new(&self.profile_name_input).xsmall()),
+                            .child(
+                                Input::new(&self.profile_name_input)
+                                    .w_full()
+                                    .text_size(px(14.0)),
+                            ),
                     )
                     .child(
                         div()
                             .id("set-sys-profile-add-submit")
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(7.5))
+                            .h(px(36.0))
+                            .px(px(14.0))
+                            .rounded(px(10.0))
                             .bg(pal.accent)
-                            .text_size(px(11.5))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.accent_ink)
                             .whitespace_nowrap()
@@ -6988,13 +6730,17 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("set-sys-profile-add-cancel")
-                            .px(px(9.0))
-                            .py(px(5.0))
-                            .rounded(px(7.5))
+                            .h(px(36.0))
+                            .px(px(14.0))
+                            .rounded(px(10.0))
                             .bg(pal.surface)
                             .border_1()
                             .border_color(pal.border)
-                            .text_size(px(11.5))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.muted)
                             .whitespace_nowrap()
                             .cursor_pointer()
@@ -7022,28 +6768,35 @@ impl SettingsModalView {
                     div()
                         .id(("set-sys-profile-edit-row", idx))
                         .w_full()
-                        .px(px(12.0))
-                        .py(px(7.5))
+                        .px(px(18.0))
+                        .py(px(12.0))
                         .border_t_1()
                         .border_color(pal.line_soft)
                         .bg(pal.surface2)
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .child(Input::new(&self.profile_name_input).xsmall()),
+                                .child(
+                                    Input::new(&self.profile_name_input)
+                                        .w_full()
+                                        .text_size(px(14.0)),
+                                ),
                         )
                         .child(
                             div()
                                 .id(("set-sys-profile-edit-save", idx))
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(px(7.5))
+                                .h(px(36.0))
+                                .px(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(pal.accent)
-                                .text_size(px(11.5))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_ink)
                                 .whitespace_nowrap()
@@ -7058,13 +6811,17 @@ impl SettingsModalView {
                         .child(
                             div()
                                 .id(("set-sys-profile-edit-cancel", idx))
-                                .px(px(9.0))
-                                .py(px(5.0))
-                                .rounded(px(7.5))
+                                .h(px(36.0))
+                                .px(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(pal.surface)
                                 .border_1()
                                 .border_color(pal.border)
-                                .text_size(px(11.5))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.muted)
                                 .whitespace_nowrap()
                                 .cursor_pointer()
@@ -7086,20 +6843,20 @@ impl SettingsModalView {
                     div()
                         .id(("set-sys-profile-del-confirm-row", idx))
                         .w_full()
-                        .px(px(12.0))
-                        .py(px(7.5))
+                        .px(px(18.0))
+                        .py(px(12.0))
                         .border_t_1()
                         .border_color(pal.line_soft)
                         .bg(pal.danger_soft)
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .text_size(px(11.5))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.danger)
                                 .truncate()
@@ -7113,16 +6870,19 @@ impl SettingsModalView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(8.0))
                                 .flex_shrink_0()
                                 .child(
                                     div()
                                         .id(("set-sys-profile-del-yes", idx))
-                                        .px(px(9.0))
-                                        .py(px(4.5))
-                                        .rounded(px(7.0))
+                                        .h(px(34.0))
+                                        .px(px(12.0))
+                                        .rounded(px(9.0))
                                         .bg(pal.danger)
-                                        .text_size(px(11.5))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(hex(0xffffff))
                                         .whitespace_nowrap()
@@ -7143,13 +6903,17 @@ impl SettingsModalView {
                                 .child(
                                     div()
                                         .id(("set-sys-profile-del-no", idx))
-                                        .px(px(8.5))
-                                        .py(px(4.5))
-                                        .rounded(px(7.0))
+                                        .h(px(34.0))
+                                        .px(px(12.0))
+                                        .rounded(px(9.0))
                                         .bg(pal.surface)
                                         .border_1()
                                         .border_color(pal.border)
-                                        .text_size(px(11.5))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text2)
                                         .whitespace_nowrap()
                                         .cursor_pointer()
@@ -7191,20 +6955,23 @@ impl SettingsModalView {
                 pill_badge(t(lang, "Chưa mở", "Closed"), pal.surface3, pal.muted)
             };
 
-            let mut actions_box = div().flex().items_center().gap(px(5.0)).flex_shrink_0();
+            let mut actions_box = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
             if !is_active {
                 let st_open = self.store.clone();
                 let pid_open = p.id.clone();
                 actions_box = actions_box.child(
                     div()
                         .id(("set-sys-profile-launch", idx))
-                        .px(px(8.5))
-                        .py(px(4.0))
-                        .rounded(px(7.0))
+                        .h(px(34.0))
+                        .px(px(12.0))
+                        .rounded(px(9.0))
                         .bg(pal.surface2)
                         .border_1()
                         .border_color(pal.border_strong)
-                        .text_size(px(11.5))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .whitespace_nowrap()
@@ -7231,8 +6998,8 @@ impl SettingsModalView {
             actions_box = actions_box.child(
                 div()
                     .id(("set-sys-profile-rename", idx))
-                    .size(px(26.0))
-                    .rounded(px(7.0))
+                    .size(px(34.0))
+                    .rounded(px(9.0))
                     .bg(pal.surface2)
                     .border_1()
                     .border_color(pal.border)
@@ -7255,7 +7022,7 @@ impl SettingsModalView {
                         });
                         cx.notify();
                     }))
-                    .child(icon(IconKind::Edit, 13.0, pal.muted)),
+                    .child(icon(IconKind::Edit, 15.0, pal.muted)),
             );
 
             let can_delete = !is_default && !is_running;
@@ -7273,8 +7040,8 @@ impl SettingsModalView {
             let pid_del_ask = p.id.clone();
             let mut del_btn = div()
                 .id(("set-sys-profile-del", idx))
-                .size(px(26.0))
-                .rounded(px(7.0))
+                .size(px(34.0))
+                .rounded(px(9.0))
                 .bg(pal.surface2)
                 .border_1()
                 .border_color(pal.border)
@@ -7284,7 +7051,7 @@ impl SettingsModalView {
                 .tooltip(move |window, cx| Tooltip::new(del_tip).build(window, cx))
                 .child(icon(
                     IconKind::Trash,
-                    13.0,
+                    15.0,
                     if can_delete { pal.danger } else { pal.faint },
                 ));
             if can_delete {
@@ -7307,36 +7074,36 @@ impl SettingsModalView {
                 div()
                     .id(("set-sys-profile-row", idx))
                     .w_full()
-                    .px(px(12.0))
-                    .py(px(7.5))
+                    .px(px(18.0))
+                    .py(px(13.0))
                     .border_t_1()
                     .border_color(pal.line_soft)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(1.0))
+                                    .gap(px(3.0))
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(6.0))
+                                            .gap(px(8.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(12.5))
+                                                    .text_size(px(14.5))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(pal.text)
                                                     .truncate()
@@ -7346,7 +7113,7 @@ impl SettingsModalView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(13.0))
                                             .text_color(pal.muted)
                                             .truncate()
                                             .child(acct_sub),
@@ -7373,27 +7140,27 @@ impl SettingsModalView {
     ) -> AnyElement {
         let logo_el: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
             div()
-                .size(px(40.0))
-                .rounded(px(10.0))
+                .size(px(44.0))
+                .rounded(px(12.0))
                 .overflow_hidden()
                 .flex_shrink_0()
                 .child(
                     img(ImageSource::Render(logo))
-                        .size(px(40.0))
-                        .rounded(px(10.0))
+                        .size(px(44.0))
+                        .rounded(px(12.0))
                         .object_fit(ObjectFit::Cover),
                 )
                 .into_any_element()
         } else {
             div()
-                .size(px(40.0))
-                .rounded(px(10.0))
+                .size(px(44.0))
+                .rounded(px(12.0))
                 .bg(pal.accent)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(icon(IconKind::Chat, 20.0, pal.accent_ink))
+                .child(icon(IconKind::Chat, 22.0, pal.accent_ink))
                 .into_any_element()
         };
 
@@ -7559,13 +7326,16 @@ impl SettingsModalView {
 
         let action_el: AnyElement = match &upd.phase {
             UpdatePhase::Checking => div()
-                .px(px(11.0))
-                .py(px(7.0))
-                .rounded(px(9.0))
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
                 .bg(pal.surface2)
                 .border_1()
                 .border_color(pal.border)
-                .text_size(px(12.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.muted)
                 .whitespace_nowrap()
@@ -7573,13 +7343,16 @@ impl SettingsModalView {
                 .child(t(lang, "Đang kiểm tra…", "Checking…"))
                 .into_any_element(),
             UpdatePhase::Downloading { .. } => div()
-                .px(px(11.0))
-                .py(px(7.0))
-                .rounded(px(9.0))
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
                 .bg(pal.accent_soft)
                 .border_1()
                 .border_color(hexa(pal.accent_rgb, 0.30))
-                .text_size(px(12.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.accent_fg)
                 .whitespace_nowrap()
@@ -7587,11 +7360,14 @@ impl SettingsModalView {
                 .child(t(lang, "Đang tải…", "Downloading…"))
                 .into_any_element(),
             UpdatePhase::Applying(_) => div()
-                .px(px(11.0))
-                .py(px(7.0))
-                .rounded(px(9.0))
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
                 .bg(pal.accent_soft)
-                .text_size(px(12.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.accent_fg)
                 .whitespace_nowrap()
@@ -7612,15 +7388,15 @@ impl SettingsModalView {
                 };
                 div()
                     .id("set-sys-update-go")
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .rounded(px(9.0))
+                    .h(px(36.0))
+                    .px(px(14.0))
+                    .rounded(px(10.0))
                     .bg(pal.accent)
                     .text_color(pal.accent_ink)
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .whitespace_nowrap()
                     .flex_shrink_0()
@@ -7631,21 +7407,21 @@ impl SettingsModalView {
                         cx.stop_propagation();
                         updater_actions::start_download_update(st_dl.clone(), cx);
                     })
-                    .child(icon(btn_icon, 13.5, pal.accent_ink))
+                    .child(icon(btn_icon, 14.5, pal.accent_ink))
                     .child(btn_label)
                     .into_any_element()
             }
             UpdatePhase::ReadyToRestart { .. } => div()
                 .id("set-sys-update-restart")
-                .px(px(12.0))
-                .py(px(7.0))
-                .rounded(px(9.0))
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
                 .bg(pal.green)
                 .text_color(hex(0xffffff))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .text_size(px(12.0))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .flex_shrink_0()
@@ -7656,7 +7432,7 @@ impl SettingsModalView {
                     cx.stop_propagation();
                     updater_actions::apply_staged_update_and_restart(st_apply.clone(), cx);
                 })
-                .child(icon(IconKind::RotateCw, 13.5, hex(0xffffff)))
+                .child(icon(IconKind::RotateCw, 14.5, hex(0xffffff)))
                 .child(t(lang, "Khởi động lại", "Restart"))
                 .into_any_element(),
             UpdatePhase::Idle | UpdatePhase::UpToDate | UpdatePhase::Error(_) => {
@@ -7667,9 +7443,9 @@ impl SettingsModalView {
                 };
                 div()
                     .id("set-sys-update-check")
-                    .px(px(11.0))
-                    .py(px(7.0))
-                    .rounded(px(9.0))
+                    .h(px(36.0))
+                    .px(px(14.0))
+                    .rounded(px(10.0))
                     .bg(pal.surface2)
                     .border_1()
                     .border_color(pal.border_strong)
@@ -7677,7 +7453,7 @@ impl SettingsModalView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.5))
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_nowrap()
                     .flex_shrink_0()
@@ -7688,7 +7464,7 @@ impl SettingsModalView {
                         cx.stop_propagation();
                         updater_actions::check_for_updates_now(st_check.clone(), true, cx);
                     })
-                    .child(icon(IconKind::RotateCw, 13.0, pal.text2))
+                    .child(icon(IconKind::RotateCw, 14.5, pal.text2))
                     .child(label)
                     .into_any_element()
             }
@@ -7715,8 +7491,8 @@ impl SettingsModalView {
         // Tầng 1: Hero Card Phiên bản & Cập nhật
         let mut version_card = div()
             .w_full()
-            .p(px(14.0))
-            .rounded(px(12.0))
+            .p(px(18.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(if has_notice || latest_is_newer {
@@ -7726,13 +7502,13 @@ impl SettingsModalView {
             })
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(14.0))
                     .child(logo_el)
                     .child(
                         div()
@@ -7746,10 +7522,10 @@ impl SettingsModalView {
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
-                                    .gap(px(6.0))
+                                    .gap(px(8.0))
                                     .child(
                                         div()
-                                            .text_size(px(14.5))
+                                            .text_size(px(16.5))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(pal.text)
                                             .whitespace_nowrap()
@@ -7770,7 +7546,7 @@ impl SettingsModalView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.5))
                                     .text_color(status_color)
                                     .whitespace_normal()
                                     .child(status_text),
@@ -7788,7 +7564,7 @@ impl SettingsModalView {
             version_card = version_card.child(
                 div()
                     .w_full()
-                    .h(px(4.0))
+                    .h(px(5.0))
                     .rounded_full()
                     .bg(pal.surface3)
                     .overflow_hidden()
@@ -7844,20 +7620,20 @@ impl SettingsModalView {
                 div()
                     .id("set-sys-release-preview-row")
                     .w_full()
-                    .pt(px(8.0))
+                    .pt(px(12.0))
                     .border_t_1()
                     .border_color(pal.line_soft)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .cursor_pointer()
                     .on_click(on_open_notes_row)
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(preview_summary),
@@ -7865,13 +7641,16 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("set-sys-release-notes")
-                            .px(px(9.0))
-                            .py(px(4.5))
-                            .rounded(px(7.0))
+                            .h(px(34.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
                             .bg(pal.accent_soft)
                             .border_1()
                             .border_color(hexa(pal.accent_rgb, 0.28))
-                            .text_size(px(11.5))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.accent_fg)
                             .whitespace_nowrap()
@@ -7887,18 +7666,18 @@ impl SettingsModalView {
             version_card = version_card.child(
                 div()
                     .w_full()
-                    .pt(px(8.0))
+                    .pt(px(12.0))
                     .border_t_1()
                     .border_color(pal.line_soft)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(t(
@@ -7916,10 +7695,57 @@ impl SettingsModalView {
         let st_upd = self.store.clone();
         let st_tray = self.store.clone();
 
-        // Tầng 2: Khối gộp công tắc Hệ thống (1 khung, kẻ mảnh line_soft)
+        let build_info_row = div()
+            .id("set-sys-build-license")
+            .w_full()
+            .px(px(18.0))
+            .py(px(14.0))
+            .border_t_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(13.0))
+            .child(
+                div()
+                    .w(px(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon(IconKind::Shield, 16.5, pal.muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text)
+                            .whitespace_nowrap()
+                            .child(t(lang, "Bản dựng & Giấy phép", "Build & License")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(pal.muted)
+                            .whitespace_nowrap()
+                            .child(format!(
+                                "{} / {} · GPL-3.0-only",
+                                std::env::consts::OS,
+                                std::env::consts::ARCH
+                            )),
+                    ),
+            );
+
+        // Tầng 2: Khối gộp công tắc Hệ thống (1 khung, kẻ mảnh)
         let system_group = div()
             .w_full()
-            .rounded(px(12.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
@@ -8032,21 +7858,22 @@ impl SettingsModalView {
                         cx,
                     );
                 },
-            ));
+            ))
+            .child(build_info_row);
 
         // Tầng 2b (S5): thẻ lối tắt mở thẳng tab Phím tắt chuyên sâu (gỡ bảng phím tắt tĩnh cũ).
         let hotkeys_jump_card = div()
             .id("set-sys-goto-hotkeys")
             .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(12.0))
+            .px(px(18.0))
+            .py(px(14.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(13.0))
             .cursor_pointer()
             .hover(move |s| s.border_color(pal.border_strong).bg(pal.surface2))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -8055,12 +7882,12 @@ impl SettingsModalView {
             }))
             .child(
                 div()
-                    .w(px(18.0))
+                    .w(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Keyboard, 15.5, pal.muted)),
+                    .child(icon(IconKind::Keyboard, 16.5, pal.muted)),
             )
             .child(
                 div()
@@ -8068,10 +7895,10 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .child(t(
@@ -8082,7 +7909,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(t(
@@ -8092,18 +7919,19 @@ impl SettingsModalView {
                             )),
                     ),
             )
-            .child(icon(IconKind::ChevronRight, 15.0, pal.muted));
+            .child(icon(IconKind::ChevronRight, 16.0, pal.muted));
 
-        // Tầng 3: Footer gọn — hàng link (3) nằm trên dòng disclaimer (4)
+        // Tầng 3: Footer gọn — hàng link nằm trên dòng disclaimer
         let footer = div()
             .w_full()
-            .pt(px(12.0))
+            .mt(px(8.0))
+            .pt(px(16.0))
             .border_t_1()
             .border_color(pal.line_soft)
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(5.0))
+            .gap(px(6.0))
             .child(
                 div()
                     .flex()
@@ -8119,8 +7947,8 @@ impl SettingsModalView {
             )
             .child(
                 div()
-                    .text_size(px(11.0))
-                    .text_color(pal.faint)
+                    .text_size(px(13.0))
+                    .text_color(pal.muted)
                     .text_center()
                     .child(t(
                         lang,
@@ -8135,15 +7963,15 @@ impl SettingsModalView {
         let backup_jump_card = div()
             .id("set-sys-open-backup")
             .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(12.0))
+            .px(px(18.0))
+            .py(px(14.0))
+            .rounded(px(14.0))
             .bg(pal.surface)
             .border_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(13.0))
             .cursor_pointer()
             .hover(move |s| s.border_color(pal.border_strong).bg(pal.surface2))
             .on_click(move |_, _, cx| {
@@ -8159,12 +7987,12 @@ impl SettingsModalView {
             })
             .child(
                 div()
-                    .w(px(18.0))
+                    .w(px(20.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Lock, 15.5, pal.muted)),
+                    .child(icon(IconKind::Lock, 16.5, pal.muted)),
             )
             .child(
                 div()
@@ -8172,10 +8000,10 @@ impl SettingsModalView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .child(t(
@@ -8186,7 +8014,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(pal.muted)
                             .whitespace_normal()
                             .child(t(
@@ -8196,359 +8024,35 @@ impl SettingsModalView {
                             )),
                     ),
             )
-            .child(icon(IconKind::ChevronRight, 15.0, pal.muted));
+            .child(icon(IconKind::ChevronRight, 16.0, pal.muted));
 
-        if is_wide {
-            let st_auto_w = self.store.clone();
-            let st_start_minimized_w = self.store.clone();
-            let st_tray_w = self.store.clone();
-            let st_upd_w = self.store.clone();
-
-            let startup_card = div()
-                .flex_1()
-                .rounded(px(12.0))
-                .bg(pal.surface)
-                .border_1()
-                .border_color(pal.border)
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(grouped_toggle_row(
-                    "set-sys-autostart",
-                    IconKind::Sparkles,
-                    t(
-                        lang,
-                        "Tự khởi động cùng hệ thống",
-                        "Start automatically on login",
-                    ),
-                    t(
-                        lang,
-                        "Tự mở Zelo khi bạn đăng nhập máy tính",
-                        "Launch Zelo automatically when you sign in",
-                    ),
-                    cfg.autostart,
-                    false,
-                    false,
-                    pal,
-                    move |v, window, cx| {
-                        apply_shell_patch(&st_auto_w, json!({ "autostart": v }), Some(window), cx);
-                    },
-                ))
-                .child(grouped_toggle_row(
-                    "set-sys-start-minimized",
-                    IconKind::Bell,
-                    t(
-                        lang,
-                        "Khởi động thu nhỏ xuống khay",
-                        "Start minimized to tray",
-                    ),
-                    t(
-                        lang,
-                        "Khi đã đăng nhập, bấm biểu tượng trên khay để mở cửa sổ chat",
-                        "When signed in, click the tray icon to open the chat window",
-                    ),
-                    cfg.start_minimized,
-                    !SystemManager::tray_available() && !cfg.start_minimized,
-                    true,
-                    pal,
-                    move |v, window, cx| {
-                        apply_shell_patch(
-                            &st_start_minimized_w,
-                            json!({ "start_minimized": v }),
-                            Some(window),
-                            cx,
-                        );
-                    },
-                ))
-                .child(grouped_toggle_row(
-                    "set-sys-minimize-tray",
-                    IconKind::Bell,
-                    t(
-                        lang,
-                        "Thu gọn xuống khay hệ thống khi bấm đóng",
-                        "Minimize to system tray when closing",
-                    ),
-                    t(
-                        lang,
-                        "Tắt tuỳ chọn này để bấm nút X thoát hẳn ứng dụng",
-                        "Turn off to quit Zelo completely when closing the window",
-                    ),
-                    cfg.minimize_to_tray,
-                    false,
-                    true,
-                    pal,
-                    move |v, window, cx| {
-                        apply_shell_patch(
-                            &st_tray_w,
-                            json!({ "minimize_to_tray": v }),
-                            Some(window),
-                            cx,
-                        );
-                    },
-                ));
-
-            let hotkeys_row_wide = div()
-                .id("set-sys-goto-hotkeys")
-                .w_full()
-                .px(px(14.0))
-                .py(px(10.5))
-                .border_t_1()
-                .border_color(pal.border)
-                .flex()
-                .items_center()
-                .gap(px(11.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface2))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.select_tab(SettingsTab::Hotkeys, cx);
-                }))
-                .child(
-                    div()
-                        .w(px(18.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .child(icon(IconKind::Keyboard, 15.5, pal.muted)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.text)
-                                .whitespace_nowrap()
-                                .child(t(
-                                    lang,
-                                    "Phím tắt (Tuỳ chỉnh chuyên sâu…)",
-                                    "Shortcuts (advanced customisation…)",
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(pal.muted)
-                                .whitespace_normal()
-                                .child(t(
-                                    lang,
-                                    "Đổi tổ hợp phím cho tìm kiếm, chụp màn hình, khoá và thoát ứng dụng",
-                                    "Change shortcuts for search, screenshots, locking and quitting",
-                                )),
-                        ),
-                )
-                .child(div().flex_shrink_0().child(icon(IconKind::ChevronRight, 15.0, pal.muted)));
-
-            let build_row_wide = div()
-                .id("set-sys-build-license")
-                .w_full()
-                .px(px(14.0))
-                .py(px(10.5))
-                .border_t_1()
-                .border_color(pal.border)
-                .flex()
-                .items_center()
-                .gap(px(11.0))
-                .child(
-                    div()
-                        .w(px(18.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .child(icon(IconKind::Shield, 15.5, pal.muted)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(pal.text)
-                                .whitespace_nowrap()
-                                .child(t(lang, "Bản dựng & Giấy phép", "Build & License")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(pal.muted)
-                                .whitespace_nowrap()
-                                .child(format!(
-                                    "{} / {} · GPL-3.0-only",
-                                    std::env::consts::OS,
-                                    std::env::consts::ARCH
-                                )),
-                        ),
-                );
-
-            let updates_card = div()
-                .flex_1()
-                .rounded(px(12.0))
-                .bg(pal.surface)
-                .border_1()
-                .border_color(pal.border)
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(grouped_toggle_row(
-                    "set-sys-autocheck",
-                    IconKind::RotateCw,
-                    t(
-                        lang,
-                        "Tự động kiểm tra cập nhật",
-                        "Check for updates automatically",
-                    ),
-                    if updater::AUTO_UPDATE_CONFIGURED {
-                        t(
-                            lang,
-                            "Kiểm tra phiên bản mới ở nền từ GitHub Releases",
-                            "Silently check for new releases in the background",
-                        )
-                    } else {
-                        t(
-                            lang,
-                            "Tắt tự động cập nhật trên bản dựng độc lập Zelo",
-                            "Auto-update is disabled on independent Zelo fork builds",
-                        )
-                    },
-                    cfg.auto_check_updates && updater::AUTO_UPDATE_CONFIGURED,
-                    !updater::AUTO_UPDATE_CONFIGURED,
-                    false,
-                    pal,
-                    move |v, window, cx| {
-                        apply_shell_patch(
-                            &st_upd_w,
-                            json!({ "auto_check_updates": v }),
-                            Some(window),
-                            cx,
-                        );
-                    },
-                ))
-                .child(hotkeys_row_wide)
-                .child(build_row_wide);
-
-            let footer_wide = div()
-                .w_full()
-                .pt(px(12.0))
-                .border_t_1()
-                .border_color(pal.line_soft)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(pal.faint)
-                        .whitespace_nowrap()
-                        .child(t(
-                            lang,
-                            "Zelo dựa trên mã nguồn mở Zalux (GPL-3.0-only) · Không liên kết với VNG / Zalo.",
-                            "Zelo is based on open-source Zalux (GPL-3.0-only) · Not affiliated with VNG / Zalo.",
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(footer_link(
-                            "set-sys-link-upstream",
-                            t(lang, "Mã nguồn gốc Zalux (GPL-3.0)", "Upstream Zalux (GPL-3.0)"),
-                            updater::UPSTREAM_GITHUB_URL,
-                            pal,
-                        )),
-                );
-
-            div()
-                .w_full()
-                .min_h(px(min_body_h))
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(version_card)
-                .child(profiles_card)
-                .child(backup_jump_card)
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_stretch()
-                        .gap(px(16.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(section_title(
-                                    t(
-                                        lang,
-                                        "Khởi động & Khay hệ thống",
-                                        "Startup & System tray",
-                                    ),
-                                    pal,
-                                ))
-                                .child(startup_card),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(section_title(
-                                    t(lang, "Cập nhật & Tuỳ chỉnh", "Updates & Customisation"),
-                                    pal,
-                                ))
-                                .child(updates_card),
-                        ),
-                )
-                .child(div().flex_1().min_h(px(6.0)))
-                .child(footer_wide)
-                .into_any_element()
-        } else {
-            div()
-                .w_full()
-                .min_h(px(456.0))
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(version_card)
-                .child(profiles_card)
-                .child(backup_jump_card)
-                .child(
-                    div()
-                        .mt(px(2.0))
-                        .child(section_title(t(lang, "Hệ thống", "System"), pal)),
-                )
-                .child(system_group)
-                .child(
-                    div()
-                        .mt(px(2.0))
-                        .child(section_title(t(lang, "Phím tắt", "Shortcuts"), pal)),
-                )
-                .child(hotkeys_jump_card)
-                .child(div().flex_1().min_h(px(12.0)))
-                .child(footer)
-                .into_any_element()
-        }
+        let _ = (is_wide, min_body_h);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(version_card)
+            .child(profiles_card)
+            .child(backup_jump_card)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(section_title(t(lang, "Hệ thống", "System"), pal))
+                    .child(system_group),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(section_title(t(lang, "Phím tắt", "Shortcuts"), pal))
+                    .child(hotkeys_jump_card),
+            )
+            .child(footer)
+            .into_any_element()
     }
 
     fn render_release_notes_preview(
@@ -8589,25 +8093,24 @@ impl SettingsModalView {
         let header = div()
             .w_full()
             .flex_shrink_0()
-            .pl(px(16.0))
-            .pr(px(12.0))
-            .py(px(12.0))
+            .px(px(24.0))
+            .py(px(16.0))
             .border_b_1()
             .border_color(pal.border)
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .min_w_0()
-                    .child(icon(IconKind::Sparkles, 16.0, pal.accent_fg))
+                    .child(icon(IconKind::Sparkles, 18.0, pal.accent_fg))
                     .child(
                         div()
-                            .text_size(px(14.5))
+                            .text_size(px(18.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(pal.text)
                             .whitespace_nowrap()
@@ -8627,20 +8130,21 @@ impl SettingsModalView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .id("rn-refresh-btn")
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(7.0))
+                            .h(px(34.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(pal.border)
                             .flex()
                             .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(11.5))
+                            .gap(px(6.0))
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text2)
                             .cursor_pointer()
                             .hover(move |s| s.bg(pal.surface3))
@@ -8648,46 +8152,46 @@ impl SettingsModalView {
                                 cx.stop_propagation();
                                 updater_actions::load_releases_history(st_refresh.clone(), true, cx);
                             })
-                            .child(icon(IconKind::RotateCw, 12.0, pal.text2))
+                            .child(icon(IconKind::RotateCw, 13.5, pal.text2))
                             .child(t(lang, "Làm mới", "Refresh")),
                     )
                     .child(
                         div()
                             .id("rn-close-btn")
-                            .size(px(28.0))
-                            .rounded(px(8.0))
+                            .size(px(36.0))
+                            .rounded(px(10.0))
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
+                            .hover(move |s| s.bg(pal.surface2))
                             .on_click(on_close)
-                            .child(icon(IconKind::Close, 16.0, pal.muted)),
+                            .child(icon(IconKind::Close, 18.0, pal.muted)),
                     ),
             );
 
         let mode_bar = div()
             .w_full()
             .flex_shrink_0()
-            .px(px(16.0))
-            .py(px(9.0))
+            .px(px(24.0))
+            .py(px(12.0))
             .border_b_1()
             .border_color(pal.line_soft)
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(10.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .id("rn-mode-diff")
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(8.0))
+                            .h(px(34.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
                             .bg(if self.release_diff_only {
                                 pal.accent_soft
                             } else {
@@ -8699,7 +8203,10 @@ impl SettingsModalView {
                             } else {
                                 pal.border
                             })
-                            .text_size(px(12.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if self.release_diff_only {
                                 pal.accent_fg
@@ -8721,9 +8228,9 @@ impl SettingsModalView {
                     .child(
                         div()
                             .id("rn-mode-all")
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(8.0))
+                            .h(px(34.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
                             .bg(if !self.release_diff_only {
                                 pal.accent_soft
                             } else {
@@ -8735,7 +8242,10 @@ impl SettingsModalView {
                             } else {
                                 pal.border
                             })
-                            .text_size(px(12.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if !self.release_diff_only {
                                 pal.accent_fg
@@ -8756,8 +8266,8 @@ impl SettingsModalView {
                     .id("rn-open-gh")
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .text_size(px(11.5))
+                    .gap(px(5.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(pal.accent_fg)
                     .cursor_pointer()
@@ -8767,20 +8277,20 @@ impl SettingsModalView {
                         open_external(updater::RELEASES_URL);
                     })
                     .child("GitHub Releases")
-                    .child(icon(IconKind::ExternalLink, 11.5, pal.accent_fg)),
+                    .child(icon(IconKind::ExternalLink, 13.0, pal.accent_fg)),
             );
 
-        let mut content = div().w_full().flex().flex_col().gap(px(12.0));
+        let mut content = div().w_full().flex().flex_col().gap(px(14.0));
 
         if upd.releases_loading && upd.releases.is_empty() {
             content = content.child(
                 div()
                     .w_full()
-                    .py(px(42.0))
+                    .py(px(48.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(13.0))
+                    .text_size(px(14.0))
                     .text_color(pal.muted)
                     .child(t(
                         lang,
@@ -8793,12 +8303,12 @@ impl SettingsModalView {
                 content = content.child(
                     div()
                         .w_full()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
+                        .p(px(16.0))
+                        .rounded(px(12.0))
                         .bg(hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.08 }))
                         .border_1()
                         .border_color(hexa(0xf05d67, 0.35))
-                        .text_size(px(12.5))
+                        .text_size(px(13.5))
                         .text_color(pal.danger)
                         .whitespace_normal()
                         .child(err.to_string()),
@@ -8812,22 +8322,23 @@ impl SettingsModalView {
                     content = content.child(
                         div()
                             .w_full()
-                            .px(px(12.0))
-                            .py(px(10.0))
-                            .rounded(px(10.0))
+                            .px(px(16.0))
+                            .py(px(12.0))
+                            .rounded(px(12.0))
                             .bg(hexa(0x22c55e, if pal.is_dark { 0.14 } else { 0.09 }))
                             .border_1()
                             .border_color(hexa(0x22c55e, 0.32))
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.green)
+                            .child(icon(IconKind::Check, 15.0, pal.green))
                             .child(t(
                                 lang,
-                                "✓ Bạn đang sử dụng phiên bản mới nhất",
-                                "✓ You are on the latest release",
+                                "Bạn đang sử dụng phiên bản mới nhất",
+                                "You are on the latest release",
                             )),
                     );
                     upd.releases
@@ -8844,14 +8355,14 @@ impl SettingsModalView {
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(6.0));
+                        .gap(px(8.0));
                     let all_sel = self.selected_release_tag.is_none();
                     chips = chips.child(
                         div()
                             .id("rn-tag-all")
-                            .px(px(9.0))
-                            .py(px(4.0))
-                            .rounded(px(7.0))
+                            .px(px(11.0))
+                            .py(px(5.0))
+                            .rounded(px(8.0))
                             .bg(if all_sel { pal.accent_soft } else { pal.surface2 })
                             .border_1()
                             .border_color(if all_sel {
@@ -8859,7 +8370,7 @@ impl SettingsModalView {
                             } else {
                                 pal.border
                             })
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if all_sel { pal.accent_fg } else { pal.text2 })
                             .cursor_pointer()
@@ -8880,9 +8391,9 @@ impl SettingsModalView {
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "rn-tag-{tag_s}"
                                 ))))
-                                .px(px(9.0))
-                                .py(px(4.0))
-                                .rounded(px(7.0))
+                                .px(px(11.0))
+                                .py(px(5.0))
+                                .rounded(px(8.0))
                                 .bg(if sel { pal.accent_soft } else { pal.surface2 })
                                 .border_1()
                                 .border_color(if sel {
@@ -8890,13 +8401,13 @@ impl SettingsModalView {
                                 } else {
                                     pal.border
                                 })
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if sel { pal.accent_fg } else { pal.text2 })
                                 .whitespace_nowrap()
                                 .flex()
                                 .items_center()
-                                .gap(px(5.0))
+                                .gap(px(6.0))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -8907,7 +8418,7 @@ impl SettingsModalView {
                                 .when(is_cur, |el| {
                                     el.child(
                                         div()
-                                            .size(px(5.0))
+                                            .size(px(6.0))
                                             .rounded_full()
                                             .bg(pal.accent)
                                             .flex_shrink_0(),
@@ -8943,30 +8454,30 @@ impl SettingsModalView {
                 content = content.child(
                     div()
                         .w_full()
-                        .p(px(13.0))
-                        .rounded(px(11.0))
+                        .p(px(18.0))
+                        .rounded(px(14.0))
                         .bg(pal.surface)
                         .border_1()
                         .border_color(card_border)
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .child(
                             div()
                                 .w_full()
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(8.0))
+                                .gap(px(10.0))
                                 .child(
                                     div()
                                         .flex()
                                         .flex_wrap()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(px(8.0))
                                         .child(
                                             div()
-                                                .text_size(px(13.5))
+                                                .text_size(px(15.5))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(pal.text)
                                                 .whitespace_nowrap()
@@ -8998,12 +8509,12 @@ impl SettingsModalView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.0))
+                                        .gap(px(10.0))
                                         .flex_shrink_0()
                                         .when(!date_str.is_empty(), |el| {
                                             el.child(
                                                 div()
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(13.0))
                                                     .text_color(pal.muted)
                                                     .child(date_str),
                                             )
@@ -9014,7 +8525,7 @@ impl SettingsModalView {
                                                     "rn-ext-{}",
                                                     rel.tag
                                                 ))))
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .text_color(pal.accent_fg)
                                                 .cursor_pointer()
                                                 .hover(move |s| s.underline())
@@ -9024,7 +8535,7 @@ impl SettingsModalView {
                                                 })
                                                 .child(icon(
                                                     IconKind::ExternalLink,
-                                                    12.0,
+                                                    14.0,
                                                     pal.accent_fg,
                                                 )),
                                         ),
@@ -9043,12 +8554,12 @@ impl SettingsModalView {
         }
 
         let card = div()
-            .w(px((modal_w - 40.0).clamp(580.0, 760.0)))
+            .w(px((modal_w - 40.0).clamp(600.0, 780.0)))
             .h(px(modal_h))
             .rounded(px(16.0))
-            .bg(pal.glass)
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
             .shadow_lg()
             .overflow_hidden()
             .flex()
@@ -9072,8 +8583,8 @@ impl SettingsModalView {
                             .w_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.release_notes_scroll)
-                            .px(px(16.0))
-                            .py(px(12.0))
+                            .px(px(24.0))
+                            .py(px(18.0))
                             .child(content),
                     )
                     .child(vertical_scrollbar(
@@ -9231,13 +8742,12 @@ impl Render for SettingsModalView {
                 .into_any_element()
         };
 
-        // Top header matching `.settings-head` in main
+        // Top header for narrow viewport
         let header = div()
             .w_full()
             .flex_shrink_0()
-            .pl(px(16.0))
-            .pr(px(12.0))
-            .py(px(12.0))
+            .px(px(18.0))
+            .py(px(14.0))
             .border_b_1()
             .border_color(pal.border)
             .flex()
@@ -9248,12 +8758,12 @@ impl Render for SettingsModalView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(9.0))
+                    .gap(px(10.0))
                     .min_w_0()
                     .child(header_logo)
                     .child(
                         div()
-                            .text_size(px(15.5))
+                            .text_size(px(18.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(pal.text)
                             .whitespace_nowrap()
@@ -9264,18 +8774,18 @@ impl Render for SettingsModalView {
             .child(
                 div()
                     .id("settings-close-btn")
-                    .size(px(28.0))
-                    .rounded(px(8.0))
+                    .size(px(36.0))
+                    .rounded(px(10.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.surface2))
                     .on_click(on_close_header)
-                    .child(icon(IconKind::Close, 16.0, pal.muted)),
+                    .child(icon(IconKind::Close, 18.0, pal.muted)),
             );
 
-        // Sleek 5-segment horizontal pill tab bar (`.za-tabs`)
+        // Sleek horizontal pill tab bar for narrow mode
         let tabs_track_bg = if pal.is_dark && !pal.is_oled {
             hexa(0x080c14, 0.72)
         } else {
@@ -9283,10 +8793,10 @@ impl Render for SettingsModalView {
         };
         let mut tab_bar = div()
             .mx(px(16.0))
-            .mt(px(10.0))
-            .mb(px(6.0))
+            .mt(px(12.0))
+            .mb(px(8.0))
             .p(px(3.0))
-            .rounded(px(11.0))
+            .rounded(px(12.0))
             .bg(tabs_track_bg)
             .border_1()
             .border_color(pal.border)
@@ -9303,21 +8813,9 @@ impl Render for SettingsModalView {
             });
             let (pill_bg, pill_border, pill_fg) = if is_active {
                 (
-                    if pal.is_dark {
-                        pal.surface3
-                    } else {
-                        pal.surface
-                    },
-                    if pal.is_dark {
-                        hexa(pal.accent_rgb, 0.28)
-                    } else {
-                        pal.border_strong
-                    },
-                    if pal.is_dark {
-                        hex(0xffffff)
-                    } else {
-                        pal.text
-                    },
+                    pal.accent_soft,
+                    pal.accent_border,
+                    pal.accent_fg,
                 )
             } else {
                 (
@@ -9330,17 +8828,17 @@ impl Render for SettingsModalView {
                 .id(tab_item.id())
                 .flex_auto()
                 .flex_shrink_0()
-                .py(px(6.5))
-                .px(px(10.0))
-                .rounded(px(8.5))
+                .py(px(8.0))
+                .px(px(12.0))
+                .rounded(px(9.0))
                 .bg(pill_bg)
                 .border_1()
                 .border_color(pill_border)
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(5.0))
-                .text_size(px(12.0))
+                .gap(px(6.0))
+                .text_size(px(13.5))
                 .font_weight(if is_active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -9361,7 +8859,7 @@ impl Render for SettingsModalView {
             if tab_item == SettingsTab::System && has_update_notice {
                 tab_el = tab_el.child(
                     div()
-                        .size(px(6.0))
+                        .size(px(6.5))
                         .rounded_full()
                         .flex_shrink_0()
                         .bg(if update_ready { pal.green } else { pal.accent }),
@@ -9370,18 +8868,18 @@ impl Render for SettingsModalView {
             tab_bar = tab_bar.child(tab_el);
         }
 
-        // Responsive 3 bậc tính từ viewport logical (S5).
+        // Responsive 3 bậc tính từ viewport logical (Editorial Paper Desk 940x740).
         let vp_w = logical(window.viewport_size().width);
         let vp_h = logical(window.viewport_size().height);
         let is_wide = vp_w >= 920.0;
         let is_medium = !is_wide && vp_w >= 680.0;
         let is_narrow = !is_wide && !is_medium;
         let (modal_w, modal_h) = if is_wide {
-            ((vp_w - 64.0).clamp(860.0, 1100.0), (vp_h - 68.0).clamp(520.0, 680.0))
+            ((vp_w - 64.0).clamp(860.0, 940.0), (vp_h - 68.0).clamp(540.0, 740.0))
         } else if is_medium {
-            ((vp_w - 48.0).clamp(640.0, 860.0), (vp_h - 64.0).clamp(480.0, 680.0))
+            ((vp_w - 48.0).clamp(640.0, 860.0), (vp_h - 64.0).clamp(480.0, 740.0))
         } else {
-            ((vp_w - 24.0).min(640.0), (vp_h - 48.0).clamp(320.0, 680.0))
+            ((vp_w - 24.0).min(640.0), (vp_h - 48.0).clamp(320.0, 740.0))
         };
 
         // Animation mở modal (180ms) + đổi tab (140ms), tôn trọng reduce_motion.
@@ -9430,10 +8928,12 @@ impl Render for SettingsModalView {
                 cx,
             ),
             SettingsTab::CaptureOcr => {
-                self.render_capture_ocr_tab(lang, &cfg, pal, is_wide, cx)
+                // Single-column editorial flow inside the centered 660px pane.
+                self.render_capture_ocr_tab(lang, &cfg, pal, false, cx)
             }
             SettingsTab::Hotkeys => {
-                self.render_hotkeys_tab(lang, &cfg, pal, is_wide, cx)
+                // Single-column editorial flow inside the centered 660px pane.
+                self.render_hotkeys_tab(lang, &cfg, pal, false, cx)
             }
         };
 
@@ -9441,70 +8941,49 @@ impl Render for SettingsModalView {
             return self.render_release_notes_preview(lang, &update_state, modal_h, modal_w, pal, cx);
         }
 
-        let body_px = if is_wide { 28.0 } else if is_medium { 20.0 } else { 16.0 };
-        let body_py = if is_wide { 20.0 } else { 10.0 };
-        let sound_wide_dual =
-            is_wide && self.tab == SettingsTab::Sound && self.audio_call_section == 1;
-        let body_el = if sound_wide_dual {
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .px(px(body_px))
-                .pt(px(body_py))
-                .pb(px(16.0))
-                .opacity(tab_opacity)
-                .when(tab_p < 1.0, |d| d.mt(px(6.0 * (1.0 - tab_p))))
-                .child(body)
-                .into_any_element()
-        } else {
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .opacity(tab_opacity)
-                .when(tab_p < 1.0, |d| d.mt(px(6.0 * (1.0 - tab_p))))
-                .child(
-                    div()
-                        .id("settings-body-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.body_scroll)
-                        .px(px(body_px))
-                        .pt(px(body_py))
-                        .pb(px(20.0))
-                        .child(body),
-                )
-                .child(vertical_scrollbar(
-                    "settings-body-scrollbar",
-                    &self.body_scroll,
-                    pal,
-                ))
-                .into_any_element()
-        };
+        let body_px = if is_wide { 32.0 } else if is_medium { 24.0 } else { 16.0 };
+        let body_py = if is_wide { 24.0 } else { 16.0 };
+        let body_el = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .opacity(tab_opacity)
+            .when(tab_p < 1.0, |d| d.mt(px(6.0 * (1.0 - tab_p))))
+            .child(
+                div()
+                    .id("settings-body-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.body_scroll)
+                    .px(px(body_px))
+                    .py(px(body_py))
+                    .child(div().w_full().max_w(px(660.0)).mx_auto().child(body)),
+            )
+            .child(vertical_scrollbar(
+                "settings-body-scrollbar",
+                &self.body_scroll,
+                pal,
+            ))
+            .into_any_element();
 
-        let card_radius = px(14.0);
+        let card_radius = px(16.0);
         let mut card = div()
             .id("settings-modal-card")
             .relative()
             .w(px(modal_w))
-            .max_w_full()
+            .max_w(px(940.0))
             .h(px(modal_h))
-            .max_h(px(780.0))
+            .max_h(px(740.0))
             .rounded(card_radius)
-            .bg(pal.bg2)
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
             .shadow_lg()
             .overflow_hidden()
             .opacity(open_p)
@@ -9518,52 +8997,51 @@ impl Render for SettingsModalView {
                 .child(tab_bar)
                 .child(body_el);
         } else {
-            // Left Category Rail (212px Wide / 196px Medium) + Right Stage (Linear / macOS Sequoia).
-            let rail_w = if is_wide { 212.0 } else { 196.0 };
+            // Left Category Rail (236px Wide / 216px Medium) + Right Editorial Paper Stage.
+            let rail_w = if is_wide { 236.0 } else { 216.0 };
             let filtered_tabs = match_settings_tabs_by_query(&self.settings_search_query);
             let search_active = !self.settings_search_query.trim().is_empty();
 
             let mut nav_col = div()
-                .px(px(10.0))
-                .py(px(6.0))
+                .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(2.0));
+                .gap(px(4.0));
 
             if filtered_tabs.is_empty() {
                 nav_col = nav_col.child(
                     div()
-                        .px(px(10.0))
-                        .py(px(14.0))
-                        .text_size(px(12.0))
+                        .px(px(12.0))
+                        .py(px(16.0))
+                        .text_size(px(13.5))
                         .text_color(pal.muted)
                         .child(t(lang, "Không tìm thấy mục phù hợp", "No matching settings")),
                 );
             } else {
                 for tab_item in filtered_tabs {
                     let is_active = self.tab == tab_item;
-                    let fg = if is_active { pal.text } else { pal.text2 };
+                    let fg = if is_active { pal.accent_fg } else { pal.text2 };
                     let mut nav_item = div()
                         .id(tab_item.id())
-                        .h(px(32.0))
-                        .px(px(10.0))
-                        .rounded(px(8.0))
+                        .h(px(40.0))
+                        .px(px(12.0))
+                        .rounded(px(10.0))
                         .bg(if is_active {
-                            pal.surface
+                            pal.accent_soft
                         } else {
                             gpui::transparent_black()
                         })
                         .border_1()
                         .border_color(if is_active {
-                            pal.border
+                            pal.accent_border
                         } else {
                             gpui::transparent_black()
                         })
                         .flex()
                         .items_center()
-                        .gap(px(9.0))
+                        .gap(px(11.0))
                         .flex_shrink_0()
-                        .text_size(px(12.5))
+                        .text_size(px(14.5))
                         .font_weight(if is_active {
                             FontWeight::SEMIBOLD
                         } else {
@@ -9585,8 +9063,8 @@ impl Render for SettingsModalView {
                         }))
                         .child(icon(
                             tab_item.icon(),
-                            14.5,
-                            if is_active { pal.accent } else { pal.muted },
+                            16.5,
+                            if is_active { pal.accent_fg } else { pal.muted },
                         ))
                         .child(
                             div()
@@ -9599,7 +9077,7 @@ impl Render for SettingsModalView {
                     if tab_item == SettingsTab::System && has_update_notice {
                         nav_item = nav_item.child(
                             div()
-                                .size(px(6.0))
+                                .size(px(7.0))
                                 .rounded_full()
                                 .flex_shrink_0()
                                 .bg(if update_ready { pal.green } else { pal.accent }),
@@ -9611,15 +9089,15 @@ impl Render for SettingsModalView {
 
             let rail_logo: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
                 img(ImageSource::Render(logo))
-                    .size(px(22.0))
-                    .rounded(px(6.0))
+                    .size(px(24.0))
+                    .rounded(px(7.0))
                     .object_fit(ObjectFit::Cover)
                     .flex_shrink_0()
                     .into_any_element()
             } else {
                 div()
-                    .size(px(22.0))
-                    .rounded(px(6.0))
+                    .size(px(24.0))
+                    .rounded(px(7.0))
                     .bg(pal.surface2)
                     .border_1()
                     .border_color(pal.border)
@@ -9627,44 +9105,44 @@ impl Render for SettingsModalView {
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon(IconKind::Settings, 13.0, pal.muted))
+                    .child(icon(IconKind::Settings, 14.5, pal.muted))
                     .into_any_element()
             };
 
             let search_box = div()
-                .px(px(10.0))
-                .pb(px(8.0))
+                .w_full()
                 .flex_shrink_0()
                 .child(
                     div()
                         .w_full()
-                        .h(px(30.0))
-                        .px(px(8.0))
-                        .rounded(px(8.0))
+                        .h(px(38.0))
+                        .px(px(12.0))
+                        .rounded(px(10.0))
                         .bg(pal.surface)
                         .border_1()
                         .border_color(pal.border)
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
-                        .child(icon(IconKind::Search, 13.0, pal.muted))
+                        .gap(px(8.0))
+                        .child(icon(IconKind::Search, 15.5, pal.muted))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .text_size(px(14.0))
                                 .child(
                                     Input::new(&self.settings_search_input)
-                                        .xsmall()
                                         .appearance(false)
-                                        .w_full(),
+                                        .w_full()
+                                        .text_size(px(14.0)),
                                 ),
                         )
                         .when(search_active, |d| {
                             d.child(
                                 div()
                                     .id("settings-search-clear")
-                                    .size(px(18.0))
-                                    .rounded(px(5.0))
+                                    .size(px(22.0))
+                                    .rounded(px(6.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -9679,18 +9157,19 @@ impl Render for SettingsModalView {
                                         });
                                         cx.notify();
                                     }))
-                                    .child(icon(IconKind::Close, 11.0, pal.muted)),
+                                    .child(icon(IconKind::Close, 13.0, pal.muted)),
                             )
                         }),
                 );
 
             // GPUI's overflow mask is rectangular. Match the card's inner arc
             // on the independently painted rail, inset by the card's 1 px border.
-            let rail_radius = card_radius - gpui::Pixels::from(1.0);
+            let rail_radius = card_radius - px(1.0);
             let rail = div()
                 .w(px(rail_w))
                 .flex_shrink_0()
                 .h_full()
+                .p(px(16.0))
                 .rounded_tl(rail_radius)
                 .rounded_bl(rail_radius)
                 .bg(pal.bg)
@@ -9698,6 +9177,7 @@ impl Render for SettingsModalView {
                 .border_color(pal.border)
                 .flex()
                 .flex_col()
+                .gap(px(14.0))
                 .track_focus(&self.nav_focus_handle)
                 .on_key_down(cx.listener(|this, ev, _, cx| {
                     if this.handle_nav_key_down(ev, cx) {
@@ -9706,12 +9186,11 @@ impl Render for SettingsModalView {
                 }))
                 .child(
                     div()
-                        .px(px(14.0))
-                        .pt(px(14.0))
-                        .pb(px(10.0))
+                        .w_full()
+                        .px(px(2.0))
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(9.0))
                         .flex_shrink_0()
                         .child(rail_logo)
                         .child(
@@ -9725,21 +9204,21 @@ impl Render for SettingsModalView {
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .text_size(px(14.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(18.0))
+                                        .font_weight(FontWeight::BOLD)
                                         .text_color(pal.text)
                                         .whitespace_nowrap()
                                         .child(t(lang, "Thiết lập", "Settings")),
                                 )
                                 .child(
                                     div()
-                                        .px(px(6.0))
-                                        .py(px(1.5))
-                                        .rounded(px(5.0))
+                                        .px(px(7.0))
+                                        .py(px(2.0))
+                                        .rounded(px(6.0))
                                         .bg(pal.surface2)
                                         .border_1()
                                         .border_color(pal.border)
-                                        .text_size(px(10.0))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.muted)
                                         .whitespace_nowrap()
@@ -9757,52 +9236,60 @@ impl Render for SettingsModalView {
             });
             let stage_header = div()
                 .w_full()
-                .h(px(56.0))
                 .flex_shrink_0()
-                .px(px(28.0))
+                .px(px(body_px))
+                .pt(px(22.0))
+                .pb(px(18.0))
                 .border_b_1()
                 .border_color(pal.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
+                        .w_full()
+                        .max_w(px(660.0))
+                        .mx_auto()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.0))
+                        .items_start()
+                        .justify_between()
+                        .gap(px(16.0))
                         .child(
                             div()
-                                .text_size(px(17.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.text)
-                                .whitespace_nowrap()
-                                .truncate()
-                                .child(self.tab.label(lang)),
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(22.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(pal.text)
+                                        .whitespace_nowrap()
+                                        .truncate()
+                                        .child(self.tab.label(lang)),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(4.0))
+                                        .text_size(px(14.0))
+                                        .text_color(pal.muted)
+                                        .truncate()
+                                        .whitespace_nowrap()
+                                        .child(self.tab.subtitle(lang)),
+                                ),
                         )
                         .child(
                             div()
-                                .text_size(px(12.0))
-                                .text_color(pal.muted)
-                                .truncate()
-                                .whitespace_nowrap()
-                                .child(self.tab.subtitle(lang)),
+                                .id("settings-close-btn-stage")
+                                .size(px(36.0))
+                                .rounded(px(10.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(pal.surface2))
+                                .on_click(on_close_stage)
+                                .child(icon(IconKind::Close, 18.0, pal.muted)),
                         ),
-                )
-                .child(
-                    div()
-                        .id("settings-close-btn-stage")
-                        .size(px(28.0))
-                        .rounded(px(7.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(pal.surface2))
-                        .on_click(on_close_stage)
-                        .child(icon(IconKind::Close, 15.0, pal.muted)),
                 );
 
             card = card
@@ -9815,7 +9302,7 @@ impl Render for SettingsModalView {
                         .h_full()
                         .min_w(px(0.0))
                         .min_h_0()
-                        .bg(pal.bg2)
+                        .bg(pal.surface)
                         .flex()
                         .flex_col()
                         .child(stage_header)
@@ -9930,16 +9417,16 @@ fn sync_step_chip(label: &'static str, done: bool, active: bool, pal: Palette) -
     };
     div()
         .flex_1()
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(8.0))
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(9.0))
         .bg(bg)
         .border_1()
         .border_color(border)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(11.5))
+        .text_size(px(13.0))
         .font_weight(if done || active {
             FontWeight::SEMIBOLD
         } else {
@@ -10025,14 +9512,14 @@ pub fn render_sync_modal(
 
     let mut body = div()
         .w_full()
-        .p(px(18.0))
+        .p(px(22.0))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(14.0))
         .child(
             div()
-                .text_size(px(12.5))
-                .line_height(px(18.0))
+                .text_size(px(14.0))
+                .line_height(px(21.0))
                 .text_color(pal.muted)
                 .child(t(
                     lang,
@@ -10045,20 +9532,20 @@ pub fn render_sync_modal(
         body = body.child(
             div()
                 .w_full()
-                .p(px(12.0))
-                .rounded(px(12.0))
+                .p(px(16.0))
+                .rounded(px(14.0))
                 .bg(pal.surface)
                 .border_1()
                 .border_color(pal.border)
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .child(
                     div()
                         .w_full()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(8.0))
                         .child(sync_step_chip(
                             t(lang, "1. Xác nhận", "1. Confirm"),
                             step_idx >= 1,
@@ -10102,14 +9589,14 @@ pub fn render_sync_modal(
                         .gap(px(8.0))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(14.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.text)
                                 .child(format!("{}%", prog.percent)),
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(progress_meta),
                         ),
@@ -10120,11 +9607,11 @@ pub fn render_sync_modal(
     body = body.child(
         div()
             .w_full()
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(8.0))
-            .bg(pal.surface3)
-            .text_size(px(11.5))
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(10.0))
+            .bg(pal.surface2)
+            .text_size(px(13.0))
             .text_color(pal.text)
             .child(status_display),
     );
@@ -10133,13 +9620,13 @@ pub fn render_sync_modal(
         body = body.child(
             div()
                 .w_full()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(10.0))
                 .bg(hexa(0xf05d67, if pal.is_dark { 0.14 } else { 0.10 }))
                 .border_1()
                 .border_color(hexa(0xf05d67, 0.35))
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(pal.danger)
                 .child(err),
         );
@@ -10147,12 +9634,15 @@ pub fn render_sync_modal(
 
     let primary_btn: AnyElement = if prog.running {
         div()
-            .px(px(13.0))
-            .py(px(7.0))
-            .rounded(px(9.0))
+            .h(px(36.0))
+            .px(px(14.0))
+            .rounded(px(10.0))
             .bg(pal.accent)
+            .flex()
+            .items_center()
+            .justify_center()
             .text_color(pal.accent_ink)
-            .text_size(px(12.5))
+            .text_size(px(13.5))
             .font_weight(FontWeight::MEDIUM)
             .opacity(0.65)
             .child(t(lang, "Đang đồng bộ…", "Syncing…"))
@@ -10213,12 +9703,12 @@ pub fn render_sync_modal(
     );
 
     let card = div()
-        .w(px(460.0))
-        .max_w(px(500.0))
-        .rounded(px(14.0))
-        .bg(pal.glass)
+        .w(px(500.0))
+        .max_w(px(540.0))
+        .rounded(px(16.0))
+        .bg(pal.surface)
         .border_1()
-        .border_color(pal.border_strong)
+        .border_color(pal.border)
         .shadow_lg()
         .overflow_hidden()
         .flex()
@@ -10237,14 +9727,14 @@ pub fn render_sync_modal(
         .child(
             div()
                 .w_full()
-                .px(px(16.0))
-                .py(px(12.0))
+                .px(px(20.0))
+                .py(px(14.0))
                 .border_t_1()
                 .border_color(pal.border)
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .child(primary_btn)
                 .child(secondary_btn)
                 .child(close_btn),

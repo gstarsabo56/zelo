@@ -157,7 +157,7 @@ fn open_main_window(
         Some(TitlebarOptions {
             title: None,
             appears_transparent: true,
-            traffic_light_position: Some(gpui::point(gpui::px(18.0), gpui::px(21.0))),
+            traffic_light_position: Some(gpui::point(ui::zoom::px(18.0), ui::zoom::px(21.0))),
         })
     };
     #[cfg(not(target_os = "macos"))]

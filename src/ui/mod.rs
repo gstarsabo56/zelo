@@ -2017,8 +2017,9 @@ impl Render for RootShell {
         let nav_panel_w = sb_w;
         let dock_p = self.dock_slide_progress.clamp(0.0, 1.0);
         let float_p = self.floating_slide_progress.clamp(0.0, 1.0);
-        let show_docked_nav = dock_p > 0.002 && !is_mobile && !is_tasks_hub;
-        let show_floating_nav = !show_docked_nav && float_p > 0.002 && !is_mobile && !is_tasks_hub;
+        let hide_desktop_sidebar = is_tasks_hub || is_contacts_view;
+        let show_docked_nav = dock_p > 0.002 && !is_mobile && !hide_desktop_sidebar;
+        let show_floating_nav = !show_docked_nav && float_p > 0.002 && !is_mobile && !hide_desktop_sidebar;
         let nav_open_p = if show_docked_nav { dock_p } else { float_p };
         let nav_sliding = (show_docked_nav && dock_p < 0.998) || (show_floating_nav && float_p < 0.998);
         let nav_visually_open = (show_docked_nav && dock_p > 0.5) || (show_floating_nav && float_p > 0.5);

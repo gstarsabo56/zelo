@@ -1104,7 +1104,7 @@ impl InfoPanelView {
             .flex()
             .items_center()
             .gap(px(5.0))
-            .text_size(px(11.0))
+            .text_size(px(12.5))
             .text_color(pal.muted);
 
         let sz = fmt_size(f.size);
@@ -1114,19 +1114,19 @@ impl InfoPanelView {
         if is_dl {
             meta_sub = meta_sub.child(t(lang, "Đang tải…", "Downloading…"));
         } else if is_saved {
-            meta_sub = meta_sub.child(icon(IconKind::Check, 11.0, pal.green));
+            meta_sub = meta_sub.child(icon(IconKind::Check, 12.5, pal.green));
         }
         if !date_lbl.is_empty() {
             meta_sub = meta_sub.child(format!("· {date_lbl}"));
         }
 
-        let mut acts = div().flex().items_center().gap(px(3.0)).flex_shrink_0();
+        let mut acts = div().flex().items_center().gap(px(4.0)).flex_shrink_0();
         if !url_cloud.is_empty() {
             acts = acts.child(
                 div()
                     .id(SharedString::from(format!("info-fcloud-{idx}")))
-                    .size(px(24.0))
-                    .rounded(px(6.0))
+                    .size(px(28.0))
+                    .rounded(px(7.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1145,15 +1145,15 @@ impl InfoPanelView {
                             cx,
                         );
                     })
-                    .child(icon(IconKind::Cloud, 12.0, pal.muted)),
+                    .child(icon(IconKind::Cloud, 14.0, pal.muted)),
             );
         }
         if !url_dl.is_empty() && !is_dl {
             acts = acts.child(
                 div()
                     .id(SharedString::from(format!("info-fdl-{idx}")))
-                    .size(px(24.0))
-                    .rounded(px(6.0))
+                    .size(px(28.0))
+                    .rounded(px(7.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1177,22 +1177,22 @@ impl InfoPanelView {
                             cx,
                         );
                     })
-                    .child(icon(IconKind::Download, 12.0, pal.muted)),
+                    .child(icon(IconKind::Download, 14.0, pal.muted)),
             );
         }
 
         div()
             .id(SharedString::from(format!("info-file-{idx}")))
             .w_full()
-            .px(px(8.0))
-            .py(px(7.0))
-            .rounded(px(9.0))
+            .px(px(10.0))
+            .py(px(9.0))
+            .rounded(px(10.0))
             .bg(pal.surface2)
             .border_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(9.0))
+            .gap(px(10.0))
             .cursor_pointer()
             .hover(move |s| s.bg(pal.surface3))
             .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
@@ -1241,15 +1241,15 @@ impl InfoPanelView {
             })
             .child(
                 div()
-                    .w(px(34.0))
-                    .h(px(34.0))
+                    .w(px(36.0))
+                    .h(px(36.0))
                     .rounded(px(8.0))
                     .bg(badge_bg)
                     .flex()
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .text_size(px(9.5))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(hex(0xffffff))
                     .child(ext.chars().take(4).collect::<String>()),
@@ -1260,10 +1260,10 @@ impl InfoPanelView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(2.5))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .child(crate::ui::bubbles::file_name_label(&f.title.clone())),
@@ -1315,15 +1315,15 @@ impl InfoPanelView {
         div()
             .id(SharedString::from(format!("info-link-{idx}")))
             .w_full()
-            .px(px(8.0))
-            .py(px(7.0))
-            .rounded(px(9.0))
+            .px(px(10.0))
+            .py(px(9.0))
+            .rounded(px(10.0))
             .bg(pal.surface2)
             .border_1()
             .border_color(pal.border)
             .flex()
             .items_center()
-            .gap(px(9.0))
+            .gap(px(10.0))
             .cursor_pointer()
             .hover(move |s| s.bg(pal.surface3))
             .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
@@ -1368,10 +1368,10 @@ impl InfoPanelView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(2.5))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .truncate()
@@ -1382,7 +1382,7 @@ impl InfoPanelView {
                             .flex()
                             .items_center()
                             .gap(px(4.0))
-                            .text_size(px(11.0))
+                            .text_size(px(12.5))
                             .child(
                                 div()
                                     .text_color(pal.accent_fg)
@@ -1423,8 +1423,8 @@ impl InfoPanelView {
 
         let header = div()
             .w_full()
-            .h(px(58.0))
-            .px(px(12.0))
+            .h(px(68.0))
+            .px(px(20.0))
             .border_b_1()
             .border_color(pal.border)
             .flex()
@@ -1436,22 +1436,22 @@ impl InfoPanelView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded(px(7.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(8.0))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.surface2))
                     .on_click(move |_, _, cx| {
                         view_back.update(cx, |this, cx| {
                             this.archive_tab = None;
                             cx.notify();
                         });
                     })
-                    .child(icon(IconKind::ChevronLeft, 15.0, pal.text2))
+                    .child(icon(IconKind::ChevronLeft, 16.0, pal.text2))
                     .child(
                         div()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(16.0))
+                            .font_weight(FontWeight::BOLD)
                             .text_color(pal.text)
                             .child(t(lang, "Kho lưu trữ", "Shared storage")),
                     ),
@@ -1459,26 +1459,30 @@ impl InfoPanelView {
             .child(
                 div()
                     .id("info-arch-close")
-                    .size(px(28.0))
-                    .rounded(px(7.0))
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
                     .justify_center()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pal.muted)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(pal.surface2).text_color(pal.text))
                     .on_click(move |_, _, cx| {
                         st_close.update(cx, |s, cx| {
                             s.show_info = false;
                             cx.notify();
                         });
                     })
-                    .child(icon(IconKind::Close, 15.0, pal.muted)),
+                    .child(t(lang, "Đóng", "Close")),
             );
 
         let mut tabs_row = div()
             .w_full()
-            .px(px(10.0))
-            .py(px(8.0))
+            .px(px(20.0))
+            .py(px(12.0))
             .border_b_1()
             .border_color(pal.border)
             .flex()
@@ -1487,25 +1491,30 @@ impl InfoPanelView {
 
         for (ti, lbl, cnt) in [
             (0usize, t(lang, "Ảnh/Video", "Media"), photos_total),
-            (1usize, t(lang, "File", "Files"), files_total),
-            (2usize, t(lang, "Link", "Links"), all_links.len()),
+            (1usize, t(lang, "Tệp", "Files"), files_total),
+            (2usize, t(lang, "Liên kết", "Links"), all_links.len()),
         ] {
             let on = atab == ti;
             let view_t = cx.entity().clone();
             tabs_row = tabs_row.child(
                 div()
                     .id(SharedString::from(format!("info-atab-{ti}")))
-                    .flex_1()
-                    .py(px(5.0))
-                    .rounded(px(8.0))
-                    .bg(if on { pal.accent_soft } else { pal.surface2 })
+                    .flex_grow(1.0)
+                    .h(px(34.0))
+                    .px(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(if on { pal.accent_soft } else { pal.surface })
                     .border_1()
-                    .border_color(if on { pal.accent } else { pal.border })
+                    .border_color(if on { pal.accent_border } else { pal.border })
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.0))
+                    .font_weight(if on {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
                     .text_color(if on { pal.accent_fg } else { pal.text2 })
                     .cursor_pointer()
                     .on_click(move |_, _, cx| {
@@ -1525,13 +1534,17 @@ impl InfoPanelView {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.arch_scroll)
-            .p(px(12.0))
+            .p(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(8.0));
+            .gap(px(10.0));
 
         if atab != 0 {
-            body = body.child(Input::new(&self.archive_search_input).cleanable(true));
+            body = body.child(
+                Input::new(&self.archive_search_input)
+                    .cleanable(true)
+                    .text_size(px(14.0)),
+            );
         }
 
         match atab {
@@ -1539,7 +1552,7 @@ impl InfoPanelView {
                 if photos_total == 0 {
                     body = body.child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .text_color(pal.muted)
                             .child(t(lang, "Chưa có ảnh/video", "No photos/videos yet")),
                     );
@@ -1567,7 +1580,7 @@ impl InfoPanelView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_fg)
                                 .cursor_pointer()
@@ -1592,7 +1605,7 @@ impl InfoPanelView {
                 if filt.is_empty() {
                     body = body.child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .text_color(pal.muted)
                             .child(t(lang, "Không có tệp phù hợp", "No matching files")),
                     );
@@ -1629,7 +1642,7 @@ impl InfoPanelView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_fg)
                                 .cursor_pointer()
@@ -1659,7 +1672,7 @@ impl InfoPanelView {
                 if filt.is_empty() {
                     body = body.child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .text_color(pal.muted)
                             .child(t(lang, "Không có liên kết phù hợp", "No matching links")),
                     );
@@ -1689,7 +1702,7 @@ impl InfoPanelView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.accent_fg)
                                 .cursor_pointer()
@@ -1709,10 +1722,10 @@ impl InfoPanelView {
         }
 
         div()
-            .w(px(320.0))
+            .w(px(336.0))
             .h_full()
             .flex_shrink_0()
-            .bg(pal.surface)
+            .bg(pal.bg)
             .flex()
             .flex_col()
             .child(header)
@@ -1938,7 +1951,7 @@ impl Render for InfoPanelView {
         };
         let can_edit_group = !group_matched || is_admin || !group.settings.block_name;
 
-        // --- Header trên cùng (52px đồng bộ chiều cao Chat header) ---
+        // --- Header trên cùng (68px đồng bộ chiều cao Chat header & Split pane) ---
         let st_close = self.store.clone();
         let header_title = if self.info_tab == InfoInspectorTab::Overview {
             t(lang, "Hồ sơ công việc", "Work dossier")
@@ -1949,9 +1962,9 @@ impl Render for InfoPanelView {
         };
         let top_header = div()
             .w_full()
-            .h(px(52.0))
+            .h(px(68.0))
             .flex_shrink_0()
-            .px(px(12.0))
+            .px(px(20.0))
             .border_b_1()
             .border_color(pal.border)
             .flex()
@@ -1959,28 +1972,32 @@ impl Render for InfoPanelView {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(16.5))
+                    .font_weight(FontWeight::BOLD)
                     .text_color(pal.text)
                     .child(header_title),
             )
             .child(
                 div()
                     .id("info-close-btn")
-                    .size(px(28.0))
-                    .rounded(px(7.0))
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
                     .justify_center()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pal.muted)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface2))
+                    .hover(move |s| s.bg(pal.surface2).text_color(pal.text))
                     .on_click(move |_, _, cx| {
                         st_close.update(cx, |s, cx| {
                             s.show_info = false;
                             cx.notify();
                         });
                     })
-                    .child(icon(IconKind::Close, 14.5, pal.muted)),
+                    .child(t(lang, "Đóng", "Close")),
             );
 
         // --- Khối nhận diện gọn gàng (Squircle avatar 44px + Tên + Phụ đề trạng thái/vai trò + 3 nút ngang) ---
@@ -2000,7 +2017,7 @@ impl Render for InfoPanelView {
                 mcnt,
                 44.0,
                 11.0,
-                pal.bg2,
+                pal.bg,
                 pal,
                 cx,
             )
@@ -2199,7 +2216,7 @@ impl Render for InfoPanelView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(14.0))
+                                .text_size(px(15.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.text)
                                 .truncate()
@@ -2209,8 +2226,8 @@ impl Render for InfoPanelView {
                             el.child(
                                 div()
                                     .id("info-edit-name-btn")
-                                    .size(px(22.0))
-                                    .rounded(px(6.0))
+                                    .size(px(28.0))
+                                    .rounded(px(7.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2245,13 +2262,13 @@ impl Render for InfoPanelView {
                                             cx.notify();
                                         });
                                     })
-                                    .child(icon(IconKind::Edit, 12.0, pal.muted)),
+                                    .child(icon(IconKind::Edit, 13.5, pal.muted)),
                             )
                         }),
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(if is_online { pal.green } else { pal.muted })
                         .truncate()
                         .child(identity_sub),
@@ -2268,10 +2285,10 @@ impl Render for InfoPanelView {
          -> AnyElement {
             div()
                 .id(id)
-                .size(px(30.0))
+                .size(px(34.0))
                 .flex_shrink_0()
-                .rounded(px(8.0))
-                .bg(if active { pal.accent_soft } else { pal.surface2 })
+                .rounded(px(9.0))
+                .bg(if active { pal.accent_soft } else { pal.surface })
                 .border_1()
                 .border_color(if active {
                     pal.accent_border
@@ -2286,7 +2303,7 @@ impl Render for InfoPanelView {
                     if active {
                         s.border_color(pal.accent)
                     } else {
-                        s.bg(pal.surface3)
+                        s.bg(pal.surface2)
                     }
                 })
                 .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
@@ -2296,7 +2313,7 @@ impl Render for InfoPanelView {
                 })
                 .child(icon(
                     kind,
-                    13.5,
+                    14.5,
                     if active { pal.accent_fg } else { pal.text2 },
                 ))
                 .into_any_element()
@@ -2315,13 +2332,13 @@ impl Render for InfoPanelView {
             .id("info-q-split")
             .flex_1()
             .min_w_0()
-            .h(px(30.0))
+            .h(px(34.0))
             .px(px(10.0))
-            .rounded(px(8.0))
+            .rounded(px(9.0))
             .bg(if is_split_here {
                 pal.accent_soft
             } else {
-                pal.surface2
+                pal.surface
             })
             .border_1()
             .border_color(if is_split_here {
@@ -2338,7 +2355,7 @@ impl Render for InfoPanelView {
                 if is_split_here {
                     s.border_color(pal.accent)
                 } else {
-                    s.bg(pal.surface3)
+                    s.bg(pal.surface2)
                 }
             })
             .on_click(move |_, _, cx| {
@@ -2351,7 +2368,7 @@ impl Render for InfoPanelView {
             })
             .child(icon(
                 IconKind::SplitPane,
-                13.5,
+                14.5,
                 if is_split_here {
                     pal.accent_fg
                 } else {
@@ -2360,7 +2377,7 @@ impl Render for InfoPanelView {
             ))
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .font_weight(if is_split_here {
                         FontWeight::SEMIBOLD
                     } else {
@@ -2373,27 +2390,27 @@ impl Render for InfoPanelView {
                     })
                     .truncate()
                     .child(if is_split_here {
-                        t(lang, "Đóng Split-View", "Close Split-View")
+                        t(lang, "Đóng song song", "Close split")
                     } else {
-                        t(lang, "Mở Split-View", "Open Split-View")
+                        t(lang, "Mở song song", "Open split")
                     }),
             );
 
         let identity = div()
             .w_full()
             .flex_shrink_0()
-            .px(px(12.0))
-            .pt(px(11.0))
-            .pb(px(10.0))
+            .px(px(20.0))
+            .pt(px(16.0))
+            .pb(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(av_box)
                     .child(identity_text),
             )
@@ -2402,7 +2419,7 @@ impl Render for InfoPanelView {
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
+                    .gap(px(6.0))
                     .child(split_btn)
                     .child(compact_icon_pill(
                         "info-q-search",
@@ -2449,17 +2466,17 @@ impl Render for InfoPanelView {
                     )),
             );
 
-        // --- Thanh chuyển 4 thẻ Segmented Control (Tổng quan · Media · Ghim · Quản lý) ---
+        // --- Thanh chuyển 4 thẻ Segmented Control (Công việc · Media · Ghim · Quản lý) ---
         let active_tab = self.info_tab;
         let mut tab_bar = div()
-            .mx(px(12.0))
-            .mb(px(8.0))
+            .mx(px(20.0))
+            .mb(px(14.0))
             .flex_shrink_0()
-            .bg(pal.bg)
+            .bg(pal.surface2)
             .border_1()
             .border_color(pal.border)
-            .rounded(px(9.0))
-            .p(px(2.0))
+            .rounded(px(10.0))
+            .p(px(3.0))
             .flex()
             .items_center()
             .gap(px(2.0));
@@ -2471,11 +2488,10 @@ impl Render for InfoPanelView {
             tab_bar = tab_bar.child(
                 div()
                     .id(SharedString::from(format!("info-tab-{tab_idx}")))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(26.0))
-                    .px(px(4.0))
-                    .rounded(px(7.0))
+                    .flex_grow(1.0)
+                    .h(px(34.0))
+                    .px(px(6.0))
+                    .rounded(px(8.0))
                     .bg(if is_cur {
                         pal.surface
                     } else {
@@ -2490,7 +2506,7 @@ impl Render for InfoPanelView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.5))
+                    .text_size(px(13.5))
                     .font_weight(if is_cur {
                         FontWeight::SEMIBOLD
                     } else {
@@ -2502,7 +2518,7 @@ impl Render for InfoPanelView {
                         if is_cur {
                             s
                         } else {
-                            s.bg(pal.surface2).text_color(pal.text)
+                            s.bg(pal.hover_subtle).text_color(pal.text)
                         }
                     })
                     .on_click(move |_, _, cx| {
@@ -2524,7 +2540,7 @@ impl Render for InfoPanelView {
                             social_actions::load_todos_now(st_tab_todos.clone(), cx);
                         }
                     })
-                    .child(div().truncate().child(tab.label(lang))),
+                    .child(div().whitespace_nowrap().child(tab.label(lang))),
             );
         }
 
@@ -2538,33 +2554,33 @@ impl Render for InfoPanelView {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(6.0))
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if danger_border { pal.danger } else { pal.text })
+                                .text_color(if danger_border { pal.danger } else { pal.muted })
                                 .truncate()
                                 .child(title),
                         )
                         .when_some(count_opt, |el, cnt| {
                             el.child(
                                 div()
-                                    .h(px(16.0))
-                                    .min_w(px(18.0))
-                                    .px(px(5.0))
+                                    .h(px(20.0))
+                                    .min_w(px(22.0))
+                                    .px(px(6.5))
                                     .rounded_full()
                                     .bg(pal.surface2)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(10.0))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.muted)
                                     .child(cnt.to_string()),
@@ -2576,8 +2592,8 @@ impl Render for InfoPanelView {
             }
             div()
                 .w_full()
-                .p(px(10.0))
-                .rounded(px(10.0))
+                .p(px(14.0))
+                .rounded(px(12.0))
                 .bg(pal.surface)
                 .border_1()
                 .border_color(if danger_border {
@@ -2587,7 +2603,7 @@ impl Render for InfoPanelView {
                 })
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .child(hd)
         };
 
@@ -2599,12 +2615,12 @@ impl Render for InfoPanelView {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.body_scroll)
-            .px(px(12.0))
+            .px(px(20.0))
             .pt(px(2.0))
-            .pb(px(12.0))
+            .pb(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(10.0));
+            .gap(px(14.0));
 
         match active_tab {
             InfoInspectorTab::Overview => {
@@ -2633,14 +2649,10 @@ impl Render for InfoPanelView {
                 {
                     let mut triage_seg = div()
                         .w_full()
-                        .p(px(2.5))
-                        .rounded(px(8.0))
-                        .bg(pal.bg)
-                        .border_1()
-                        .border_color(pal.border)
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(2.5));
+                        .gap(px(6.0));
 
                     for (seg_id, state, vi_lbl, en_lbl) in [
                         (
@@ -2691,42 +2703,36 @@ impl Render for InfoPanelView {
                                     Some(pal.accent),
                                 ),
                                 WorkTriageState::None => (
-                                    gpui::transparent_black(),
-                                    gpui::transparent_black(),
-                                    pal.muted,
+                                    pal.surface2,
+                                    pal.border,
+                                    pal.text2,
                                     None,
                                 ),
                             }
                         } else {
-                            (
-                                gpui::transparent_black(),
-                                gpui::transparent_black(),
-                                pal.muted,
-                                None,
-                            )
+                            (pal.surface2, pal.border, pal.text2, None)
                         };
 
                         triage_seg = triage_seg.child(
                             div()
                                 .id(seg_id)
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(26.0))
-                                .px(px(4.0))
-                                .rounded(px(6.0))
+                                .flex_grow(1.0)
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
                                 .bg(seg_bg)
                                 .border_1()
                                 .border_color(seg_bd)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .gap(px(4.0))
+                                .gap(px(5.0))
                                 .cursor_pointer()
                                 .hover(move |s| {
                                     if is_on {
                                         s
                                     } else {
-                                        s.bg(pal.surface2).text_color(pal.text)
+                                        s.bg(pal.surface3).text_color(pal.text)
                                     }
                                 })
                                 .on_click(move |_, _, cx| {
@@ -2741,7 +2747,7 @@ impl Render for InfoPanelView {
                                 .when_some(dot_col, |el, col| {
                                     el.child(
                                         div()
-                                            .size(px(5.5))
+                                            .size(px(6.5))
                                             .rounded_full()
                                             .bg(col)
                                             .flex_shrink_0(),
@@ -2749,21 +2755,21 @@ impl Render for InfoPanelView {
                                 })
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .font_weight(if is_on {
                                             FontWeight::SEMIBOLD
                                         } else {
                                             FontWeight::MEDIUM
                                         })
                                         .text_color(seg_fg)
-                                        .truncate()
+                                        .whitespace_nowrap()
                                         .child(t(lang, vi_lbl, en_lbl)),
                                 ),
                         );
                     }
 
                     // Thư mục công việc
-                    let mut folder_chips = div().w_full().flex().flex_wrap().gap(px(5.0));
+                    let mut folder_chips = div().w_full().flex().flex_wrap().gap(px(6.0));
                     {
                         let is_none = active_folder_id.is_none();
                         let st_f = self.store.clone();
@@ -2771,9 +2777,9 @@ impl Render for InfoPanelView {
                         folder_chips = folder_chips.child(
                             div()
                                 .id("info-work-folder-none")
-                                .h(px(24.0))
-                                .px(px(8.0))
-                                .rounded(px(6.5))
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
                                 .bg(if is_none {
                                     pal.accent_soft
                                 } else {
@@ -2787,7 +2793,7 @@ impl Render for InfoPanelView {
                                 })
                                 .flex()
                                 .items_center()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .font_weight(if is_none {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -2827,9 +2833,9 @@ impl Render for InfoPanelView {
                         folder_chips = folder_chips.child(
                             div()
                                 .id(SharedString::from(format!("info-work-folder-{fi}")))
-                                .h(px(24.0))
-                                .px(px(8.0))
-                                .rounded(px(6.5))
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
                                 .bg(if is_sel {
                                     pal.accent_soft
                                 } else {
@@ -2843,7 +2849,7 @@ impl Render for InfoPanelView {
                                 })
                                 .flex()
                                 .items_center()
-                                .gap(px(5.0))
+                                .gap(px(6.0))
                                 .cursor_pointer()
                                 .hover(move |s| {
                                     if is_sel {
@@ -2863,14 +2869,14 @@ impl Render for InfoPanelView {
                                 })
                                 .child(
                                     div()
-                                        .size(px(6.5))
+                                        .size(px(7.5))
                                         .rounded_full()
                                         .bg(dot_col)
                                         .flex_shrink_0(),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .font_weight(if is_sel {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -2887,7 +2893,7 @@ impl Render for InfoPanelView {
                     }
 
                     // Hẹn nhắc lại (Snooze presets)
-                    let mut snooze_btns = div().w_full().flex().flex_wrap().gap(px(5.0));
+                    let mut snooze_btns = div().w_full().flex().flex_wrap().gap(px(6.0));
                     for (btn_id, vi_lbl, en_lbl, preset_kind) in [
                         ("info-work-snz-1h", "+1 giờ", "+1h", 0u8),
                         ("info-work-snz-eve", "17:00 nay", "Today 17:00", 1u8),
@@ -2898,16 +2904,16 @@ impl Render for InfoPanelView {
                         snooze_btns = snooze_btns.child(
                             div()
                                 .id(btn_id)
-                                .h(px(25.0))
-                                .px(px(8.0))
-                                .rounded(px(6.5))
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
                                 .flex()
                                 .items_center()
-                                .gap(px(4.0))
-                                .text_size(px(11.0))
+                                .gap(px(5.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text)
                                 .cursor_pointer()
@@ -2931,7 +2937,7 @@ impl Render for InfoPanelView {
                                         cx,
                                     );
                                 })
-                                .child(icon(IconKind::Clock, 11.0, pal.muted))
+                                .child(icon(IconKind::Clock, 13.0, pal.muted))
                                 .child(t(lang, vi_lbl, en_lbl)),
                         );
                     }
@@ -2941,15 +2947,15 @@ impl Render for InfoPanelView {
                         snooze_btns = snooze_btns.child(
                             div()
                                 .id("info-work-snz-clear")
-                                .h(px(25.0))
-                                .px(px(8.0))
-                                .rounded(px(6.5))
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
                                 .bg(pal.danger_soft)
                                 .border_1()
                                 .border_color(pal.danger_border)
                                 .flex()
                                 .items_center()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.danger)
                                 .cursor_pointer()
@@ -2980,11 +2986,11 @@ impl Render for InfoPanelView {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(5.0))
+                            .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.muted)
                                     .child(t(lang, "Thư mục công việc", "Work folder")),
                             )
@@ -2995,11 +3001,11 @@ impl Render for InfoPanelView {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(5.0))
+                            .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pal.muted)
                                     .child(t(lang, "Hẹn nhắc lại", "Snooze")),
                             )
@@ -3008,21 +3014,21 @@ impl Render for InfoPanelView {
                                 el.child(
                                     div()
                                         .w_full()
-                                        .px(px(8.0))
-                                        .py(px(6.0))
-                                        .rounded(px(7.5))
+                                        .px(px(10.0))
+                                        .py(px(8.0))
+                                        .rounded(px(8.0))
                                         .bg(pal.amber_soft)
                                         .border_1()
                                         .border_color(pal.amber_border)
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
-                                        .child(icon(IconKind::Clock, 12.5, pal.amber))
+                                        .gap(px(7.0))
+                                        .child(icon(IconKind::Clock, 14.0, pal.amber))
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(pal.amber)
                                                 .truncate()
@@ -3043,21 +3049,21 @@ impl Render for InfoPanelView {
                 {
                     let note_caption = if self.work_note_saved_flash {
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.accent_fg)
                             .child(t(lang, "Đã lưu", "Saved"))
                             .into_any_element()
                     } else if self.work_note_dirty {
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.amber)
                             .child(t(lang, "Chưa lưu", "Unsaved"))
                             .into_any_element()
                     } else {
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(12.5))
                             .text_color(pal.muted)
                             .child(t(lang, "Chỉ mình thấy", "Private"))
                             .into_any_element()
@@ -3075,9 +3081,9 @@ impl Render for InfoPanelView {
                     .child(
                         div()
                             .w_full()
-                            .min_h(px(84.0))
-                            .max_h(px(160.0))
-                            .rounded(px(8.0))
+                            .min_h(px(110.0))
+                            .max_h(px(192.0))
+                            .rounded(px(10.0))
                             .bg(pal.surface2)
                             .border_1()
                             .border_color(if note_dirty {
@@ -3085,16 +3091,16 @@ impl Render for InfoPanelView {
                             } else {
                                 pal.border
                             })
-                            .px(px(8.0))
-                            .py(px(6.0))
+                            .px(px(10.0))
+                            .py(px(8.0))
                             .overflow_hidden()
                             .child(
                                 Textarea::new(&self.work_note_input)
                                     .w_full()
-                                    .min_h(px(72.0))
-                                    .max_h(px(148.0))
-                                    .text_size(px(12.0))
-                                    .line_height(px(17.5))
+                                    .min_h(px(96.0))
+                                    .max_h(px(176.0))
+                                    .text_size(px(14.5))
+                                    .line_height(px(21.0))
                                     .appearance(false)
                                     .bordered(false),
                             ),
@@ -3105,26 +3111,26 @@ impl Render for InfoPanelView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(8.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.5))
-                                    .child(icon(IconKind::Lock, 11.0, pal.muted))
+                                    .gap(px(5.0))
+                                    .child(icon(IconKind::Lock, 12.5, pal.muted))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(px(12.5))
                                             .text_color(pal.muted)
-                                            .child(t(lang, "Mã hóa SQLCipher", "SQLCipher")),
+                                            .child(t(lang, "Mã hóa cục bộ", "Local encrypted")),
                                     ),
                             )
                             .child(
                                 div()
                                     .id("info-work-note-save")
-                                    .h(px(26.0))
-                                    .px(px(9.0))
-                                    .rounded(px(7.0))
+                                    .h(px(32.0))
+                                    .px(px(12.0))
+                                    .rounded(px(8.0))
                                     .bg(if note_dirty {
                                         pal.accent
                                     } else {
@@ -3139,7 +3145,7 @@ impl Render for InfoPanelView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(if note_dirty {
                                         pal.accent_ink
@@ -3171,10 +3177,10 @@ impl Render for InfoPanelView {
                     let st_hub = self.store.clone();
                     let hub_link = div()
                         .id("info-work-tasks-hub-link")
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .text_size(px(11.0))
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(7.0))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.accent_fg)
                         .cursor_pointer()
@@ -3195,19 +3201,21 @@ impl Render for InfoPanelView {
                         .w_full()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(8.0))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.work_task_input).w_full().small()),
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.work_task_input)
+                                    .w_full()
+                                    .h(px(36.0))
+                                    .text_size(px(14.0)),
+                            ),
                         )
                         .child(
                             div()
                                 .id("info-work-task-add-btn")
-                                .size(px(28.0))
+                                .size(px(36.0))
                                 .flex_shrink_0()
-                                .rounded(px(7.0))
+                                .rounded(px(8.0))
                                 .bg(pal.accent)
                                 .border_1()
                                 .border_color(pal.accent_border)
@@ -3226,11 +3234,11 @@ impl Render for InfoPanelView {
                                         this.submit_work_task(window, cx);
                                     });
                                 })
-                                .child(icon(IconKind::Plus, 13.5, pal.accent_ink)),
+                                .child(icon(IconKind::Plus, 15.5, pal.accent_ink)),
                         );
 
                     let mut tasks_card = make_card(
-                        t(lang, "Đầu việc", "Tasks").to_string(),
+                        t(lang, "Đầu việc gắn hội thoại", "Thread tasks").to_string(),
                         Some(thread_tasks.len()),
                         Some(hub_link),
                         false,
@@ -3241,7 +3249,7 @@ impl Render for InfoPanelView {
                     if thread_tasks.is_empty() {
                         tasks_card = tasks_card.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.5))
                                 .text_color(pal.muted)
                                 .child(t(
                                     lang,
@@ -3250,7 +3258,7 @@ impl Render for InfoPanelView {
                                 )),
                         );
                     } else {
-                        let mut list_box = div().w_full().flex().flex_col().gap(px(5.0));
+                        let mut list_box = div().w_full().flex().flex_col().gap(px(8.0));
                         for (ti, task) in thread_tasks.iter().enumerate() {
                             let done = task.done;
                             let task_id_toggle = task.id.clone();
@@ -3263,7 +3271,7 @@ impl Render for InfoPanelView {
                             let mut right_actions = div()
                                 .flex()
                                 .items_center()
-                                .gap(px(2.0))
+                                .gap(px(3.0))
                                 .flex_shrink_0();
 
                             if has_msg_target {
@@ -3278,8 +3286,8 @@ impl Render for InfoPanelView {
                                 right_actions = right_actions.child(
                                     div()
                                         .id(SharedString::from(format!("info-wtask-jump-{ti}")))
-                                        .size(px(22.0))
-                                        .rounded(px(5.5))
+                                        .size(px(28.0))
+                                        .rounded(px(7.0))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -3303,15 +3311,15 @@ impl Render for InfoPanelView {
                                                 cx,
                                             );
                                         })
-                                        .child(icon(IconKind::ArrowUpRight, 12.0, pal.accent_fg)),
+                                        .child(icon(IconKind::ArrowUpRight, 14.0, pal.accent_fg)),
                                 );
                             }
 
                             right_actions = right_actions.child(
                                 div()
                                     .id(SharedString::from(format!("info-wtask-del-{ti}")))
-                                    .size(px(22.0))
-                                    .rounded(px(5.5))
+                                    .size(px(28.0))
+                                    .rounded(px(7.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -3329,29 +3337,28 @@ impl Render for InfoPanelView {
                                             cx,
                                         );
                                     })
-                                    .child(icon(IconKind::Trash, 11.5, pal.muted)),
+                                    .child(icon(IconKind::Trash, 13.5, pal.muted)),
                             );
 
                             list_box = list_box.child(
                                 div()
                                     .id(SharedString::from(format!("info-wtask-row-{ti}")))
                                     .w_full()
-                                    .px(px(8.0))
-                                    .py(px(7.0))
-                                    .rounded(px(8.0))
+                                    .p(px(10.0))
+                                    .rounded(px(10.0))
                                     .bg(pal.surface2)
                                     .border_1()
                                     .border_color(pal.border)
                                     .flex()
                                     .items_start()
-                                    .gap(px(7.0))
+                                    .gap(px(10.0))
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("info-wtask-chk-{ti}")))
-                                            .size(px(16.0))
-                                            .mt(px(1.5))
+                                            .size(px(18.0))
+                                            .mt(px(2.0))
                                             .flex_shrink_0()
-                                            .rounded(px(4.5))
+                                            .rounded(px(5.0))
                                             .bg(if done { pal.accent } else { pal.surface })
                                             .border_1()
                                             .border_color(if done {
@@ -3379,7 +3386,7 @@ impl Render for InfoPanelView {
                                                 );
                                             })
                                             .when(done, |el| {
-                                                el.child(icon(IconKind::Check, 10.5, pal.accent_ink))
+                                                el.child(icon(IconKind::Check, 12.0, pal.accent_ink))
                                             }),
                                     )
                                     .child(
@@ -3388,11 +3395,12 @@ impl Render for InfoPanelView {
                                             .min_w_0()
                                             .flex()
                                             .flex_col()
-                                            .gap(px(3.5))
+                                            .gap(px(5.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(14.5))
                                                     .font_weight(FontWeight::MEDIUM)
+                                                    .line_height(px(20.5))
                                                     .text_color(if done {
                                                         pal.muted
                                                     } else {
@@ -3405,13 +3413,13 @@ impl Render for InfoPanelView {
                                                 el.child(
                                                     div()
                                                         .w_full()
-                                                        .px(px(6.0))
-                                                        .py(px(3.0))
-                                                        .rounded(px(5.0))
+                                                        .px(px(8.0))
+                                                        .py(px(4.0))
+                                                        .rounded(px(6.0))
                                                         .bg(pal.surface)
                                                         .border_1()
                                                         .border_color(pal.line_soft)
-                                                        .text_size(px(10.5))
+                                                        .text_size(px(13.0))
                                                         .text_color(pal.muted)
                                                         .truncate()
                                                         .child(preview_txt),
@@ -3429,7 +3437,7 @@ impl Render for InfoPanelView {
                 // 4) TIN ĐÃ ĐÁNH DẤU CỤC BỘ (LOCAL BOOKMARKS CARD)
                 {
                     let mut bm_card = make_card(
-                        t(lang, "Tin đã đánh dấu", "Bookmarks").to_string(),
+                        t(lang, "Tin đã đánh dấu cục bộ", "Local bookmarks").to_string(),
                         Some(thread_bookmarks.len()),
                         None,
                         false,
@@ -3439,7 +3447,8 @@ impl Render for InfoPanelView {
                     if thread_bookmarks.is_empty() {
                         bm_card = bm_card.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.5))
+                                .line_height(px(19.5))
                                 .text_color(pal.muted)
                                 .child(t(
                                     lang,
@@ -3448,7 +3457,7 @@ impl Render for InfoPanelView {
                                 )),
                         );
                     } else {
-                        let mut bm_list = div().w_full().flex().flex_col().gap(px(5.0));
+                        let mut bm_list = div().w_full().flex().flex_col().gap(px(8.0));
                         for (bi, bm) in thread_bookmarks.iter().enumerate() {
                             let sender_lbl = if bm.sender_name.trim().is_empty() {
                                 t(lang, "Tin nhắn đã lưu", "Bookmarked message").to_string()
@@ -3483,15 +3492,14 @@ impl Render for InfoPanelView {
                                 div()
                                     .id(SharedString::from(format!("info-wbm-row-{bi}")))
                                     .w_full()
-                                    .px(px(8.0))
-                                    .py(px(7.0))
-                                    .rounded(px(8.0))
+                                    .p(px(10.0))
+                                    .rounded(px(10.0))
                                     .bg(pal.surface2)
                                     .border_1()
                                     .border_color(pal.border)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(3.5))
+                                    .gap(px(6.0))
                                     .cursor_pointer()
                                     .hover(move |s| {
                                         s.bg(pal.surface3).border_color(pal.border_strong)
@@ -3519,15 +3527,15 @@ impl Render for InfoPanelView {
                                                     .min_w_0()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(5.0))
+                                                    .gap(px(6.0))
                                                     .child(icon(
                                                         IconKind::BookmarkFilled,
-                                                        11.0,
+                                                        12.5,
                                                         pal.accent_fg,
                                                     ))
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.5))
+                                                            .text_size(px(12.5))
                                                             .font_weight(FontWeight::SEMIBOLD)
                                                             .text_color(pal.text)
                                                             .truncate()
@@ -3536,8 +3544,8 @@ impl Render for InfoPanelView {
                                                     .when(!time_lbl.is_empty(), |el| {
                                                         el.child(
                                                             div()
-                                                                .text_size(px(10.0))
-                                                                .text_color(pal.faint)
+                                                                .text_size(px(12.5))
+                                                                .text_color(pal.muted)
                                                                 .flex_shrink_0()
                                                                 .child(time_lbl),
                                                         )
@@ -3547,15 +3555,15 @@ impl Render for InfoPanelView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(2.0))
+                                                    .gap(px(3.0))
                                                     .flex_shrink_0()
                                                     .child(
                                                         div()
                                                             .id(SharedString::from(format!(
                                                                 "info-wbm-jump-{bi}"
                                                             )))
-                                                            .size(px(21.0))
-                                                            .rounded(px(5.0))
+                                                            .size(px(26.0))
+                                                            .rounded(px(6.5))
                                                             .flex()
                                                             .items_center()
                                                             .justify_center()
@@ -3581,7 +3589,7 @@ impl Render for InfoPanelView {
                                                             })
                                                             .child(icon(
                                                                 IconKind::ArrowUpRight,
-                                                                11.5,
+                                                                13.5,
                                                                 pal.accent_fg,
                                                             )),
                                                     )
@@ -3590,8 +3598,8 @@ impl Render for InfoPanelView {
                                                             .id(SharedString::from(format!(
                                                                 "info-wbm-del-{bi}"
                                                             )))
-                                                            .size(px(21.0))
-                                                            .rounded(px(5.0))
+                                                            .size(px(26.0))
+                                                            .rounded(px(6.5))
                                                             .flex()
                                                             .items_center()
                                                             .justify_center()
@@ -3615,7 +3623,7 @@ impl Render for InfoPanelView {
                                                             })
                                                             .child(icon(
                                                                 IconKind::Close,
-                                                                11.5,
+                                                                13.5,
                                                                 pal.muted,
                                                             )),
                                                     ),
@@ -3624,7 +3632,8 @@ impl Render for InfoPanelView {
                                     .child(
                                         div()
                                             .w_full()
-                                            .text_size(px(11.5))
+                                            .text_size(px(14.0))
+                                            .line_height(px(20.0))
                                             .text_color(pal.text2)
                                             .truncate()
                                             .child(preview_lbl),
@@ -3644,10 +3653,10 @@ impl Render for InfoPanelView {
                     let ph_right = (photos_total > 0).then(|| {
                         div()
                             .id("info-see-all-ph")
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(6.0))
-                            .text_size(px(11.0))
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(7.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.accent_fg)
                             .cursor_pointer()
@@ -3671,7 +3680,7 @@ impl Render for InfoPanelView {
                     if photos_total == 0 {
                         sec_media = sec_media.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.5))
                                 .text_color(pal.muted)
                                 .child(t(
                                     lang,
@@ -3692,10 +3701,10 @@ impl Render for InfoPanelView {
                     let fi_right = (files_total > 0).then(|| {
                         div()
                             .id("info-see-all-fi")
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(6.0))
-                            .text_size(px(11.0))
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(7.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.accent_fg)
                             .cursor_pointer()
@@ -3719,7 +3728,7 @@ impl Render for InfoPanelView {
                     if files_total == 0 {
                         sec_files = sec_files.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.5))
                                 .text_color(pal.muted)
                                 .child(t(
                                     lang,
@@ -3748,10 +3757,10 @@ impl Render for InfoPanelView {
                     let lk_right = (!all_links.is_empty()).then(|| {
                         div()
                             .id("info-see-all-lk")
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(6.0))
-                            .text_size(px(11.0))
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(7.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.accent_fg)
                             .cursor_pointer()
@@ -3775,7 +3784,7 @@ impl Render for InfoPanelView {
                     if all_links.is_empty() {
                         sec_links = sec_links.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.5))
                                 .text_color(pal.muted)
                                 .child(t(
                                     lang,
@@ -3815,7 +3824,7 @@ impl Render for InfoPanelView {
                             .items_center()
                             .justify_center()
                             .gap(px(4.5))
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .cursor_pointer()
@@ -3885,7 +3894,7 @@ impl Render for InfoPanelView {
                     if pinned.is_empty() {
                         pin_sec = pin_sec.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(t(lang, "Chưa có tin nhắn ghim", "No pinned messages")),
                         );
@@ -3979,7 +3988,7 @@ impl Render for InfoPanelView {
                                             .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(13.5))
                                                     .text_color(pal.text)
                                                     .truncate()
                                                     .child(pin_it.title.clone()),
@@ -3987,7 +3996,7 @@ impl Render for InfoPanelView {
                                             .when(!pin_it.sender.is_empty(), |el| {
                                                 el.child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(px(12.5))
                                                         .text_color(pal.muted)
                                                         .truncate()
                                                         .child(pin_it.sender.clone()),
@@ -4096,7 +4105,7 @@ impl Render for InfoPanelView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(10.5))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .cursor_pointer()
@@ -4122,7 +4131,7 @@ impl Render for InfoPanelView {
                     if polls.is_empty() {
                         poll_sec = poll_sec.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(t(
                                     lang,
@@ -4200,7 +4209,7 @@ impl Render for InfoPanelView {
                                             .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(13.5))
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(pal.text)
                                                     .truncate()
@@ -4211,7 +4220,7 @@ impl Render for InfoPanelView {
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(6.0))
-                                                    .text_size(px(10.5))
+                                                    .text_size(px(12.5))
                                                     .text_color(pal.muted)
                                                     .child(format!(
                                                         "{votes} {}",
@@ -4247,7 +4256,7 @@ impl Render for InfoPanelView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(10.5))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.text)
                         .cursor_pointer()
@@ -4272,7 +4281,7 @@ impl Render for InfoPanelView {
                     if reminders.is_empty() {
                         rem_sec = rem_sec.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(t(lang, "Chưa có nhắc hẹn", "No reminders yet")),
                         );
@@ -4352,14 +4361,14 @@ impl Render for InfoPanelView {
                                             .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(13.5))
                                                     .text_color(pal.text)
                                                     .truncate()
                                                     .child(r.title.clone()),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(px(12.5))
                                                     .text_color(pal.muted)
                                                     .child(fmt_time(r.ts)),
                                             ),
@@ -4434,7 +4443,7 @@ impl Render for InfoPanelView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(10.5))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pal.text)
                                 .cursor_pointer()
@@ -4460,14 +4469,14 @@ impl Render for InfoPanelView {
                     if todo_loading && todos.is_empty() {
                         todo_sec = todo_sec.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(t(lang, "Đang tải công việc…", "Loading tasks…")),
                         );
                     } else if todos.is_empty() {
                         todo_sec = todo_sec.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(t(lang, "Chưa có công việc nào", "No tasks yet")),
                         );
@@ -4506,7 +4515,7 @@ impl Render for InfoPanelView {
                                         div()
                                             .flex_1()
                                             .min_w(px(0.0))
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.5))
                                             .text_color(if done { pal.muted } else { pal.text })
                                             .when(done, |el| el.line_through())
                                             .truncate()
@@ -4552,7 +4561,7 @@ impl Render for InfoPanelView {
                         .px(px(6.0))
                         .py(px(2.0))
                         .rounded(px(6.0))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.accent_fg)
                         .cursor_pointer()
@@ -4625,7 +4634,7 @@ impl Render for InfoPanelView {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(pal.text)
                                             .truncate()
@@ -4640,7 +4649,7 @@ impl Render for InfoPanelView {
                                                 .bg(pal.surface2)
                                                 .border_1()
                                                 .border_color(pal.border)
-                                                .text_size(px(10.0))
+                                                .text_size(px(12.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(pal.muted)
                                                 .flex_shrink_0()
@@ -4683,7 +4692,7 @@ impl Render for InfoPanelView {
                                         .child(icon(IconKind::Users, 14.0, pal.muted))
                                         .child(
                                             div()
-                                                .text_size(px(12.0))
+                                                .text_size(px(13.5))
                                                 .text_color(pal.text)
                                                 .child(format!(
                                                     "{group_total} {}",
@@ -4709,7 +4718,7 @@ impl Render for InfoPanelView {
                             .items_center()
                             .justify_center()
                             .gap(px(6.0))
-                            .text_size(px(12.0))
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(pal.text)
                             .cursor_pointer()
@@ -4826,7 +4835,7 @@ impl Render for InfoPanelView {
                                     div()
                                         .flex_1()
                                         .min_w(px(0.0))
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(pal.accent_fg)
                                         .truncate()
                                         .child(cur_link),
@@ -4865,14 +4874,14 @@ impl Render for InfoPanelView {
                                 .bg(pal.surface2)
                                 .border_1()
                                 .border_color(pal.border)
-                                .text_size(px(12.0))
+                                .text_size(px(13.5))
                                 .text_color(pal.text2)
                                 .child(bio_txt),
                         );
                     } else {
                         contact_card = contact_card.child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(pal.muted)
                                 .child(if is_oa {
                                     t(
@@ -4920,7 +4929,7 @@ impl Render for InfoPanelView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(5.0))
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text)
                                         .cursor_pointer()
@@ -4950,7 +4959,7 @@ impl Render for InfoPanelView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(5.0))
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text)
                                         .cursor_pointer()
@@ -4988,7 +4997,7 @@ impl Render for InfoPanelView {
                         .bg(pal.surface2)
                         .border_1()
                         .border_color(pal.border)
-                        .text_size(px(10.0))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.muted)
                         .child(role_badge_text.unwrap_or_else(|| t(lang, "Thành viên", "Member")))
@@ -5035,7 +5044,7 @@ impl Render for InfoPanelView {
                                             .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(13.5))
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(pal.text)
                                                     .child(t(
@@ -5046,7 +5055,7 @@ impl Render for InfoPanelView {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(px(12.5))
                                                     .text_color(pal.muted)
                                                     .child(if is_admin {
                                                         t(
@@ -5098,7 +5107,7 @@ impl Render for InfoPanelView {
                                     .child(icon(IconKind::Users, 14.5, pal.muted))
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(pal.text)
                                             .child(t(
@@ -5157,7 +5166,7 @@ impl Render for InfoPanelView {
                                                 .flex_col()
                                                 .child(
                                                     div()
-                                                        .text_size(px(12.0))
+                                                        .text_size(px(13.5))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(pal.text)
                                                         .child(t(
@@ -5168,7 +5177,7 @@ impl Render for InfoPanelView {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(px(12.5))
                                                         .text_color(pal.muted)
                                                         .child(ttl_label(cur_ttl, lang)),
                                                 ),
@@ -5206,7 +5215,7 @@ impl Render for InfoPanelView {
                                         .bg(if on { pal.accent_soft } else { pal.surface2 })
                                         .border_1()
                                         .border_color(if on { pal.accent } else { pal.border })
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(if on { pal.accent_fg } else { pal.text2 })
                                         .cursor_pointer()
                                         .on_click(move |_, _, cx| {
@@ -5296,7 +5305,7 @@ impl Render for InfoPanelView {
                                             .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(px(13.5))
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(pal.text)
                                                     .child(t(
@@ -5307,7 +5316,7 @@ impl Render for InfoPanelView {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(px(12.5))
                                                     .text_color(pal.muted)
                                                     .child(if hid {
                                                         t(
@@ -5351,7 +5360,7 @@ impl Render for InfoPanelView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(pal.text)
                                 .cursor_pointer()
@@ -5417,7 +5426,7 @@ impl Render for InfoPanelView {
                             .child(icon(kind, 14.0, pal.danger))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(pal.danger)
                                     .child(lbl),
@@ -5561,16 +5570,16 @@ impl Render for InfoPanelView {
         let live_vw = logical(window.viewport_size().width);
         let is_overlay = live_vw > 100.0 && live_vw < 1160.0;
         let info_w = if is_overlay {
-            (live_vw - 36.0).clamp(280.0, 320.0)
+            (live_vw - 36.0).clamp(296.0, 336.0)
         } else {
-            320.0
+            336.0
         };
         div()
             .id("info-panel")
             .w(px(info_w))
             .h_full()
             .flex_shrink_0()
-            .bg(pal.surface)
+            .bg(pal.bg)
             .when(is_overlay, |el| {
                 el.border_l_1().border_color(pal.pane_border)
             })

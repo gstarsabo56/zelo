@@ -7,10 +7,9 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, ElementId, Entity, FontWeight, MouseButton, Render, ScrollHandle,
-    SharedString, Subscription, Window, div, point,
+    AnyElement, Context, ElementId, Entity, Focusable, FontWeight, MouseButton, Render,
+    ScrollHandle, SharedString, Subscription, Window, div, point,
 };
-use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 
@@ -18,11 +17,10 @@ use crate::api;
 use crate::app::{AppStore, work_actions};
 use crate::i18n::{Lang, t};
 use crate::ui::common::{
-    avatar_squircle, fmt_time, is_placeholder_text, render_group_avatar_squircle,
-    should_notify_gated, vertical_scrollbar_auto,
+    fmt_time, is_placeholder_text, should_notify_gated, vertical_scrollbar_auto,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::theme::{self, Palette, hexa};
+use crate::ui::theme::{self, Palette};
 use crate::ui::zoom::px;
 
 pub struct SplitChatPaneView {
@@ -30,6 +28,7 @@ pub struct SplitChatPaneView {
     scroll_handle: ScrollHandle,
     last_rev: u64,
     last_tid: Option<String>,
+    last_lang: Lang,
     input: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
@@ -39,7 +38,7 @@ impl SplitChatPaneView {
         let lang = store.read(cx).lang();
         let placeholder = t(
             lang,
-            "Trả lời nhanh vào khung phụ...",
+            "Nhắn nhanh vào khung song song...",
             "Quick reply in split view...",
         );
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
@@ -60,6 +59,9 @@ impl SplitChatPaneView {
                 }
             },
         ));
+        subs.push(cx.observe(&input, |_, _, cx| {
+            cx.notify();
+        }));
 
         let mut was_open = store.read(cx).split_thread_id.is_some();
         subs.push(cx.observe(&store, move |_, st, cx| {
@@ -74,6 +76,7 @@ impl SplitChatPaneView {
             scroll_handle: ScrollHandle::new(),
             last_rev: u64::MAX,
             last_tid: None,
+            last_lang: lang,
             input,
             _subs: subs,
         }
@@ -172,14 +175,19 @@ fn render_split_message_row(
     pal: Palette,
     lang: Lang,
 ) -> AnyElement {
-    let sender_name = if m.mine {
-        my_name.to_string()
+    let display_sender = if m.mine {
+        t(lang, "Bạn", "You").to_string()
     } else if !m.sender.trim().is_empty() {
         m.sender.trim().to_string()
     } else if !is_group && !thread_name.trim().is_empty() {
         thread_name.to_string()
     } else {
         t(lang, "Thành viên", "Member").to_string()
+    };
+    let quote_sender = if m.mine {
+        my_name.to_string()
+    } else {
+        display_sender.clone()
     };
 
     let time_str = fmt_time(m.ts);
@@ -190,19 +198,16 @@ fn render_split_message_row(
         body_text.clone()
     };
 
-    let mine_bg = hexa(pal.accent_rgb, if pal.is_dark { 0.08 } else { 0.05 });
-    let mine_border = hexa(pal.accent_rgb, if pal.is_dark { 0.16 } else { 0.12 });
-
     let st_task = store.clone();
     let tid_task = tid.to_string();
     let tname_task = thread_name.to_string();
     let msg_id_task = m.id.clone();
     let msg_ts = m.ts;
     let preview_task = quote_body.clone();
-    let title_task = split_task_title(&quote_body, &sender_name, lang);
+    let title_task = split_task_title(&quote_body, &quote_sender, lang);
 
     let st_quote = store.clone();
-    let sender_quote = sender_name.clone();
+    let sender_quote = quote_sender;
     let body_quote = quote_body;
 
     let mut header_left = div()
@@ -210,87 +215,78 @@ fn render_split_message_row(
         .min_w(px(0.0))
         .flex()
         .items_center()
-        .flex_wrap()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             div()
-                .text_size(px(12.5))
+                .text_size(px(13.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if m.mine { pal.accent_fg } else { pal.text })
                 .truncate()
-                .child(sender_name),
+                .child(display_sender),
         );
-
-    if m.mine {
-        header_left = header_left.child(
-            div()
-                .px(px(5.0))
-                .py(px(0.5))
-                .rounded(px(4.0))
-                .bg(pal.accent_soft)
-                .text_size(px(10.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(pal.accent_fg)
-                .child(t(lang, "Bạn", "You")),
-        );
-    }
-
-    if !time_str.is_empty() {
-        header_left = header_left.child(
-            div()
-                .text_size(px(10.5))
-                .text_color(pal.muted)
-                .child(time_str),
-        );
-    }
 
     if m.pending {
         header_left = header_left.child(
             div()
-                .text_size(px(10.0))
+                .text_size(px(12.0))
                 .text_color(pal.faint)
+                .flex_shrink_0()
                 .child(t(lang, "Đang gửi...", "Sending...")),
         );
     } else if m.failed {
         header_left = header_left.child(
             div()
-                .px(px(5.0))
-                .py(px(0.5))
-                .rounded(px(4.0))
+                .px(px(6.0))
+                .py(px(1.5))
+                .rounded(px(5.0))
                 .bg(pal.danger_soft)
-                .text_size(px(10.0))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.danger)
+                .flex_shrink_0()
                 .child(t(lang, "Lỗi gửi", "Failed")),
         );
     }
 
+    let header_time = (!time_str.is_empty()).then(|| {
+        div()
+            .text_size(px(12.5))
+            .text_color(pal.muted)
+            .flex_shrink_0()
+            .child(time_str)
+    });
+
     let micro_actions = if !is_recalled {
         Some(
             div()
+                .w_full()
+                .pt(px(4.0))
                 .flex()
                 .items_center()
-                .gap(px(4.0))
-                .flex_shrink_0()
+                .gap(px(8.0))
                 .child(
                     div()
                         .id(ElementId::Name(SharedString::from(format!(
                             "split-task-{idx}"
                         ))))
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .rounded(px(5.0))
-                        .bg(pal.surface2)
+                        .h(px(26.0))
+                        .px(px(9.0))
+                        .rounded(px(7.0))
+                        .bg(pal.surface)
                         .border_1()
                         .border_color(pal.border)
                         .flex()
                         .items_center()
-                        .gap(px(3.0))
-                        .text_size(px(10.5))
+                        .gap(px(4.5))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.muted)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.accent_soft).text_color(pal.accent_fg))
+                        .hover(move |s| {
+                            s.bg(pal.accent_soft)
+                                .border_color(pal.accent_border)
+                                .text_color(pal.accent_fg)
+                        })
                         .tooltip(move |window, cx| {
                             Tooltip::new(t(
                                 lang,
@@ -319,7 +315,7 @@ fn render_split_message_row(
                                 cx.notify();
                             });
                         })
-                        .child(icon(IconKind::CheckSquare, 11.0, pal.accent_fg))
+                        .child(icon(IconKind::CheckSquare, 12.5, pal.accent_fg))
                         .child(t(lang, "+ Việc", "+ Task")),
                 )
                 .child(
@@ -327,20 +323,24 @@ fn render_split_message_row(
                         .id(ElementId::Name(SharedString::from(format!(
                             "split-quote-{idx}"
                         ))))
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .rounded(px(5.0))
-                        .bg(pal.surface2)
+                        .h(px(26.0))
+                        .px(px(9.0))
+                        .rounded(px(7.0))
+                        .bg(pal.surface)
                         .border_1()
                         .border_color(pal.border)
                         .flex()
                         .items_center()
-                        .gap(px(3.0))
-                        .text_size(px(10.5))
+                        .gap(px(4.5))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.muted)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(pal.surface3).text_color(pal.text))
+                        .hover(move |s| {
+                            s.bg(pal.surface3)
+                                .border_color(pal.border_strong)
+                                .text_color(pal.text)
+                        })
                         .tooltip(move |window, cx| {
                             Tooltip::new(t(
                                 lang,
@@ -359,7 +359,7 @@ fn render_split_message_row(
                                 cx,
                             );
                         })
-                        .child(icon(IconKind::Reply, 11.0, pal.muted))
+                        .child(icon(IconKind::Reply, 12.5, pal.muted))
                         .child(t(lang, "Trích dẫn", "Quote")),
                 ),
         )
@@ -372,7 +372,7 @@ fn render_split_message_row(
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(3.0));
+        .gap(px(6.0));
 
     if let Some(tag) = media_tag {
         body_col = body_col.child(
@@ -380,13 +380,13 @@ fn render_split_message_row(
                 .flex()
                 .child(
                     div()
-                        .px(px(6.0))
-                        .py(px(1.5))
-                        .rounded(px(5.0))
-                        .bg(pal.surface2)
+                        .px(px(8.0))
+                        .py(px(2.5))
+                        .rounded(px(6.0))
+                        .bg(pal.surface)
                         .border_1()
                         .border_color(pal.border)
-                        .text_size(px(11.0))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.muted)
                         .child(tag),
@@ -398,8 +398,8 @@ fn render_split_message_row(
         div()
             .w_full()
             .min_w(px(0.0))
-            .text_size(px(13.0))
-            .line_height(px(18.5))
+            .text_size(px(15.0))
+            .line_height(px(22.5))
             .text_color(if is_recalled { pal.muted } else { pal.text })
             .when(is_recalled, |el| el.italic())
             .child(body_text),
@@ -408,19 +408,27 @@ fn render_split_message_row(
     div()
         .id(ElementId::Name(SharedString::from(format!("split-row-{idx}"))))
         .w_full()
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(9.0))
+        .p(px(14.0))
+        .rounded(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .when(m.pending, |el| el.opacity(0.76))
         .when(m.mine, |el| {
-            el.bg(mine_bg)
+            el.bg(pal.mine)
                 .border_1()
-                .border_color(if m.failed { pal.danger_border } else { mine_border })
+                .border_color(if m.failed {
+                    pal.danger_border
+                } else {
+                    pal.mine_border
+                })
         })
-        .when(!m.mine, |el| el.hover(move |s| s.bg(pal.hover_subtle)))
+        .when(!m.mine, |el| {
+            el.bg(pal.surface2)
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .hover(move |s| s.border_color(pal.border))
+        })
         .child(
             div()
                 .w_full()
@@ -429,9 +437,10 @@ fn render_split_message_row(
                 .justify_between()
                 .gap(px(8.0))
                 .child(header_left)
-                .when_some(micro_actions, |el, acts| el.child(acts)),
+                .when_some(header_time, |el, t_el| el.child(t_el)),
         )
         .child(body_col)
+        .when_some(micro_actions, |el, acts| el.child(acts))
         .into_any_element()
 }
 
@@ -458,6 +467,17 @@ impl Render for SplitChatPaneView {
                 my_name,
             )
         };
+
+        if self.last_lang != lang {
+            self.last_lang = lang;
+            let ph = t(
+                lang,
+                "Nhắn nhanh vào khung song song...",
+                "Quick reply in split view...",
+            );
+            self.input
+                .update(cx, |inp, cx| inp.set_placeholder(ph, window, cx));
+        }
 
         let Some(tid) = split_tid else {
             self.last_tid = None;
@@ -491,115 +511,76 @@ impl Render for SplitChatPaneView {
                 }
             })
             .unwrap_or_else(|| tid.clone());
-        let avatar_url = split_thread
-            .as_ref()
-            .map(|th| th.avatar.clone())
-            .unwrap_or_default();
         let is_group = split_thread.as_ref().is_some_and(|th| th.group);
-        let is_online = split_thread
-            .as_ref()
-            .is_some_and(|th| !th.group && !th.oa && matches!(th.presence.as_str(), "online" | "1"));
-        let member_avatars = split_thread
-            .as_ref()
-            .map(|th| th.member_avatars.clone())
-            .unwrap_or_default();
-        let member_count = split_thread.as_ref().map(|th| th.member).unwrap_or(0);
-
-        let header_avatar = if is_group {
-            render_group_avatar_squircle(
-                &self.store,
-                &avatar_url,
-                &thread_name,
-                &member_avatars,
-                member_count,
-                30.0,
-                8.0,
-                pal.bg2,
-                pal,
-                cx,
-            )
-        } else {
-            avatar_squircle(
-                &self.store,
-                &avatar_url,
-                &thread_name,
-                30.0,
-                8.0,
-                is_online,
-                pal,
-                cx,
-            )
-        };
 
         let st_swap = self.store.clone();
         let st_close = self.store.clone();
         let close_tip: &'static str = if cfg!(target_os = "macos") {
-            t(lang, "Đóng khung phụ (Cmd+\\)", "Close split view (Cmd+\\)")
+            t(lang, "Đóng khung song song (Cmd+\\)", "Close split view (Cmd+\\)")
         } else {
-            t(lang, "Đóng khung phụ (Ctrl+\\)", "Close split view (Ctrl+\\)")
+            t(lang, "Đóng khung song song (Ctrl+\\)", "Close split view (Ctrl+\\)")
         };
 
         let header = div()
             .id("split-pane-header")
-            .h(px(52.0))
+            .h(px(68.0))
             .w_full()
             .flex_shrink_0()
-            .px(px(14.0))
-            .bg(pal.bg2)
+            .px(px(20.0))
+            .bg(pal.surface)
             .border_b_1()
             .border_color(pal.border)
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
-                    .items_center()
-                    .gap(px(9.0))
-                    .child(header_avatar)
+                    .flex_col()
+                    .gap(px(2.0))
                     .child(
                         div()
                             .min_w(px(0.0))
                             .truncate()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(16.5))
+                            .font_weight(FontWeight::BOLD)
                             .text_color(pal.text)
                             .child(thread_name.clone()),
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded(px(5.0))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(12.5))
                             .text_color(pal.muted)
-                            .child(t(lang, "Khung phụ", "Split")),
+                            .child(t(lang, "Khung song song", "Split view")),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(8.0))
                     .flex_shrink_0()
                     .child(
                         div()
                             .id("split-hdr-swap")
-                            .size(px(30.0))
-                            .rounded(px(8.0))
+                            .h(px(32.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
                             .flex()
                             .items_center()
                             .justify_center()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text2)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface2))
+                            .hover(move |s| s.bg(pal.surface3).text_color(pal.text))
+                            .active(|s| s.opacity(0.8))
                             .tooltip(move |window, cx| {
                                 Tooltip::new(t(
                                     lang,
@@ -613,25 +594,33 @@ impl Render for SplitChatPaneView {
                                 cx.stop_propagation();
                                 work_actions::swap_split_and_primary(st_swap.clone(), cx);
                             })
-                            .child(icon(IconKind::SwapHoriz, 15.5, pal.muted)),
+                            .child(t(lang, "Hoán đổi", "Swap")),
                     )
                     .child(
                         div()
                             .id("split-hdr-close")
-                            .size(px(30.0))
-                            .rounded(px(8.0))
+                            .h(px(32.0))
+                            .px(px(12.0))
+                            .rounded(px(9.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
                             .flex()
                             .items_center()
                             .justify_center()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text2)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface2))
+                            .hover(move |s| s.bg(pal.surface3).text_color(pal.text))
+                            .active(|s| s.opacity(0.8))
                             .tooltip(move |window, cx| Tooltip::new(close_tip).build(window, cx))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 work_actions::close_split_thread(st_close.clone(), cx);
                             })
-                            .child(icon(IconKind::Close, 15.0, pal.muted)),
+                            .child(t(lang, "Đóng", "Close")),
                     ),
             );
 
@@ -640,11 +629,10 @@ impl Render for SplitChatPaneView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle)
-            .px(px(14.0))
-            .py(px(12.0))
+            .p(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(6.0));
+            .gap(px(14.0));
 
         if split_loading && split_msgs.is_empty() {
             feed_list = feed_list.child(
@@ -654,7 +642,7 @@ impl Render for SplitChatPaneView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(12.5))
+                    .text_size(px(14.5))
                     .text_color(pal.muted)
                     .child(t(lang, "Đang tải tin nhắn...", "Loading messages...")),
             );
@@ -666,7 +654,7 @@ impl Render for SplitChatPaneView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(12.5))
+                    .text_size(px(14.5))
                     .text_color(pal.muted)
                     .child(t(lang, "Chưa có tin nhắn", "No messages yet")),
             );
@@ -699,50 +687,78 @@ impl Render for SplitChatPaneView {
                 pal,
             ));
 
+        let can_send = !self.input.read(cx).value().trim().is_empty();
         let quick_reply = div()
             .id("split-pane-composer")
             .w_full()
             .flex_shrink_0()
-            .p(px(10.0))
+            .p(px(16.0))
             .border_t_1()
             .border_color(pal.border)
-            .bg(pal.surface2)
-            .flex()
-            .items_center()
-            .gap(px(8.0))
+            .bg(pal.surface)
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(9.0))
-                    .bg(pal.surface)
+                    .id("split-pane-input-shell")
+                    .w_full()
+                    .h(px(44.0))
+                    .rounded(px(12.0))
+                    .bg(pal.surface2)
                     .border_1()
                     .border_color(pal.border)
-                    .child(Input::new(&self.input).small().appearance(false)),
-            )
-            .child(
-                div()
-                    .id("split-pane-send")
-                    .size(px(32.0))
-                    .rounded(px(8.0))
-                    .bg(pal.accent)
-                    .hover(move |s| s.bg(pal.accent2))
+                    .pl(px(14.0))
+                    .pr(px(6.0))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(t(lang, "Gửi tin nhắn", "Send message")).build(window, cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.send_current_input(window, cx);
-                    }))
-                    .child(icon(IconKind::Send, 14.5, pal.accent_ink)),
+                    .gap(px(10.0))
+                    .cursor_text()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            let fh = this.input.focus_handle(cx);
+                            window.focus(&fh, cx);
+                        }),
+                    )
+                    .child(
+                        div().flex_1().min_w(px(0.0)).child(
+                            Input::new(&self.input)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .bg(gpui::transparent_black())
+                                .px(px(0.0))
+                                .text_size(px(14.5)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id("split-pane-send")
+                            .h(px(34.0))
+                            .px(px(14.0))
+                            .rounded(px(9.0))
+                            .bg(if can_send { pal.accent } else { pal.surface3 })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if can_send { pal.accent_ink } else { pal.muted })
+                            .when(can_send, |d| {
+                                d.cursor_pointer()
+                                    .hover(move |s| s.bg(pal.accent2))
+                                    .active(|s| s.opacity(0.82))
+                            })
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(t(lang, "Gửi tin nhắn", "Send message"))
+                                    .build(window, cx)
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.send_current_input(window, cx);
+                            }))
+                            .child(t(lang, "Gửi", "Send")),
+                    ),
             );
 
         div()

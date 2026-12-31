@@ -19,9 +19,9 @@ use gpui::prelude::*;
 use crate::ui::zoom::{logical, px};
 use gpui::{
     AnimationExt as _, AnyElement, App, AsyncApp, Context, ElementId, Entity, ExternalPaths,
-    FollowMode, FontWeight, ImageSource, ListAlignment, ListOffset, ListScrollEvent, ListState,
-    MouseButton, ObjectFit, Render, ScrollHandle, SharedString, Subscription, Window, canvas,
-    div, img, list,
+    FollowMode, FontWeight, ListAlignment, ListOffset, ListScrollEvent, ListState,
+    MouseButton, Render, ScrollHandle, SharedString, Subscription, Window, canvas,
+    div, list,
 };
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -31,14 +31,14 @@ use gpui_component::tooltip::Tooltip;
 use crate::api;
 use crate::app::{
     AppEvent, AppStore, ConnectionState, MsgPreviewModalState, SideCtxMenu, SideCtxTarget,
-    call_actions, chat_actions, media_actions, media_cache, social_actions, work_actions,
+    call_actions, chat_actions, media_actions, social_actions, work_actions,
 };
 use zalo_app::work::{WorkTriageState, compute_snooze_targets, effective_triage, is_snoozed_active};
 use crate::i18n::{Lang, t};
 use crate::ui::bubbles::active_upload;
 use crate::ui::common::{
-    avatar_squircle, fmt_rel_time, fmt_time, icon_btn, now_ms, presence_text, render_avatar,
-    render_group_avatar, render_group_avatar_squircle, render_inline_preview_text,
+    fmt_rel_time, fmt_time, icon_btn, now_ms, presence_text, render_avatar,
+    render_group_avatar, render_inline_preview_text,
     render_picker_sticker_img, vertical_scrollbar,
 };
 use crate::ui::icons::{IconKind, icon};
@@ -172,8 +172,7 @@ pub struct ChatPaneView {
     select_edge_dir: Rc<Cell<i32>>,
     select_cursor_y: Rc<Cell<f32>>,
     select_autoscroll_running: Rc<Cell<bool>>,
-    work_folder_menu_open: bool,
-    work_snooze_menu_open: bool,
+    work_action_menu_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -400,8 +399,7 @@ impl ChatPaneView {
             select_edge_dir: Rc::new(Cell::new(0)),
             select_cursor_y: Rc::new(Cell::new(f32::INFINITY)),
             select_autoscroll_running: Rc::new(Cell::new(false)),
-            work_folder_menu_open: false,
-            work_snooze_menu_open: false,
+            work_action_menu_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -415,8 +413,7 @@ impl ChatPaneView {
         if thread_switched {
             self.last_active_tid = active;
             self.pinned_expanded = false;
-            self.work_folder_menu_open = false;
-            self.work_snooze_menu_open = false;
+            self.work_action_menu_open = false;
             self.search_list_open = false;
             self.last_synced_search = (String::new(), 0, 0);
             self.last_search_list_open = false;
@@ -615,7 +612,7 @@ impl ChatPaneView {
         let is_oa = active_thread.as_ref().map(|x| x.oa).unwrap_or(false);
         let is_cloud = active_thread.as_ref().map(|x| x.cloud).unwrap_or(false);
 
-        // 2. Header hội thoại
+        // 2. Header hội thoại (Editorial Paper Desk 68px, tối đa 3 nút bên phải)
         let header = self.render_header(
             &tid,
             active_thread.as_ref(),
@@ -625,7 +622,6 @@ impl ChatPaneView {
             typing,
             member_total,
             loading_chat,
-            chat_search_open,
             chat_menu_open,
             show_info,
             lang,
@@ -1555,20 +1551,24 @@ impl ChatPaneView {
             .child(chat_canvas);
 
         if chat_menu_open {
-            root = root.child(self.render_chat_menu(active_thread.as_ref(), lang, pal));
+            root = root.child(self.render_chat_menu(active_thread.as_ref(), lang, pal, cx));
         }
-        if self.work_folder_menu_open {
-            root = root.child(self.render_work_folder_menu(&tid, lang, pal, cx));
-        }
-        if self.work_snooze_menu_open {
-            root = root.child(self.render_work_snooze_menu(&tid, lang, pal, cx));
+        if self.work_action_menu_open {
+            root = root.child(self.render_work_action_menu(
+                &tid,
+                active_thread.as_ref(),
+                is_cloud,
+                lang,
+                pal,
+                cx,
+            ));
         }
 
         root.into_any_element()
     }
 
     // -----------------------------------------------------------------------
-    // Header hội thoại
+    // Header hội thoại — Editorial Paper Desk (68px, chỉ 3 nút phải yên tĩnh)
     // -----------------------------------------------------------------------
 
     #[allow(clippy::too_many_arguments)]
@@ -1582,7 +1582,6 @@ impl ChatPaneView {
         typing: bool,
         member_total: i64,
         loading_chat: bool,
-        chat_search_open: bool,
         chat_menu_open: bool,
         show_info: bool,
         lang: Lang,
@@ -1593,14 +1592,13 @@ impl ChatPaneView {
             .map(|x| x.name.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| tid.to_string());
-        let avatar = thread.map(|x| x.avatar.clone()).unwrap_or_default();
 
         let _ = typing;
         let is_online = !is_oa
             && !is_group
             && matches!(thread.map(|x| x.presence.as_str()), Some("online" | "1"));
 
-        let sub = if is_oa {
+        let status_part = if is_oa {
             t(lang, "Tài khoản OA", "Official Account").to_string()
         } else if is_cloud {
             t(lang, "Lưu trữ cá nhân", "Personal Cloud").to_string()
@@ -1635,57 +1633,56 @@ impl ChatPaneView {
             }
         };
 
-        // Bấm Avatar + Tên: mở trang cá nhân (1-1) hoặc Group Popup (Nhóm)
+        let now = work_actions::now_ms();
+        let (cur_triage, cur_folder, is_snoozed, open_task_count) = {
+            let s = self.store.read(cx);
+            let meta = s.work_meta_for(tid);
+            let unread = thread.map(|th| th.unread).unwrap_or(0);
+            let muted = thread.map(|th| th.muted).unwrap_or(false);
+            let triage = effective_triage(unread, muted, is_cloud, meta, now);
+            let folder = meta
+                .and_then(|m| m.folder_id.as_deref())
+                .and_then(|fid| s.work_folders.iter().find(|f| f.id == fid))
+                .cloned();
+            let snoozed = is_snoozed_active(meta, now);
+            let open_tasks = s
+                .tasks_for_thread(tid)
+                .into_iter()
+                .filter(|tk| !tk.done)
+                .count();
+            (triage, folder, snoozed, open_tasks)
+        };
+
+        let mut sub_parts: Vec<String> = Vec::new();
+        if let Some(ref f) = cur_folder {
+            if !f.name.trim().is_empty() {
+                sub_parts.push(f.name.trim().to_string());
+            }
+        }
+        if !status_part.is_empty() {
+            sub_parts.push(status_part);
+        }
+        if is_snoozed {
+            sub_parts.push(t(lang, "Đang hẹn nhắc", "Snoozed").to_string());
+        }
+        let subtitle = sub_parts.join(" · ");
+
+        // Trái: tiêu đề biên tập 19px Bold + dòng phụ 13px gọn sạch (không nhồi avatar lớn gây chật)
         let st_id = self.store.clone();
         let tid_open = tid.to_string();
-        let avatar_sz = 36.0;
-        let header_member_avatars: Vec<String> = {
-            let s = self.store.read(cx);
-            if s.group_info.id == tid && !s.group_info.member_avatars.is_empty() {
-                s.group_info.member_avatars.clone()
-            } else {
-                thread
-                    .map(|x| x.member_avatars.clone())
-                    .unwrap_or_default()
-            }
-        };
-        let header_avatar_el = if is_group {
-            render_group_avatar_squircle(
-                &self.store,
-                &avatar,
-                &title,
-                &header_member_avatars,
-                member_total,
-                avatar_sz,
-                9.0,
-                pal.bg2,
-                pal,
-                cx,
-            )
-        } else {
-            avatar_squircle(
-                &self.store,
-                &avatar,
-                &title,
-                avatar_sz,
-                9.0,
-                is_online,
-                pal,
-                cx,
-            )
-        };
         let id_btn = div()
             .id("chat-header-id")
-            .flex()
-            .items_center()
-            .gap(px(9.0))
-            .min_w(px(0.0))
             .flex_1()
-            .px(px(4.0))
-            .py(px(2.0))
-            .rounded(px(8.0))
+            .min_w(px(0.0))
+            .py(px(4.0))
+            .px(px(6.0))
+            .ml(px(-6.0))
+            .rounded(px(10.0))
+            .flex()
+            .flex_col()
+            .justify_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(pal.surface2))
+            .hover(move |s| s.bg(pal.hover_subtle))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if is_group {
@@ -1702,262 +1699,121 @@ impl ChatPaneView {
                     social_actions::open_thread_profile(st_id.clone(), tid_open.clone(), cx);
                 }
             })
-            .child(header_avatar_el)
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.0))
                     .flex()
-                    .flex_col()
-                    .gap(px(0.5))
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_w(px(0.0))
                     .child(
                         div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(19.0))
+                            .font_weight(FontWeight::BOLD)
                             .text_color(pal.text)
                             .truncate()
                             .child(title),
                     )
-                    .when(!sub.is_empty(), |el| {
+                    .when(loading_chat, |el| {
                         el.child(
                             div()
-                                .text_size(px(11.5))
-                                .text_color(if typing {
-                                    pal.accent_fg
-                                } else if is_online {
-                                    pal.green
-                                } else {
-                                    pal.muted
-                                })
-                                .truncate()
-                                .child(sub),
+                                .size(px(7.0))
+                                .rounded_full()
+                                .bg(pal.accent2)
+                                .flex_shrink_0(),
                         )
                     }),
-            );
-
-        // Nhóm điều khiển Work OS ngay cạnh tiêu đề: Triage + Thư mục + Hẹn nhắc (Snooze)
-        let now = work_actions::now_ms();
-        let (
-            cur_triage,
-            cur_folder,
-            is_snoozed,
-            snooze_until_ms,
-            split_open,
-            open_task_count,
-        ) = {
-            let s = self.store.read(cx);
-            let meta = s.work_meta_for(tid);
-            let unread = thread.map(|th| th.unread).unwrap_or(0);
-            let muted = thread.map(|th| th.muted).unwrap_or(false);
-            let triage = effective_triage(unread, muted, is_cloud, meta, now);
-            let folder = meta
-                .and_then(|m| m.folder_id.as_deref())
-                .and_then(|fid| s.work_folders.iter().find(|f| f.id == fid))
-                .cloned();
-            let snoozed = is_snoozed_active(meta, now);
-            let snooze_until = meta.and_then(|m| m.snooze_until_ms);
-            let open_tasks = s
-                .tasks_for_thread(tid)
-                .into_iter()
-                .filter(|tk| !tk.done)
-                .count();
-            (
-                triage,
-                folder,
-                snoozed,
-                snooze_until,
-                s.split_thread_id.is_some(),
-                open_tasks,
             )
-        };
+            .when(!subtitle.is_empty(), |el| {
+                el.child(
+                    div()
+                        .mt(px(2.0))
+                        .text_size(px(13.0))
+                        .text_color(pal.muted)
+                        .truncate()
+                        .child(subtitle),
+                )
+            });
 
-        let next_triage = match cur_triage {
-            WorkTriageState::None => WorkTriageState::NeedsReply,
-            WorkTriageState::NeedsReply => WorkTriageState::Waiting,
-            WorkTriageState::Waiting => WorkTriageState::Done,
-            WorkTriageState::Done => WorkTriageState::None,
-        };
+        // Phải: CHỈ 3 điều khiển 36px yên tĩnh (Xử lý v · Hồ sơ · ...)
+        let action_menu_open = self.work_action_menu_open;
         let (triage_label, triage_bg, triage_border, triage_fg, triage_dot) = match cur_triage {
             WorkTriageState::NeedsReply => (
-                t(lang, "Cần phản hồi", "Needs reply"),
+                t(lang, "Cần trả lời", "Needs reply"),
                 pal.amber_soft,
-                pal.amber_border,
+                if action_menu_open {
+                    pal.amber_border
+                } else {
+                    gpui::transparent_black()
+                },
                 pal.amber,
                 Some(pal.amber),
             ),
             WorkTriageState::Waiting => (
                 t(lang, "Đang chờ", "Waiting"),
-                pal.surface3,
-                pal.border_strong,
+                pal.surface2,
+                if action_menu_open {
+                    pal.accent_border
+                } else {
+                    pal.border
+                },
                 pal.text2,
                 Some(pal.muted),
             ),
             WorkTriageState::Done => (
                 t(lang, "Hoàn tất", "Done"),
                 pal.accent_soft,
-                pal.accent_border,
+                if action_menu_open {
+                    pal.accent_border
+                } else {
+                    gpui::transparent_black()
+                },
                 pal.accent_fg,
                 Some(pal.accent),
             ),
             WorkTriageState::None => (
-                t(lang, "Phân loại", "Triage"),
-                gpui::transparent_black(),
-                pal.border,
-                pal.muted,
+                t(lang, "Xử lý", "Triage"),
+                pal.surface,
+                if action_menu_open {
+                    pal.accent_border
+                } else {
+                    pal.border
+                },
+                pal.text2,
                 None,
             ),
         };
-        let st_triage = self.store.clone();
-        let tid_triage = tid.to_string();
-        let triage_pill = div()
+        let triage_hover_bg = match cur_triage {
+            WorkTriageState::NeedsReply => pal.amber_soft,
+            WorkTriageState::Done => pal.accent_soft,
+            WorkTriageState::Waiting | WorkTriageState::None => pal.surface2,
+        };
+        let work_action_pill = div()
             .id("chat-hdr-work-triage")
-            .h(px(26.0))
-            .px(px(8.0))
-            .rounded(px(7.0))
+            .h(px(36.0))
+            .px(px(14.0))
+            .rounded(px(10.0))
             .bg(triage_bg)
             .border_1()
             .border_color(triage_border)
             .flex()
             .items_center()
-            .gap(px(5.0))
+            .gap(px(7.0))
+            .flex_shrink_0()
             .cursor_pointer()
-            .hover(move |s| s.bg(if cur_triage == WorkTriageState::None { pal.surface2 } else { triage_bg }))
+            .hover(move |s| s.bg(triage_hover_bg))
             .tooltip(move |window, cx| {
                 Tooltip::new(t(
                     lang,
-                    "Bấm để chuyển trạng thái: Cần phản hồi / Đang chờ / Hoàn tất",
-                    "Click to cycle: Needs reply / Waiting / Done",
+                    "Trạng thái xử lý, Thư mục công việc & Hẹn nhắc lại",
+                    "Triage status, Work folder & Snooze",
                 ))
-                .build(window, cx)
-            })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                work_actions::set_thread_triage(st_triage.clone(), tid_triage.clone(), next_triage, cx);
-            })
-            .when_some(triage_dot, |el, dot_col| {
-                el.child(div().size(px(6.0)).rounded_full().bg(dot_col).flex_shrink_0())
-            })
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(triage_fg)
-                    .child(triage_label),
-            );
-
-        let folder_menu_open = self.work_folder_menu_open;
-        let folder_pill = {
-            let folder_dot = cur_folder
-                .as_ref()
-                .map(|f| work_folder_color(&f.color_key, pal));
-            let folder_label = cur_folder
-                .as_ref()
-                .map(|f| f.name.clone())
-                .unwrap_or_else(|| t(lang, "+ Thư mục", "+ Folder").to_string());
-            let has_folder = cur_folder.is_some();
-            div()
-                .id("chat-hdr-work-folder")
-                .h(px(26.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .bg(if folder_menu_open || has_folder {
-                    pal.surface2
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if folder_menu_open {
-                    pal.accent_border
-                } else {
-                    pal.border
-                })
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface3))
-                .tooltip(move |window, cx| {
-                    Tooltip::new(t(lang, "Gắn thư mục công việc", "Assign work folder"))
-                        .build(window, cx)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    let next = !this.work_folder_menu_open;
-                    this.work_folder_menu_open = next;
-                    this.work_snooze_menu_open = false;
-                    if next {
-                        this.store.update(cx, |s, cx| {
-                            s.close_popovers();
-                            cx.notify();
-                        });
-                    }
-                    cx.notify();
-                }))
-                .when_some(folder_dot, |el, col| {
-                    el.child(div().size(px(6.0)).rounded_full().bg(col).flex_shrink_0())
-                })
-                .when(!has_folder, |el| {
-                    el.child(icon(IconKind::Folder, 12.0, pal.muted))
-                })
-                .child(
-                    div()
-                        .max_w(px(108.0))
-                        .truncate()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if has_folder { pal.text } else { pal.muted })
-                        .child(folder_label),
-                )
-                .child(icon(IconKind::ChevronDown, 11.0, pal.muted))
-        };
-
-        let snooze_menu_open = self.work_snooze_menu_open;
-        let snooze_label_opt = if is_snoozed {
-            snooze_until_ms.map(fmt_time).filter(|s| !s.is_empty())
-        } else {
-            None
-        };
-        let snooze_btn = div()
-            .id("chat-hdr-work-snooze")
-            .h(px(26.0))
-            .px(px(7.0))
-            .rounded(px(7.0))
-            .bg(if is_snoozed {
-                pal.amber_soft
-            } else if snooze_menu_open {
-                pal.surface2
-            } else {
-                gpui::transparent_black()
-            })
-            .border_1()
-            .border_color(if is_snoozed {
-                pal.amber_border
-            } else if snooze_menu_open {
-                pal.accent_border
-            } else {
-                pal.border
-            })
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(if is_snoozed { pal.amber_soft } else { pal.surface2 }))
-            .tooltip(move |window, cx| {
-                Tooltip::new(if is_snoozed {
-                    t(lang, "Đang hẹn nhắc · Bấm để đổi hoặc bỏ hẹn", "Snoozed · Click to change or clear")
-                } else {
-                    t(lang, "Hẹn nhắc lại hội thoại", "Snooze conversation")
-                })
                 .build(window, cx)
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                let next = !this.work_snooze_menu_open;
-                this.work_snooze_menu_open = next;
-                this.work_folder_menu_open = false;
+                let next = !this.work_action_menu_open;
+                this.work_action_menu_open = next;
                 if next {
                     this.store.update(cx, |s, cx| {
                         s.close_popovers();
@@ -1966,286 +1822,19 @@ impl ChatPaneView {
                 }
                 cx.notify();
             }))
-            .child(icon(
-                IconKind::Clock,
-                13.5,
-                if is_snoozed { pal.amber } else { pal.muted },
-            ))
-            .when_some(snooze_label_opt, |el, lbl| {
-                el.child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(pal.amber)
-                        .child(lbl),
-                )
-            });
-
-        let work_controls = div()
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .flex_shrink_0()
-            .child(triage_pill)
-            .child(folder_pill)
-            .child(snooze_btn);
-
-        // Hàng nút thao tác bên phải thanh tiêu đề hội thoại:
-        // Tìm kiếm -> Gọi thoại (1-1) -> Gọi video -> Split-View -> Menu (`•••`) -> Work Dossier (`i`)
-        let mut actions = div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .flex_shrink_0();
-
-        if loading_chat {
-            actions = actions.child(
+            .when_some(triage_dot, |el, dot_col| {
+                el.child(div().size(px(8.0)).rounded_full().bg(dot_col).flex_shrink_0())
+            })
+            .child(
                 div()
-                    .mr(px(4.0))
-                    .size(px(7.0))
-                    .rounded_full()
-                    .bg(pal.accent2),
-            );
-        }
-
-        // 0. Nút Mắt hiện/ẩn tin nhắn đã ẩn trong hội thoại (chỉ hiện khi hội thoại có tin ẩn)
-        let (hidden_in_chat, reveal_hidden) = {
-            let s = self.store.read(cx);
-            (
-                s.messages.iter().filter(|m| m.hidden).count(),
-                s.reveal_hidden_msgs,
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(triage_fg)
+                    .whitespace_nowrap()
+                    .child(triage_label),
             )
-        };
-        if hidden_in_chat > 0 {
-            let st_eye = self.store.clone();
-            actions = actions.child(header_action_btn(
-                "chat-hdr-reveal-hidden",
-                if reveal_hidden {
-                    t(lang, "Che lại tin nhắn đã ẩn", "Hide hidden messages")
-                } else {
-                    t(lang, "Xem tin nhắn đã ẩn trong hội thoại", "Reveal hidden messages")
-                },
-                if reveal_hidden {
-                    IconKind::Eye
-                } else {
-                    IconKind::EyeOff
-                },
-                16.0,
-                reveal_hidden,
-                pal,
-                move |cx| {
-                    st_eye.update(cx, |s, cx| {
-                        s.reveal_hidden_msgs = !s.reveal_hidden_msgs;
-                        cx.notify();
-                    });
-                },
-            ));
-        }
+            .child(icon(IconKind::ChevronDown, 13.5, triage_fg));
 
-        // 1. Tìm trong hội thoại (`Ctrl+F` trên Windows/Linux, `Cmd+F` trên macOS — #192)
-        let search_tip: &'static str = if cfg!(target_os = "macos") {
-            t(lang, "Tìm kiếm tin nhắn (Cmd+F)", "Search messages (Cmd+F)")
-        } else {
-            t(lang, "Tìm kiếm tin nhắn (Ctrl+F)", "Search messages (Ctrl+F)")
-        };
-        let st_search = self.store.clone();
-        actions = actions.child(header_action_btn(
-            "chat-hdr-search",
-            search_tip,
-            IconKind::Search,
-            16.0,
-            chat_search_open,
-            pal,
-            move |cx| {
-                let opened = st_search.update(cx, |s, cx| {
-                    s.chat_search_open = !s.chat_search_open;
-                    if !s.chat_search_open {
-                        s.chat_search_q.clear();
-                        s.chat_search_hits.clear();
-                        s.chat_search_idx = 0;
-                    }
-                    cx.notify();
-                    s.chat_search_open
-                });
-                if opened {
-                    // Mở hộp tìm kiếm kèm focus tức thì vào ô tìm kiếm (#192).
-                    st_search.update(cx, |_, cx| {
-                        cx.emit(AppEvent::FocusChatSearch);
-                    });
-                }
-            },
-        ));
-
-        // 2. Gọi thoại & Gọi video (OA disabled; Group chỉ hiện Gọi video nhóm như `main`)
-        if is_oa || is_cloud {
-            actions = actions
-                .child(
-                    div()
-                        .id("chat-hdr-call-audio-dis")
-                        .size(px(32.0))
-                        .rounded(px(8.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.32)
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(t(lang, "Không hỗ trợ gọi", "Calls unavailable"))
-                                .build(window, cx)
-                        })
-                        .child(icon(IconKind::Phone, 15.5, pal.muted)),
-                )
-                .child(
-                    div()
-                        .id("chat-hdr-call-video-dis")
-                        .size(px(32.0))
-                        .rounded(px(8.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.32)
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(t(lang, "Không hỗ trợ gọi video", "Video calls unavailable"))
-                                .build(window, cx)
-                        })
-                        .child(icon(IconKind::Video, 15.5, pal.muted)),
-                );
-        } else {
-            if !is_group {
-                let st_phone = self.store.clone();
-                actions = actions.child(header_action_btn(
-                    "chat-hdr-call-audio",
-                    t(lang, "Gọi thoại", "Voice call"),
-                    IconKind::Phone,
-                    16.0,
-                    false,
-                    pal,
-                    move |cx| {
-                        call_actions::start_call(st_phone.clone(), false, cx);
-                    },
-                ));
-            }
-
-            let st_video = self.store.clone();
-            actions = actions.child(header_action_btn(
-                "chat-hdr-call-video",
-                if is_group {
-                    t(lang, "Gọi video nhóm", "Group video call")
-                } else {
-                    t(lang, "Gọi video", "Video call")
-                },
-                IconKind::Video,
-                16.0,
-                false,
-                pal,
-                move |cx| {
-                    call_actions::start_call(st_video.clone(), true, cx);
-                },
-            ));
-        }
-
-        // 3. Bật/tắt Split-View (`Cmd+\` trên macOS, `Ctrl+\` trên Windows/Linux)
-        let split_tip: &'static str = if cfg!(target_os = "macos") {
-            if split_open {
-                t(lang, "Đóng khung chia đôi (Cmd+\\)", "Close split view (Cmd+\\)")
-            } else {
-                t(lang, "Mở chia đôi khung chat (Cmd+\\)", "Open split view (Cmd+\\)")
-            }
-        } else if split_open {
-            t(lang, "Đóng khung chia đôi (Ctrl+\\)", "Close split view (Ctrl+\\)")
-        } else {
-            t(lang, "Mở chia đôi khung chat (Ctrl+\\)", "Open split view (Ctrl+\\)")
-        };
-        let st_split = self.store.clone();
-        let active_tid_split = tid.to_string();
-        actions = actions.child(header_action_btn(
-            "chat-hdr-split",
-            split_tip,
-            IconKind::SplitPane,
-            16.0,
-            split_open,
-            pal,
-            move |cx| {
-                let is_open = st_split.read(cx).split_thread_id.is_some();
-                if is_open {
-                    work_actions::close_split_thread(st_split.clone(), cx);
-                } else {
-                    let next_tid = {
-                        let s = st_split.read(cx);
-                        s.threads
-                            .iter()
-                            .find(|th| th.id != active_tid_split && !th.hidden && !th.archived)
-                            .or_else(|| {
-                                s.threads
-                                    .iter()
-                                    .find(|th| th.id != active_tid_split && !th.hidden)
-                            })
-                            .map(|th| th.id.clone())
-                    };
-                    if let Some(target_tid) = next_tid {
-                        work_actions::open_split_thread(st_split.clone(), target_tid, cx);
-                    }
-                }
-            },
-        ));
-
-        // 4. Menu hội thoại (`•••` ngang)
-        actions = actions.child(
-            div()
-                .id("chat-hdr-menu")
-                .size(px(32.0))
-                .rounded(px(8.0))
-                .bg(if chat_menu_open {
-                    pal.accent_soft
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if chat_menu_open {
-                    pal.accent_border
-                } else {
-                    gpui::transparent_black()
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .hover(move |s| {
-                    s.bg(if chat_menu_open {
-                        pal.accent_soft
-                    } else {
-                        pal.surface2
-                    })
-                })
-                .tooltip(move |window, cx| {
-                    Tooltip::new(t(lang, "Tuỳ chọn hội thoại", "Conversation options"))
-                        .build(window, cx)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.work_folder_menu_open = false;
-                    this.work_snooze_menu_open = false;
-                    this.store.update(cx, |s, cx| {
-                        let next = !s.chat_menu;
-                        s.close_popovers();
-                        s.chat_menu = next;
-                        cx.notify();
-                    });
-                    cx.notify();
-                }))
-                .child(icon(
-                    IconKind::MoreHoriz,
-                    17.0,
-                    if chat_menu_open {
-                        pal.accent_fg
-                    } else {
-                        pal.muted
-                    },
-                )),
-        );
-
-        // 5. Bật/tắt Hồ sơ công việc (Work Dossier) kèm huy hiệu số đầu việc đang mở
         let info_tip: &'static str = if cfg!(target_os = "macos") {
             t(lang, "Hồ sơ công việc (Cmd+I)", "Work Dossier (Cmd+I)")
         } else {
@@ -2255,82 +1844,152 @@ impl ChatPaneView {
         let info_bg = if show_info {
             pal.accent_soft
         } else {
-            gpui::transparent_black()
+            pal.surface
         };
         let info_border = if show_info {
-            pal.accent_border
-        } else {
             gpui::transparent_black()
+        } else {
+            pal.border
         };
         let info_hover_bg = if show_info {
             pal.accent_soft
         } else {
             pal.surface2
         };
-        let info_fg = if show_info { pal.accent_fg } else { pal.muted };
+        let info_fg = if show_info { pal.accent_fg } else { pal.text2 };
         let task_badge_txt = if open_task_count > 9 {
             "9+".to_string()
         } else {
             open_task_count.to_string()
         };
-        actions = actions.child(
-            div()
-                .id("chat-hdr-info")
-                .h(px(32.0))
-                .when(open_task_count == 0, |el| el.w(px(32.0)))
-                .when(open_task_count > 0, |el| el.px(px(8.0)).gap(px(5.0)))
-                .rounded(px(8.0))
-                .bg(info_bg)
-                .border_1()
-                .border_color(info_border)
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .hover(move |s| s.bg(info_hover_bg))
-                .tooltip(move |window, cx| Tooltip::new(info_tip).build(window, cx))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    social_actions::toggle_info(st_info.clone(), cx);
+        let dossier_btn = div()
+            .id("chat-hdr-info")
+            .h(px(36.0))
+            .px(px(14.0))
+            .rounded(px(10.0))
+            .bg(info_bg)
+            .border_1()
+            .border_color(info_border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.0))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .hover(move |s| s.bg(info_hover_bg))
+            .tooltip(move |window, cx| Tooltip::new(info_tip).build(window, cx))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                social_actions::toggle_info(st_info.clone(), cx);
+            })
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(info_fg)
+                    .whitespace_nowrap()
+                    .child(t(lang, "Hồ sơ", "Dossier")),
+            )
+            .when(open_task_count > 0, |el| {
+                el.child(
+                    div()
+                        .min_w(px(18.0))
+                        .h(px(18.0))
+                        .px(px(5.0))
+                        .rounded_full()
+                        .bg(pal.accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal.accent_ink)
+                        .child(task_badge_txt),
+                )
+            });
+
+        let more_btn = div()
+            .id("chat-hdr-menu")
+            .size(px(36.0))
+            .rounded(px(10.0))
+            .bg(if chat_menu_open {
+                pal.accent_soft
+            } else {
+                pal.surface
+            })
+            .border_1()
+            .border_color(if chat_menu_open {
+                pal.accent_border
+            } else {
+                pal.border
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .hover(move |s| {
+                s.bg(if chat_menu_open {
+                    pal.accent_soft
+                } else {
+                    pal.surface2
                 })
-                .child(icon(IconKind::Info, 16.0, info_fg))
-                .when(open_task_count > 0, |el| {
-                    el.child(
-                        div()
-                            .min_w(px(16.0))
-                            .h(px(16.0))
-                            .px(px(4.0))
-                            .rounded_full()
-                            .bg(pal.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.accent_ink)
-                            .child(task_badge_txt),
-                    )
-                }),
-        );
+            })
+            .tooltip(move |window, cx| {
+                Tooltip::new(t(
+                    lang,
+                    "Tìm trong hội thoại, Gọi thoại, Video, Chia đôi & Tuỳ chọn",
+                    "Search in chat, Voice/Video call, Split view & Options",
+                ))
+                .build(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.work_action_menu_open = false;
+                this.store.update(cx, |s, cx| {
+                    let next = !s.chat_menu;
+                    s.close_popovers();
+                    s.chat_menu = next;
+                    cx.notify();
+                });
+                cx.notify();
+            }))
+            .child(icon(
+                IconKind::MoreHoriz,
+                17.0,
+                if chat_menu_open {
+                    pal.accent_fg
+                } else {
+                    pal.muted
+                },
+            ));
+
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .flex_shrink_0()
+            .child(work_action_pill)
+            .child(dossier_btn)
+            .child(more_btn);
 
         div()
             .id("chat-header")
-            .h(px(52.0))
+            .h(px(68.0))
             .w_full()
             .flex_shrink_0()
-            .px(px(14.0))
-            .bg(pal.bg2)
+            .px(px(28.0))
+            .bg(pal.surface)
             .border_b_1()
             .border_color(pal.border)
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(16.0))
             .child(id_btn)
-            .child(work_controls)
-            .child(actions)
+            .child(controls)
             .into_any_element()
     }
 
@@ -3294,18 +2953,30 @@ impl ChatPaneView {
         thread: Option<&api::Thread>,
         lang: Lang,
         pal: Palette,
+        cx: &App,
     ) -> AnyElement {
+        let (split_open, hidden_in_chat, reveal_hidden) = {
+            let s = self.store.read(cx);
+            (
+                s.split_thread_id.is_some(),
+                s.messages.iter().filter(|m| m.hidden).count(),
+                s.reveal_hidden_msgs,
+            )
+        };
         let st_scrim = self.store.clone();
         let mut menu = div()
+            .id("chat-more-menu-popover")
             .absolute()
-            .top(px(56.0))
-            .right(px(12.0))
-            .w(px(230.0))
-            .p(px(5.0))
-            .rounded(px(12.0))
-            .bg(pal.glass)
+            .top(px(72.0))
+            .right(px(28.0))
+            .w(px(268.0))
+            .max_h(px(520.0))
+            .overflow_y_scroll()
+            .p(px(8.0))
+            .rounded(px(14.0))
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
             .shadow_lg()
             .flex()
             .flex_col()
@@ -3315,26 +2986,49 @@ impl ChatPaneView {
         let menu_row = |id: &'static str,
                         kind: IconKind,
                         label: &'static str,
+                        trailing: Option<&'static str>,
+                        danger: bool,
                         on_click: Box<dyn Fn(&mut App)>| {
+            let fg = if danger { pal.danger } else { pal.text };
+            let ico_col = if danger { pal.danger } else { pal.muted };
+            let hov_bg = if danger { pal.danger_soft } else { pal.surface2 };
             div()
                 .id(id)
                 .w_full()
                 .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
+                .py(px(8.5))
+                .rounded(px(9.0))
                 .flex()
                 .items_center()
-                .gap(px(9.0))
-                .text_size(px(13.0))
-                .text_color(pal.text)
+                .justify_between()
+                .gap(px(10.0))
+                .text_size(px(14.0))
+                .text_color(fg)
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface3))
+                .hover(move |s| s.bg(hov_bg))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     on_click(cx);
                 })
-                .child(icon(kind, 15.0, pal.text2))
-                .child(label)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(icon(kind, 16.0, ico_col))
+                        .child(div().truncate().child(label)),
+                )
+                .when_some(trailing, |el, keycap| {
+                    el.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .text_color(pal.muted)
+                            .child(keycap),
+                    )
+                })
         };
 
         if let Some(th) = thread {
@@ -3342,8 +3036,116 @@ impl ChatPaneView {
             let muted = th.muted;
             let hidden = th.hidden;
             let is_group = th.group;
+            let is_oa = th.oa;
+            let is_cloud = th.cloud;
             let tid = th.id.clone();
             let tname = th.name.clone();
+
+            let search_kbd = if cfg!(target_os = "macos") {
+                "Cmd+F"
+            } else {
+                "Ctrl+F"
+            };
+            let st_srch = self.store.clone();
+            menu = menu.child(menu_row(
+                "cmenu-search",
+                IconKind::Search,
+                t(lang, "Tìm trong hội thoại", "Search in chat"),
+                Some(search_kbd),
+                false,
+                Box::new(move |cx| {
+                    st_srch.update(cx, |s, cx| {
+                        s.chat_menu = false;
+                        s.chat_search_open = true;
+                        cx.notify();
+                    });
+                    st_srch.update(cx, |_, cx| {
+                        cx.emit(AppEvent::FocusChatSearch);
+                    });
+                }),
+            ));
+
+            if !is_oa && !is_cloud {
+                if !is_group {
+                    let st_phone = self.store.clone();
+                    menu = menu.child(menu_row(
+                        "cmenu-call-audio",
+                        IconKind::Phone,
+                        t(lang, "Gọi thoại", "Voice call"),
+                        None,
+                        false,
+                        Box::new(move |cx| {
+                            st_phone.update(cx, |s, cx| {
+                                s.chat_menu = false;
+                                cx.notify();
+                            });
+                            call_actions::start_call(st_phone.clone(), false, cx);
+                        }),
+                    ));
+                }
+
+                let st_video = self.store.clone();
+                menu = menu.child(menu_row(
+                    "cmenu-call-video",
+                    IconKind::Video,
+                    if is_group {
+                        t(lang, "Gọi video nhóm", "Group video call")
+                    } else {
+                        t(lang, "Gọi video", "Video call")
+                    },
+                    None,
+                    false,
+                    Box::new(move |cx| {
+                        st_video.update(cx, |s, cx| {
+                            s.chat_menu = false;
+                            cx.notify();
+                        });
+                        call_actions::start_call(st_video.clone(), true, cx);
+                    }),
+                ));
+            }
+
+            let st_split = self.store.clone();
+            let active_tid_split = tid.clone();
+            menu = menu.child(menu_row(
+                "cmenu-split",
+                IconKind::SplitPane,
+                if split_open {
+                    t(lang, "Đóng khung song song", "Close split view")
+                } else {
+                    t(lang, "Mở ở khung song song", "Open in split view")
+                },
+                None,
+                false,
+                Box::new(move |cx| {
+                    st_split.update(cx, |s, cx| {
+                        s.chat_menu = false;
+                        cx.notify();
+                    });
+                    let is_open = st_split.read(cx).split_thread_id.is_some();
+                    if is_open {
+                        work_actions::close_split_thread(st_split.clone(), cx);
+                    } else {
+                        let next_tid = {
+                            let s = st_split.read(cx);
+                            s.threads
+                                .iter()
+                                .find(|t| t.id != active_tid_split && !t.hidden && !t.archived)
+                                .or_else(|| {
+                                    s.threads
+                                        .iter()
+                                        .find(|t| t.id != active_tid_split && !t.hidden)
+                                })
+                                .map(|t| t.id.clone())
+                        };
+                        if let Some(target_tid) = next_tid {
+                            work_actions::open_split_thread(st_split.clone(), target_tid, cx);
+                        }
+                    }
+                }),
+            ));
+
+            menu = menu.child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.border));
 
             let st_pin = self.store.clone();
             menu = menu.child(menu_row(
@@ -3354,6 +3156,8 @@ impl ChatPaneView {
                 } else {
                     t(lang, "Ghim hội thoại", "Pin conversation")
                 },
+                None,
+                false,
                 Box::new(move |cx| {
                     st_pin.update(cx, |s, cx| {
                         s.chat_menu = false;
@@ -3372,6 +3176,8 @@ impl ChatPaneView {
                 } else {
                     t(lang, "Tắt thông báo", "Mute notifications")
                 },
+                None,
+                false,
                 Box::new(move |cx| {
                     st_mute.update(cx, |s, cx| {
                         s.chat_menu = false;
@@ -3381,19 +3187,9 @@ impl ChatPaneView {
                 }),
             ));
 
-            let st_wallpaper = self.store.clone();
-            let tid_wallpaper = tid.clone();
-            menu = menu.child(menu_row(
-                "cmenu-wallpaper",
-                IconKind::Image,
-                t(lang, "Hình nền trò chuyện", "Chat wallpaper"),
-                Box::new(move |cx| {
-                    crate::app::wallpaper::open(&st_wallpaper, Some(tid_wallpaper.clone()), cx);
-                }),
-            ));
-
             let st_hide = self.store.clone();
             let tid_hide = tid.clone();
+            let tname_hide = tname.clone();
             menu = menu.child(menu_row(
                 "cmenu-hide",
                 if hidden { IconKind::Eye } else { IconKind::EyeOff },
@@ -3402,11 +3198,13 @@ impl ChatPaneView {
                 } else {
                     t(lang, "Ẩn hội thoại", "Hide conversation")
                 },
+                None,
+                false,
                 Box::new(move |cx| {
                     st_hide.update(cx, |s, cx| {
                         s.chat_menu = false;
                         if !hidden {
-                            s.hide_conv_for = Some((tid_hide.clone(), tname.clone()));
+                            s.hide_conv_for = Some((tid_hide.clone(), tname_hide.clone()));
                         }
                         cx.notify();
                     });
@@ -3416,12 +3214,40 @@ impl ChatPaneView {
                 }),
             ));
 
+            if hidden_in_chat > 0 {
+                let st_eye = self.store.clone();
+                menu = menu.child(menu_row(
+                    "cmenu-reveal-hidden",
+                    if reveal_hidden {
+                        IconKind::EyeOff
+                    } else {
+                        IconKind::Eye
+                    },
+                    if reveal_hidden {
+                        t(lang, "Che lại tin nhắn đã ẩn", "Hide hidden messages")
+                    } else {
+                        t(lang, "Hiện tin nhắn đã ẩn", "Reveal hidden messages")
+                    },
+                    None,
+                    false,
+                    Box::new(move |cx| {
+                        st_eye.update(cx, |s, cx| {
+                            s.chat_menu = false;
+                            s.reveal_hidden_msgs = !s.reveal_hidden_msgs;
+                            cx.notify();
+                        });
+                    }),
+                ));
+            }
+
             if is_group {
                 let st_poll = self.store.clone();
                 menu = menu.child(menu_row(
                     "cmenu-poll",
                     IconKind::Poll,
                     t(lang, "Tạo bình chọn", "Create poll"),
+                    None,
+                    false,
                     Box::new(move |cx| {
                         st_poll.update(cx, |s, cx| {
                             s.chat_menu = false;
@@ -3432,52 +3258,77 @@ impl ChatPaneView {
                 ));
             }
 
-            menu = menu.child(div().my(px(2.0)).h(px(1.0)).w_full().bg(pal.border));
-
-            let st_srch = self.store.clone();
+            let st_wallpaper = self.store.clone();
+            let tid_wallpaper = tid.clone();
             menu = menu.child(menu_row(
-                "cmenu-search",
-                IconKind::Search,
-                t(lang, "Tìm trong hội thoại", "Search in chat"),
+                "cmenu-wallpaper",
+                IconKind::Image,
+                t(lang, "Hình nền trò chuyện", "Chat wallpaper"),
+                None,
+                false,
                 Box::new(move |cx| {
-                    st_srch.update(cx, |s, cx| {
-                        s.chat_menu = false;
-                        s.chat_search_open = true;
-                        cx.notify();
-                    });
-                    st_srch.update(cx, |_, cx| {
-                        cx.emit(AppEvent::FocusChatSearch);
-                    });
+                    crate::app::wallpaper::open(&st_wallpaper, Some(tid_wallpaper.clone()), cx);
                 }),
             ));
 
-            let st_info = self.store.clone();
+            let st_export = self.store.clone();
             menu = menu.child(menu_row(
-                "cmenu-info",
-                IconKind::Info,
-                t(lang, "Thông tin hội thoại", "Conversation info"),
+                "cmenu-export",
+                IconKind::Download,
+                t(lang, "Xuất lịch sử hội thoại", "Export chat history"),
+                None,
+                false,
                 Box::new(move |cx| {
-                    st_info.update(cx, |s, cx| {
+                    st_export.update(cx, |s, cx| {
                         s.chat_menu = false;
                         cx.notify();
                     });
-                    social_actions::toggle_info(st_info.clone(), cx);
+                    chat_actions::export_active_thread_now(
+                        st_export.clone(),
+                        zalo_app::export::ExportFormat::Html,
+                        cx,
+                    );
                 }),
             ));
 
             let st_reload = self.store.clone();
+            let tid_reload = tid.clone();
             menu = menu.child(menu_row(
                 "cmenu-refresh",
                 IconKind::Refresh,
                 t(lang, "Làm mới tin nhắn", "Refresh messages"),
+                None,
+                false,
                 Box::new(move |cx| {
                     st_reload.update(cx, |s, cx| {
                         s.chat_menu = false;
                         cx.notify();
                     });
-                    chat_actions::reload_chat(st_reload.clone(), tid.clone(), cx);
+                    chat_actions::reload_chat(st_reload.clone(), tid_reload.clone(), cx);
                 }),
             ));
+
+            if !is_cloud {
+                menu = menu.child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.border));
+                let st_del = self.store.clone();
+                let tid_del = tid;
+                let tname_del = tname;
+                menu = menu.child(menu_row(
+                    "cmenu-delete",
+                    IconKind::Trash,
+                    t(lang, "Xoá lịch sử trò chuyện", "Delete chat history"),
+                    None,
+                    true,
+                    Box::new(move |cx| {
+                        st_del.update(cx, |s, cx| {
+                            s.chat_menu = false;
+                            s.confirm_thread_act =
+                                Some((tid_del.clone(), "delete".to_string(), tname_del.clone()));
+                            cx.notify();
+                        });
+                    }),
+                ));
+            }
         }
 
         div()
@@ -3498,39 +3349,172 @@ impl ChatPaneView {
             .into_any_element()
     }
 
-    fn render_work_folder_menu(
+    fn render_work_action_menu(
         &self,
         tid: &str,
+        thread: Option<&api::Thread>,
+        is_cloud: bool,
         lang: Lang,
         pal: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (folders, current_folder_id) = {
+        let now = work_actions::now_ms();
+        let targets = compute_snooze_targets(now);
+        let (cur_triage, folders, current_folder_id, is_snoozed, snooze_until_ms) = {
             let s = self.store.read(cx);
+            let meta = s.work_meta_for(tid);
+            let unread = thread.map(|th| th.unread).unwrap_or(0);
+            let muted = thread.map(|th| th.muted).unwrap_or(false);
+            let triage = effective_triage(unread, muted, is_cloud, meta, now);
             (
+                triage,
                 s.work_folders.clone(),
-                s.work_meta_for(tid).and_then(|m| m.folder_id.clone()),
+                meta.and_then(|m| m.folder_id.clone()),
+                is_snoozed_active(meta, now),
+                meta.and_then(|m| m.snooze_until_ms),
             )
         };
 
+        let section_hdr = |label: &'static str| {
+            div()
+                .px(px(10.0))
+                .pt(px(4.0))
+                .pb(px(3.0))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(pal.muted)
+                .child(label)
+        };
+
         let mut menu = div()
-            .id("work-folder-popover")
+            .id("work-action-popover")
             .absolute()
-            .top(px(54.0))
-            .right(px(120.0))
-            .w(px(216.0))
-            .p(px(5.0))
-            .rounded(px(11.0))
-            .bg(pal.glass)
+            .top(px(72.0))
+            .right(px(28.0))
+            .w(px(260.0))
+            .max_h(px(540.0))
+            .overflow_y_scroll()
+            .p(px(8.0))
+            .rounded(px(14.0))
+            .bg(pal.surface)
             .border_1()
-            .border_color(pal.border_strong)
+            .border_color(pal.border)
             .shadow_lg()
             .flex()
             .flex_col()
             .gap(px(2.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
-        // Mục "Không gắn"
+        // 1. Trạng thái xử lý
+        menu = menu.child(section_hdr(t(lang, "Trạng thái xử lý", "Triage status")));
+        let triage_opts: [(&'static str, &'static str, WorkTriageState, Option<gpui::Hsla>); 4] = [
+            (
+                "work-triage-needs",
+                t(lang, "Cần trả lời", "Needs reply"),
+                WorkTriageState::NeedsReply,
+                Some(pal.amber),
+            ),
+            (
+                "work-triage-wait",
+                t(lang, "Đang chờ họ", "Waiting on them"),
+                WorkTriageState::Waiting,
+                Some(pal.muted),
+            ),
+            (
+                "work-triage-done",
+                t(lang, "Hoàn tất", "Done"),
+                WorkTriageState::Done,
+                Some(pal.accent),
+            ),
+            (
+                "work-triage-none",
+                t(lang, "Bỏ trạng thái", "Clear status"),
+                WorkTriageState::None,
+                None,
+            ),
+        ];
+        for (id, label, target_state, dot_col) in triage_opts {
+            let is_active = cur_triage == target_state;
+            let row_bg = if is_active {
+                match target_state {
+                    WorkTriageState::NeedsReply => pal.amber_soft,
+                    WorkTriageState::Done => pal.accent_soft,
+                    WorkTriageState::Waiting | WorkTriageState::None => pal.surface2,
+                }
+            } else {
+                gpui::transparent_black()
+            };
+            let row_fg = if is_active {
+                match target_state {
+                    WorkTriageState::NeedsReply => pal.amber,
+                    WorkTriageState::Done => pal.accent_fg,
+                    WorkTriageState::Waiting | WorkTriageState::None => pal.text,
+                }
+            } else if target_state == WorkTriageState::None {
+                pal.muted
+            } else {
+                pal.text
+            };
+            let hov_bg = if is_active { row_bg } else { pal.surface2 };
+            let tid_set = tid.to_string();
+            menu = menu.child(
+                div()
+                    .id(id)
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(row_bg)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hov_bg))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.work_action_menu_open = false;
+                        work_actions::set_thread_triage(
+                            this.store.clone(),
+                            tid_set.clone(),
+                            target_state,
+                            cx,
+                        );
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .min_w(px(0.0))
+                            .when_some(dot_col, |el, col| {
+                                el.child(div().size(px(8.0)).rounded_full().bg(col).flex_shrink_0())
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(14.0))
+                                    .font_weight(if is_active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(row_fg)
+                                    .truncate()
+                                    .child(label),
+                            ),
+                    )
+                    .when(is_active, |el| {
+                        el.child(icon(IconKind::Check, 14.0, row_fg))
+                    }),
+            );
+        }
+
+        // 2. Thư mục công việc
+        menu = menu
+            .child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.border))
+            .child(section_hdr(t(lang, "Thư mục công việc", "Work folder")));
+
         let none_active = current_folder_id.is_none();
         let tid_none = tid.to_string();
         menu = menu.child(
@@ -3538,28 +3522,28 @@ impl ChatPaneView {
                 .id("work-folder-opt-none")
                 .w_full()
                 .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(7.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
+                .py(px(8.0))
+                .rounded(px(9.0))
                 .bg(if none_active {
                     pal.accent_soft
                 } else {
                     gpui::transparent_black()
                 })
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
                 .cursor_pointer()
-                .hover(move |s| s.bg(if none_active { pal.accent_soft } else { pal.surface3 }))
+                .hover(move |s| s.bg(if none_active { pal.accent_soft } else { pal.surface2 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.work_folder_menu_open = false;
+                    this.work_action_menu_open = false;
                     work_actions::set_thread_folder(this.store.clone(), tid_none.clone(), None, cx);
                     cx.notify();
                 }))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(14.0))
                         .font_weight(if none_active {
                             FontWeight::SEMIBOLD
                         } else {
@@ -3569,13 +3553,9 @@ impl ChatPaneView {
                         .child(t(lang, "Không gắn", "No folder")),
                 )
                 .when(none_active, |el| {
-                    el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
+                    el.child(icon(IconKind::Check, 14.0, pal.accent_fg))
                 }),
         );
-
-        if !folders.is_empty() {
-            menu = menu.child(div().my(px(2.0)).h(px(1.0)).w_full().bg(pal.border));
-        }
 
         for folder in folders {
             let is_active = current_folder_id.as_deref() == Some(folder.id.as_str());
@@ -3590,22 +3570,22 @@ impl ChatPaneView {
                     ))))
                     .w_full()
                     .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(7.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
                     .bg(if is_active {
                         pal.accent_soft
                     } else {
                         gpui::transparent_black()
                     })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(if is_active { pal.accent_soft } else { pal.surface3 }))
+                    .hover(move |s| s.bg(if is_active { pal.accent_soft } else { pal.surface2 }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.work_folder_menu_open = false;
+                        this.work_action_menu_open = false;
                         work_actions::set_thread_folder(
                             this.store.clone(),
                             tid_set.clone(),
@@ -3620,14 +3600,14 @@ impl ChatPaneView {
                             .min_w(px(0.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(9.0))
                             .child(div().size(px(8.0)).rounded_full().bg(dot_col).flex_shrink_0())
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .truncate()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .font_weight(if is_active {
                                         FontWeight::SEMIBOLD
                                     } else {
@@ -3638,40 +3618,33 @@ impl ChatPaneView {
                             ),
                     )
                     .when(is_active, |el| {
-                        el.child(icon(IconKind::Check, 13.0, pal.accent_fg))
+                        el.child(icon(IconKind::Check, 14.0, pal.accent_fg))
                     }),
             );
         }
 
-        div()
-            .id("work-folder-scrim")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.work_folder_menu_open = false;
-                    cx.notify();
-                }),
-            )
-            .child(menu)
-            .into_any_element()
-    }
-
-    fn render_work_snooze_menu(
-        &self,
-        tid: &str,
-        lang: Lang,
-        pal: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let now = work_actions::now_ms();
-        let targets = compute_snooze_targets(now);
-        let is_snoozed = is_snoozed_active(self.store.read(cx).work_meta_for(tid), now);
+        // 3. Hẹn nhắc lại (Snooze)
+        let snooze_header = if is_snoozed {
+            if let Some(lbl) = snooze_until_ms.map(fmt_time).filter(|s| !s.is_empty()) {
+                format!("{} ({lbl})", t(lang, "Hẹn nhắc lại", "Snooze reminder"))
+            } else {
+                t(lang, "Hẹn nhắc lại", "Snooze reminder").to_string()
+            }
+        } else {
+            t(lang, "Hẹn nhắc lại", "Snooze reminder").to_string()
+        };
+        menu = menu
+            .child(div().my(px(4.0)).h(px(1.0)).w_full().bg(pal.border))
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pt(px(4.0))
+                    .pb(px(3.0))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if is_snoozed { pal.amber } else { pal.muted })
+                    .child(snooze_header),
+            );
 
         let presets: [(&'static str, &'static str, Option<i64>, bool); 4] = [
             (
@@ -3700,27 +3673,7 @@ impl ChatPaneView {
             ),
         ];
 
-        let mut menu = div()
-            .id("work-snooze-popover")
-            .absolute()
-            .top(px(54.0))
-            .right(px(90.0))
-            .w(px(210.0))
-            .p(px(5.0))
-            .rounded(px(11.0))
-            .bg(pal.glass)
-            .border_1()
-            .border_color(pal.border_strong)
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-
         for (id, label, until_opt, is_clear) in presets {
-            if is_clear {
-                menu = menu.child(div().my(px(2.0)).h(px(1.0)).w_full().bg(pal.border));
-            }
             let tid_s = tid.to_string();
             let fg = if is_clear {
                 if is_snoozed { pal.danger } else { pal.muted }
@@ -3737,33 +3690,38 @@ impl ChatPaneView {
             } else {
                 IconKind::Clock
             };
+            let hov_bg = if is_clear && is_snoozed {
+                pal.danger_soft
+            } else {
+                pal.surface2
+            };
             menu = menu.child(
                 div()
                     .id(id)
                     .w_full()
                     .px(px(10.0))
-                    .py(px(7.5))
-                    .rounded(px(7.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .text_size(px(12.5))
+                    .gap(px(9.0))
+                    .text_size(px(14.0))
                     .text_color(fg)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface3))
+                    .hover(move |s| s.bg(hov_bg))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.work_snooze_menu_open = false;
+                        this.work_action_menu_open = false;
                         work_actions::snooze_thread(this.store.clone(), tid_s.clone(), until_opt, cx);
                         cx.notify();
                     }))
-                    .child(icon(ico_kind, 13.5, ico_col))
+                    .child(icon(ico_kind, 15.0, ico_col))
                     .child(label),
             );
         }
 
         div()
-            .id("work-snooze-scrim")
+            .id("work-action-scrim")
             .absolute()
             .top_0()
             .left_0()
@@ -3773,7 +3731,7 @@ impl ChatPaneView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
-                    this.work_snooze_menu_open = false;
+                    this.work_action_menu_open = false;
                     cx.notify();
                 }),
             )
@@ -3860,197 +3818,95 @@ fn render_empty_pane(
     lang: Lang,
     pal: Palette,
 ) -> AnyElement {
-    let logo = media_cache::zelo_logo();
-    let logo_el: AnyElement = if let Some(img_arc) = logo {
-        div()
-            .size(px(44.0))
-            .rounded(px(11.0))
-            .overflow_hidden()
-            .bg(pal.surface2)
-            .border_1()
-            .border_color(pal.border)
-            .flex_shrink_0()
-            .child(
-                img(ImageSource::Render(img_arc))
-                    .size(px(44.0))
-                    .rounded(px(11.0))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .into_any_element()
-    } else {
-        div()
-            .size(px(44.0))
-            .rounded(px(11.0))
-            .bg(pal.accent)
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .child(icon(IconKind::Chat, 22.0, pal.accent_ink))
-            .into_any_element()
-    };
-
     let cmd_key = if cfg!(target_os = "macos") {
         "Cmd+K"
     } else {
         "Ctrl+K"
     };
-    let search_key = if cfg!(target_os = "macos") {
-        "Cmd+Shift+F"
+    let guidance = if cfg!(target_os = "macos") {
+        t(
+            lang,
+            "Chọn cuộc trò chuyện từ danh sách bên trái, hoặc nhấn Cmd+K để tìm và chuyển nhanh.",
+            "Choose a conversation from the left list, or press Cmd+K to jump anywhere.",
+        )
     } else {
-        "Ctrl+Shift+F"
-    };
-
-    let shortcut_row = |id: &'static str,
-                        label: &'static str,
-                        keycap: &'static str,
-                        clickable: bool| {
-        div()
-            .id(id)
-            .w_full()
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(8.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .when(clickable, |d| {
-                d.cursor_pointer().hover(move |s| s.bg(pal.surface2))
-            })
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(pal.text2)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .px(px(7.0))
-                    .py(px(2.5))
-                    .rounded(px(6.0))
-                    .bg(pal.surface2)
-                    .border_1()
-                    .border_color(pal.border)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(pal.text)
-                    .child(keycap),
-            )
+        t(
+            lang,
+            "Chọn cuộc trò chuyện từ danh sách bên trái, hoặc nhấn Ctrl+K để tìm và chuyển nhanh.",
+            "Choose a conversation from the left list, or press Ctrl+K to jump anywhere.",
+        )
     };
 
     let st_cmd = store.clone();
-    let row_cmd = shortcut_row(
-        "empty-shortcut-cmd",
-        t(lang, "Bảng lệnh nhanh", "Command Palette"),
-        cmd_key,
-        true,
-    )
-    .on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        st_cmd.update(cx, |s, cx| {
-            if !s.app_lock.locked() {
-                s.close_popovers();
-                s.command_palette_open = true;
-                cx.notify();
-            }
-        });
-    });
-
-    let st_search = store.clone();
-    let row_search = shortcut_row(
-        "empty-shortcut-search",
-        t(lang, "Tìm toàn cục", "Global search"),
-        search_key,
-        true,
-    )
-    .on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        st_search.update(cx, |s, cx| {
-            s.rail_tab = 0;
-            s.search_open = true;
-            cx.notify();
-        });
-    });
-
-    let row_snippet = shortcut_row(
-        "empty-shortcut-snippet",
-        t(lang, "Tin nhắn nhanh trong khung soạn", "Quick snippets in composer"),
-        "/",
-        false,
-    );
-
     let st_open = store.clone();
-    let card = div()
-        .w_full()
-        .max_w(px(380.0))
-        .p(px(24.0))
-        .rounded(px(14.0))
-        .bg(pal.surface)
-        .border_1()
-        .border_color(pal.border)
+
+    let actions_row = div()
+        .mt(px(20.0))
         .flex()
-        .flex_col()
-        .gap(px(16.0))
+        .items_center()
+        .justify_center()
+        .flex_wrap()
+        .gap(px(10.0))
         .child(
             div()
+                .id("empty-shortcut-cmd")
+                .h(px(38.0))
+                .px(px(16.0))
+                .rounded(px(10.0))
+                .bg(pal.surface2)
+                .border_1()
+                .border_color(pal.border)
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .child(logo_el)
+                .gap(px(10.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.surface3))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    st_cmd.update(cx, |s, cx| {
+                        if !s.app_lock.locked() {
+                            s.close_popovers();
+                            s.command_palette_open = true;
+                            cx.notify();
+                        }
+                    });
+                })
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(16.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(pal.text)
-                                .child(t(lang, "Chọn một hội thoại", "Select a conversation")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(pal.muted)
-                                .child(t(
-                                    lang,
-                                    "Mở từ danh sách bên trái hoặc dùng phím tắt.",
-                                    "Open from the sidebar or jump with a shortcut.",
-                                )),
-                        ),
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text2)
+                        .child(t(lang, "Tìm hội thoại hoặc lệnh", "Find conversation or command")),
+                )
+                .child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .bg(pal.surface)
+                        .border_1()
+                        .border_color(pal.border)
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.muted)
+                        .child(cmd_key),
                 ),
-        )
-        .child(div().w_full().h(px(1.0)).bg(pal.border))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(row_cmd)
-                .child(row_search)
-                .child(row_snippet),
         )
         .when(compact_layout, |el| {
             el.child(
                 div()
                     .id("chat-empty-open-list")
-                    .w_full()
-                    .py(px(8.0))
-                    .rounded(px(9.0))
+                    .h(px(38.0))
+                    .px(px(16.0))
+                    .rounded(px(10.0))
                     .bg(pal.accent_soft)
-                    .border_1()
-                    .border_color(pal.accent_border)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.0))
-                    .text_size(px(12.5))
+                    .gap(px(7.0))
+                    .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(pal.accent)
+                    .text_color(pal.accent_fg)
                     .cursor_pointer()
                     .hover(move |s| s.bg(pal.surface2))
                     .on_click(move |_, _, cx| {
@@ -4075,7 +3931,7 @@ fn render_empty_pane(
                             st_open.update(cx, |s, _| s.shell_settings = updated);
                         }
                     })
-                    .child(icon(IconKind::Chat, 14.0, pal.accent))
+                    .child(icon(IconKind::Chat, 15.0, pal.accent_fg))
                     .child(t(lang, "Mở danh sách hội thoại", "Open conversations")),
             )
         });
@@ -4085,13 +3941,37 @@ fn render_empty_pane(
         .flex_1()
         .min_w(px(0.0))
         .h_full()
-        .bg(pal.chat_bg)
+        .bg(pal.surface)
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .p(px(24.0))
-        .child(card)
+        .p(px(40.0))
+        .child(
+            div()
+                .w_full()
+                .max_w(px(440.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .text_center()
+                .child(
+                    div()
+                        .text_size(px(22.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(pal.text)
+                        .child(t(lang, "Chọn một hội thoại", "Select a conversation")),
+                )
+                .child(
+                    div()
+                        .mt(px(8.0))
+                        .text_size(px(15.0))
+                        .line_height(px(23.0))
+                        .text_color(pal.muted)
+                        .child(guidance),
+                )
+                .child(actions_row),
+        )
         .into_any_element()
 }
 
