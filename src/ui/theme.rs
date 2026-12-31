@@ -410,12 +410,12 @@ fn dark_palette_for(primary_raw: u32) -> Palette {
     };
     let ink_rgb = contrast_ink_rgb(acc_rgb);
     let mine_rgb = if is_default {
-        0x132b2a
+        0x132a29
     } else {
-        mix_rgb(0x12151b, acc_rgb, 0.24)
+        mix_rgb(0x141820, acc_rgb, 0.24)
     };
     let mine_bd_rgb = if is_default {
-        0x2dd4bf
+        0x1f4745
     } else {
         mix_rgb(acc_rgb, 0xffffff, 0.25)
     };
@@ -434,32 +434,32 @@ fn dark_palette_for(primary_raw: u32) -> Palette {
         is_dark: true,
         is_oled: false,
         canvas: hex(0x090b0e),
-        pane_border: hex(0x242934),
+        pane_border: hex(0x252c38),
         control_track: hexa(0x090b0e, 0.70),
         bg: hex(0x101318),
-        bg2: hex(0x161a22),
+        bg2: hex(0x11141a),
         rail: hex(0x101318),
-        rail_fg: hex(0x8e95a3),
-        rail_ink_rgb: 0xf1f3f5,
-        rail_ink: hex(0xf1f3f5),
-        rail_hover: hex(0x181c24),
+        rail_fg: hex(0x939aa8),
+        rail_ink_rgb: 0xf3f4f6,
+        rail_ink: hex(0xf3f4f6),
+        rail_hover: hex(0x1a1f29),
         rail_active: hexa(acc_rgb, 0.16),
-        panel2: hex(0x161a22),
-        chat_bg: hex(0x12151b),
-        surface: hex(0x12151b),
-        surface2: hex(0x181c24),
-        surface3: hex(0x202631),
-        glass: hexa(0x12151b, 0.94),
-        border: hex(0x222732),
-        line_soft: hex(0x1b2029),
-        border_strong: hex(0x2f3646),
-        pinned_bg: hexa(0x161a22, 0.94),
-        composer_bg: hex(0x161a22),
-        hover_subtle: hexa(0xffffff, 0.05),
-        text: hex(0xf1f3f5),
-        text2: hex(0xc8ced8),
-        muted: hex(0x8e95a3),
-        faint: hex(0x636a78),
+        panel2: hex(0x11141a),
+        chat_bg: hex(0x141820),
+        surface: hex(0x141820),
+        surface2: hex(0x1a1f29),
+        surface3: hex(0x212734),
+        glass: hexa(0x141820, 0.96),
+        border: hex(0x252c38),
+        line_soft: hex(0x1d232e),
+        border_strong: hex(0x323b4c),
+        pinned_bg: hexa(0x1a1f29, 0.94),
+        composer_bg: hex(0x141820),
+        hover_subtle: hexa(0xffffff, 0.055),
+        text: hex(0xf3f4f6),
+        text2: hex(0xd1d5db),
+        muted: hex(0x939aa8),
+        faint: hex(0x687082),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
         accent2: hex(acc2_rgb),
@@ -474,7 +474,11 @@ fn dark_palette_for(primary_raw: u32) -> Palette {
         badge: hex(0xe53935),
         green: hex(0x2dd4bf),
         mine: hex(mine_rgb),
-        mine_border: hexa(mine_bd_rgb, 0.28),
+        mine_border: if is_default {
+            hex(mine_bd_rgb)
+        } else {
+            hexa(mine_bd_rgb, 0.28)
+        },
         danger: hex(0xf87171),
         danger_soft: hexa(0xf87171, 0.15),
         danger_border: hexa(0xf87171, 0.36),
@@ -602,14 +606,14 @@ fn light_palette_for(primary_raw: u32) -> Palette {
     let ink_rgb = contrast_ink_rgb(acc_rgb);
     let rail_ink = 0x18181b;
     let mine_rgb = if is_default {
-        0xe6f4f1
+        0xeef6f4
     } else {
-        mix_rgb(0xfaf9f6, acc_rgb, 0.12)
+        mix_rgb(0xfdfcfa, acc_rgb, 0.12)
     };
     let mine_bd_rgb = if is_default {
-        0x99d5cc
+        0xcde5e0
     } else {
-        mix_rgb(0xfaf9f6, acc_rgb, 0.32)
+        mix_rgb(0xfdfcfa, acc_rgb, 0.32)
     };
     let (g0, g1, gh0, gh1) = if is_default {
         (0x13847b, 0x0f766e, 0x0f766e, 0x115e59)
@@ -625,32 +629,32 @@ fn light_palette_for(primary_raw: u32) -> Palette {
     Palette {
         is_dark: false,
         is_oled: false,
-        canvas: hex(0xeceae4),
-        pane_border: hex(0xddd9ce),
-        control_track: hex(0xe8e5dc),
-        bg: hex(0xf7f5ef),
-        bg2: hex(0xf0ede6),
-        rail: hex(0xf7f5ef),
-        rail_fg: hex(0x63615a),
+        canvas: hex(0xeceae3),
+        pane_border: hex(0xdfdbd0),
+        control_track: hex(0xeae6dc),
+        bg: hex(0xf6f4ee),
+        bg2: hex(0xf5f3ec),
+        rail: hex(0xf6f4ee),
+        rail_fg: hex(0x66635b),
         rail_ink_rgb: rail_ink,
         rail_ink: hex(rail_ink),
-        rail_hover: hex(0xe8e5dc),
-        rail_active: hexa(acc_rgb, 0.11),
-        panel2: hex(0xf7f5ef),
-        chat_bg: hex(0xfaf9f6),
-        surface: hex(0xfaf9f6),
-        surface2: hex(0xf3f1eb),
-        surface3: hex(0xe8e5dc),
-        glass: hexa(0xfaf9f6, 0.96),
-        border: hex(0xe2dfd5),
+        rail_hover: hex(0xeae6dc),
+        rail_active: hexa(acc_rgb, 0.10),
+        panel2: hex(0xf6f4ee),
+        chat_bg: hex(0xfdfcfa),
+        surface: hex(0xfdfcfa),
+        surface2: hex(0xf2efe7),
+        surface3: hex(0xeae6dc),
+        glass: hexa(0xfdfcfa, 0.96),
+        border: hex(0xdfdbd0),
         line_soft: hex(0xebe8df),
         border_strong: hex(0xc9c4b8),
-        pinned_bg: hex(0xf3f1eb),
-        composer_bg: hex(0xf3f1eb),
-        hover_subtle: hexa(0x18181b, 0.045),
+        pinned_bg: hex(0xf2efe7),
+        composer_bg: hex(0xfdfcfa),
+        hover_subtle: hex(0xeae6dc),
         text: hex(0x18181b),
         text2: hex(0x3f3f46),
-        muted: hex(0x63615a),
+        muted: hex(0x66635b),
         faint: hex(0x8c897f),
         accent_rgb: acc_rgb,
         accent: hex(acc_rgb),
@@ -1124,39 +1128,40 @@ mod tests {
             (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
         };
 
-        // Light: Warm Architectural Paper + Deep Pine
+        // Light: Warm Editorial Paper + Deep Pine (Mẫu 1)
         let light = palette_with_options(true, false, DEFAULT_PRIMARY_SENTINEL);
-        assert_eq!(light.canvas, hex(0xeceae4));
-        assert_eq!(light.bg, hex(0xf7f5ef));
-        assert_eq!(light.bg2, hex(0xf0ede6));
-        assert_eq!(light.surface, hex(0xfaf9f6));
-        assert_eq!(light.surface2, hex(0xf3f1eb));
-        assert_eq!(light.surface3, hex(0xe8e5dc));
-        assert_eq!(light.chat_bg, hex(0xfaf9f6));
-        assert_eq!(light.composer_bg, hex(0xf3f1eb));
-        assert_eq!(light.border, hex(0xe2dfd5));
-        assert_eq!(light.pane_border, hex(0xddd9ce));
+        assert_eq!(light.canvas, hex(0xeceae3));
+        assert_eq!(light.bg, hex(0xf6f4ee));
+        assert_eq!(light.bg2, hex(0xf5f3ec));
+        assert_eq!(light.surface, hex(0xfdfcfa));
+        assert_eq!(light.surface2, hex(0xf2efe7));
+        assert_eq!(light.surface3, hex(0xeae6dc));
+        assert_eq!(light.chat_bg, hex(0xfdfcfa));
+        assert_eq!(light.composer_bg, hex(0xfdfcfa));
+        assert_eq!(light.border, hex(0xdfdbd0));
+        assert_eq!(light.pane_border, hex(0xdfdbd0));
         assert_eq!(light.accent_rgb, 0x0f766e);
-        assert_eq!(light.mine, hex(0xe6f4f1));
-        assert_eq!(light.mine_border, hex(0x99d5cc));
+        assert_eq!(light.mine, hex(0xeef6f4));
+        assert_eq!(light.mine_border, hex(0xcde5e0));
         assert!(contrast(light.accent, light.surface) >= 5.0);
         assert!(contrast(light.accent, hex(0xffffff)) >= 5.2);
         assert!(contrast(light.accent_ink, light.accent) >= 4.5);
 
-        // Dark: Obsidian Slate + Bright Pine
+        // Dark: Obsidian Slate + Bright Pine (Mẫu 1)
         let dark = palette_with_options(false, false, DEFAULT_PRIMARY_SENTINEL);
         assert_eq!(dark.canvas, hex(0x090b0e));
         assert_eq!(dark.bg, hex(0x101318));
-        assert_eq!(dark.bg2, hex(0x161a22));
-        assert_eq!(dark.surface, hex(0x12151b));
-        assert_eq!(dark.surface2, hex(0x181c24));
-        assert_eq!(dark.surface3, hex(0x202631));
-        assert_eq!(dark.chat_bg, hex(0x12151b));
-        assert_eq!(dark.composer_bg, hex(0x161a22));
-        assert_eq!(dark.border, hex(0x222732));
-        assert_eq!(dark.pane_border, hex(0x242934));
+        assert_eq!(dark.bg2, hex(0x11141a));
+        assert_eq!(dark.surface, hex(0x141820));
+        assert_eq!(dark.surface2, hex(0x1a1f29));
+        assert_eq!(dark.surface3, hex(0x212734));
+        assert_eq!(dark.chat_bg, hex(0x141820));
+        assert_eq!(dark.composer_bg, hex(0x141820));
+        assert_eq!(dark.border, hex(0x252c38));
+        assert_eq!(dark.pane_border, hex(0x252c38));
         assert_eq!(dark.accent_rgb, 0x14b8a6);
-        assert_eq!(dark.mine, hex(0x132b2a));
+        assert_eq!(dark.mine, hex(0x132a29));
+        assert_eq!(dark.mine_border, hex(0x1f4745));
         assert!(contrast(dark.accent, dark.surface) >= 7.0);
         assert!(contrast(dark.accent_ink, dark.accent) >= 7.0);
 

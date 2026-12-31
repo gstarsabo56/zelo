@@ -161,6 +161,7 @@ pub struct RootShell {
     lightbox: Entity<lightbox::LightboxView>,
     modals: Entity<modals::GlobalModalsView>,
     mobile_dock: Entity<mobile_dock::MobileDockView>,
+    workspace_bar: Entity<workspace_bar::WorkspaceBarView>,
     mobile_view: u8,
     mobile_view_gen: u64,
     pending_geom: Option<system::WindowGeom>,
@@ -257,6 +258,7 @@ impl RootShell {
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx, false));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
         let mobile_dock = cx.new(|cx| mobile_dock::MobileDockView::new(store.clone(), cx));
+        let workspace_bar = cx.new(|cx| workspace_bar::WorkspaceBarView::new(store.clone(), cx));
 
         crate::app::wallpaper::sync(&store, cx);
         let mut subs = Vec::new();
@@ -438,6 +440,7 @@ impl RootShell {
             lightbox,
             modals,
             mobile_dock,
+            workspace_bar,
             mobile_view: 0,
             mobile_view_gen: 0,
             pending_geom: None,
@@ -979,6 +982,10 @@ impl RootShell {
             if self.store.read(cx).storage_modal_open
                 && self.storage_modal.update(cx, |m, cx| m.handle_escape(cx))
             {
+                cx.stop_propagation();
+                return;
+            }
+            if self.workspace_bar.update(cx, |b, cx| b.handle_escape(cx)) {
                 cx.stop_propagation();
                 return;
             }
@@ -1863,6 +1870,9 @@ impl Render for RootShell {
                 .bg(pal.bg)
                 .text_color(pal.text)
                 .when(needs_csd, |d| d.child(render_csd_titlebar(&title, pal, window)))
+                .when(cfg!(target_os = "macos") && !needs_csd, |d| {
+                    d.pt(px(32.0))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -1917,10 +1927,14 @@ impl Render for RootShell {
         let call_bar = call::render_call_bar(&self.store, window, cx);
 
         let has_call_bar = call_bar.is_some();
-        let canvas_pad_v = if is_mobile { 0.0 } else { 16.0 };
+        let topbar_h = if !is_mobile {
+            workspace_bar::WORKSPACE_BAR_HEIGHT_PX
+        } else {
+            0.0
+        };
         let stage_h_f32 = (vh as f32
             - if needs_csd { 34.0 } else { 0.0 }
-            - canvas_pad_v
+            - topbar_h
             - if has_call_bar { 44.0 } else { 0.0 })
             .max(320.0);
         self.last_stage_h = stage_h_f32;
@@ -1974,7 +1988,7 @@ impl Render for RootShell {
             .size_full()
             .overflow_hidden()
             .font_family(theme::current_ui_font_family())
-            .bg(if is_mobile { pal.bg } else { pal.canvas })
+            .bg(pal.surface)
             .text_color(pal.text);
         let hotkey_recording = self.store.read(cx).settings_open
             && self.settings_modal.read(cx).is_recording_hotkey_pub();
@@ -1987,19 +2001,24 @@ impl Render for RootShell {
             root = root.child(render_csd_titlebar(&title, pal, window));
         }
 
+        if !is_mobile {
+            root = root.child(self.workspace_bar.clone());
+        }
+
         if let Some(bar) = call_bar {
             root = root.child(bar);
         }
 
-        // Bố cục Zelo Work OS không thanh Rail dọc: mọi vùng chức năng là tấm nổi (Floating Panes)
-        // cách nhau 8px, bo góc 12px trên nền khung `pal.canvas`.
+        // Bố cục Editorial Paper Desk (Mẫu 1):
+        // Thanh đỉnh 56px -> Thân toàn màn hình với viền tóc 1px phân tách Sidebar | Reading Sheet | [Split] | [Hồ sơ].
+        // Khi mở bảng Đầu việc (`TasksHub`) hoặc Danh bạ, ẩn danh sách hội thoại để nội dung làm chủ khung nhìn thoáng rộng.
         let eff_vw = if vw > 100.0 { vw } else { self.last_viewport.0 };
         let sb_w = sidebar::compute_sidebar_width(is_compact, eff_vw);
         let nav_panel_w = sb_w;
         let dock_p = self.dock_slide_progress.clamp(0.0, 1.0);
         let float_p = self.floating_slide_progress.clamp(0.0, 1.0);
-        let show_docked_nav = dock_p > 0.002 && !is_mobile;
-        let show_floating_nav = !show_docked_nav && float_p > 0.002 && !is_mobile;
+        let show_docked_nav = dock_p > 0.002 && !is_mobile && !is_tasks_hub;
+        let show_floating_nav = !show_docked_nav && float_p > 0.002 && !is_mobile && !is_tasks_hub;
         let nav_open_p = if show_docked_nav { dock_p } else { float_p };
         let nav_sliding = (show_docked_nav && dock_p < 0.998) || (show_floating_nav && float_p < 0.998);
         let nav_visually_open = (show_docked_nav && dock_p > 0.5) || (show_floating_nav && float_p > 0.5);
@@ -2011,8 +2030,7 @@ impl Render for RootShell {
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
-            .overflow_hidden()
-            .when(!is_mobile, |d| d.p(px(8.0)).gap(px(8.0)));
+            .overflow_hidden();
 
         if show_docked_nav {
             let nav_w = nav_panel_w * dock_p;
@@ -2060,10 +2078,9 @@ impl Render for RootShell {
                         .w(px(nav_panel_w))
                         .h_full()
                         .ml(px(shift_x))
-                        .rounded(px(12.0))
                         .bg(pal.bg)
-                        .border_1()
-                        .border_color(pal.pane_border)
+                        .border_r_1()
+                        .border_color(pal.border)
                         .overflow_hidden()
                         .flex()
                         .flex_row()
@@ -2079,8 +2096,7 @@ impl Render for RootShell {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .overflow_hidden()
-            .when(!is_mobile, |d| d.gap(px(8.0)));
+            .overflow_hidden();
 
         let primary_pane_content = if is_tasks_hub {
             self.tasks_hub.clone().into_any_element()
@@ -2096,28 +2112,22 @@ impl Render for RootShell {
                 .min_w(px(0.0))
                 .h_full()
                 .bg(pal.surface)
-                .when(!is_mobile, |d| {
-                    d.rounded(px(12.0))
-                        .border_1()
-                        .border_color(pal.pane_border)
-                })
                 .overflow_hidden()
                 .child(primary_pane_content),
         );
 
         if show_split_pane {
             let docked_sidebar_w = if show_docked_nav { nav_panel_w * dock_p } else { 0.0 };
-            let stage_avail_w = (eff_vw as f32 - docked_sidebar_w - 32.0).max(680.0);
-            let split_w = (stage_avail_w * 0.44).clamp(340.0, 620.0);
+            let stage_avail_w = (eff_vw as f32 - docked_sidebar_w).max(680.0);
+            let split_w = (stage_avail_w * 0.40).clamp(340.0, 560.0);
             main_stage = main_stage.child(
                 div()
                     .w(px(split_w))
                     .flex_shrink_0()
                     .h_full()
-                    .rounded(px(12.0))
                     .bg(pal.surface)
-                    .border_1()
-                    .border_color(pal.pane_border)
+                    .border_l_1()
+                    .border_color(pal.border)
                     .overflow_hidden()
                     .child(self.split_pane.clone()),
             );
@@ -2128,12 +2138,9 @@ impl Render for RootShell {
                 div()
                     .h_full()
                     .flex_shrink_0()
-                    .when(!is_mobile, |d| {
-                        d.rounded(px(12.0))
-                            .border_1()
-                            .border_color(pal.pane_border)
-                            .bg(pal.surface)
-                    })
+                    .bg(pal.bg)
+                    .border_l_1()
+                    .border_color(pal.border)
                     .overflow_hidden()
                     .child(info::render_info_panel(&self.info)),
             );

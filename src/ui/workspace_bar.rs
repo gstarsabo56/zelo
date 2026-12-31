@@ -1,28 +1,32 @@
-//! Thanh lệnh không gian làm việc toàn cục 38px (Global Workspace Command Bar)
-//! hiển thị trên cùng ở chế độ Desktop đã đăng nhập:
-//! - Trái: Biểu trưng Zelo + chuyển nhanh Đa hồ sơ tài khoản (1-click popover).
-//! - Giữa: Thanh tìm kiếm & Command Palette (`Cmd K` / `Ctrl K`).
-//! - Phải: Trạng thái kết nối mạng + đổi Sáng/Tối + Sao lưu mã hoá + Khoá ứng dụng + Thiết lập.
+//! Thanh điều hướng đỉnh 56px theo phong cách Editorial Paper Desk (Mẫu 1):
+//! - Trái: Khoảng an toàn đèn giao thông macOS + chữ thương hiệu `Zelo` + đúng 3 mục lớn
+//!   (`Hộp thư`, `Đầu việc`, `Danh bạ`).
+//! - Giữa: 1 thanh tìm kiếm / Command Palette duy nhất (`Cmd K` / `Ctrl K`).
+//! - Phải: 2 nút điềm tĩnh — `Chia đôi` (Split-View) và Menu Tài khoản (gom Đa tài khoản,
+//!   Cloud, Sao lưu mã hóa, Khóa ứng dụng, Đổi Sáng/Tối và Thiết lập vào 1 popover gọn).
 
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, ImageSource, MouseButton, ObjectFit, Render,
-    SharedString, Subscription, Window, anchored, deferred, div, img, point,
+    AnyElement, App, BoxShadow, Context, Entity, FontWeight, MouseButton, Render, SharedString,
+    Subscription, Window, anchored, deferred, div, point,
 };
-use gpui_component::tooltip::Tooltip;
 use serde_json::json;
 
-use crate::app::{AppStore, ConnectionState, media_cache, profile_actions};
+use crate::app::{
+    AppStore, ConnectionState, WorkNavView, chat_actions, profile_actions, social_actions,
+    work_actions,
+};
 use crate::i18n::{Lang, t};
+use crate::ui::common::avatar_squircle;
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::settings;
-use crate::ui::theme::{Palette, palette};
+use crate::ui::theme::{Palette, hexa, palette};
 use crate::ui::zoom::{logical, px};
 
-/// Chiều cao cố định (logical px) của thanh lệnh không gian làm việc.
-pub const WORKSPACE_BAR_HEIGHT_PX: f32 = 38.0;
+/// Chiều cao cố định (logical px) của thanh đỉnh Editorial Paper Desk.
+pub const WORKSPACE_BAR_HEIGHT_PX: f32 = 56.0;
 
 #[derive(Clone, PartialEq, Eq)]
 struct WorkspaceBarSnapshot {
@@ -33,18 +37,23 @@ struct WorkspaceBarSnapshot {
     oled_dark: bool,
     lang: Lang,
     me_name: String,
+    me_avatar: String,
+    account: String,
     active_profile_id: String,
     profiles_sig: Vec<(String, String, Option<String>, bool)>,
     connection_state: ConnectionState,
-    settings_open: bool,
-    backup_modal_open: bool,
-    command_palette_open: bool,
+    work_nav: WorkNavView,
+    rail_tab: usize,
+    open_tasks: usize,
+    overdue_tasks: usize,
+    split_open: bool,
     app_lock_enabled: bool,
     has_blocking_overlay: bool,
 }
 
 impl WorkspaceBarSnapshot {
     fn from_store(s: &AppStore) -> Self {
+        let now_ms = work_actions::now_ms();
         let profiles_sig = s
             .profiles
             .iter()
@@ -65,12 +74,16 @@ impl WorkspaceBarSnapshot {
             oled_dark: s.shell_settings.oled_dark,
             lang: s.lang(),
             me_name: s.me.name.clone(),
+            me_avatar: s.me.avatar.clone(),
+            account: s.account.clone(),
             active_profile_id: s.active_profile_id.clone(),
             profiles_sig,
             connection_state: s.connection_state.clone(),
-            settings_open: s.settings_open,
-            backup_modal_open: s.backup_modal_open,
-            command_palette_open: s.command_palette_open,
+            work_nav: s.work_nav.clone(),
+            rail_tab: s.rail_tab,
+            open_tasks: s.open_task_count(),
+            overdue_tasks: s.overdue_task_count(now_ms),
+            split_open: s.split_thread_id.is_some(),
             app_lock_enabled: s.app_lock.enabled,
             has_blocking_overlay: s.settings_open
                 || s.command_palette_open
@@ -84,8 +97,8 @@ impl WorkspaceBarSnapshot {
 
 pub struct WorkspaceBarView {
     store: Entity<AppStore>,
-    profile_menu_open: bool,
-    profile_menu_closed_at: Option<Instant>,
+    account_menu_open: bool,
+    account_menu_closed_at: Option<Instant>,
     last_snapshot: WorkspaceBarSnapshot,
     _sub: Subscription,
 }
@@ -95,833 +108,800 @@ impl WorkspaceBarView {
         let initial_snapshot = WorkspaceBarSnapshot::from_store(store.read(cx));
         let sub = cx.observe(&store, |this, store, cx| {
             let next = WorkspaceBarSnapshot::from_store(store.read(cx));
-            let closed_menu = if this.profile_menu_open && next.has_blocking_overlay {
-                this.profile_menu_open = false;
-                true
-            } else {
-                false
-            };
-            if next != this.last_snapshot || closed_menu {
+            if next.has_blocking_overlay && this.account_menu_open {
+                this.account_menu_open = false;
+            }
+            if next != this.last_snapshot {
                 this.last_snapshot = next;
                 cx.notify();
             }
         });
         Self {
             store,
-            profile_menu_open: false,
-            profile_menu_closed_at: None,
+            account_menu_open: false,
+            account_menu_closed_at: None,
             last_snapshot: initial_snapshot,
             _sub: sub,
         }
     }
 
-    /// Đóng popover chuyển tài khoản khi nhấn Escape. Trả về `true` nếu đã tiêu thụ phím.
     pub fn handle_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.profile_menu_open {
-            self.profile_menu_open = false;
-            self.profile_menu_closed_at = Some(Instant::now());
+        if self.account_menu_open {
+            self.account_menu_open = false;
+            self.account_menu_closed_at = Some(Instant::now());
             cx.notify();
-            true
-        } else {
-            false
+            return true;
         }
+        false
     }
 
-    fn close_profile_menu(&mut self, cx: &mut Context<Self>) {
-        if self.profile_menu_open {
-            self.profile_menu_open = false;
-            self.profile_menu_closed_at = Some(Instant::now());
-            cx.notify();
-        }
-    }
-
-    fn toggle_profile_menu(&mut self, cx: &mut Context<Self>) {
-        if self.profile_menu_open {
-            self.close_profile_menu(cx);
-            return;
-        }
-        // Chống mở lại ngay lập tức khi `on_mouse_down_out` vừa đóng popover cùng cú click.
-        if let Some(at) = self.profile_menu_closed_at {
-            if at.elapsed() < Duration::from_millis(180) {
+    fn toggle_account_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(closed_at) = self.account_menu_closed_at {
+            if closed_at.elapsed() < Duration::from_millis(160) {
                 return;
             }
         }
-        self.profile_menu_open = true;
-        profile_actions::refresh_profiles_async(self.store.clone(), cx);
+        let next = !self.account_menu_open;
+        self.account_menu_open = next;
+        if next {
+            profile_actions::refresh_profiles_async(self.store.clone(), cx);
+        }
         cx.notify();
     }
 
-    fn render_icon_action(
-        id: &'static str,
-        kind: IconKind,
-        active: bool,
-        tip: &'static str,
-        pal: Palette,
-        on_click: impl Fn(&mut Window, &mut gpui::App) + 'static,
-    ) -> AnyElement {
-        let icon_color = if active { pal.accent_fg } else { pal.muted };
-        div()
-            .id(id)
-            .size(px(26.0))
-            .rounded(px(7.0))
-            .bg(if active {
-                pal.accent_soft
-            } else {
-                gpui::transparent_black()
-            })
-            .border_1()
-            .border_color(if active {
-                pal.accent_border
-            } else {
-                gpui::transparent_black()
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .cursor_pointer()
-            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-            .hover(move |s| {
-                if active {
-                    s.border_color(pal.accent)
-                } else {
-                    s.bg(pal.surface2).border_color(pal.border)
-                }
-            })
-            .active(|s| s.opacity(0.75))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                on_click(window, cx);
-            })
-            .child(icon(kind, 14.0, icon_color))
-            .into_any_element()
+    fn close_account_menu(&mut self, cx: &mut Context<Self>) {
+        if self.account_menu_open {
+            self.account_menu_open = false;
+            self.account_menu_closed_at = Some(Instant::now());
+            cx.notify();
+        }
     }
 
-    fn render_profile_popover(
+    fn render_account_popover(
         &self,
-        profiles: Vec<zalo_app::profile::ProfileMeta>,
-        running_ids: &std::collections::HashSet<String>,
-        lang: Lang,
         pal: Palette,
+        lang: Lang,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (active_profile_id, me_name) = {
+        let (profiles, active_id, running_ids, app_lock_enabled) = {
             let s = self.store.read(cx);
-            (s.active_profile_id.clone(), s.me.name.trim().to_string())
+            (
+                s.profiles.clone(),
+                s.active_profile_id.clone(),
+                s.running_profile_ids.clone(),
+                s.app_lock.enabled,
+            )
         };
-        let count = profiles.len();
-        let can_add = count < zalo_app::profile::MAX_PROFILES;
+        let vw = logical(window.viewport_size().width).max(320.0);
+        let vh = logical(window.viewport_size().height).max(320.0);
+        let pop_w = 264.0_f32;
+        let pop_x = (vw - pop_w - 20.0).max(12.0);
+        let pop_y = WORKSPACE_BAR_HEIGHT_PX + 6.0;
 
-        let mut list = div()
-            .w_full()
+        let mut panel = div()
+            .id("topbar-account-popover")
+            .occlude()
+            .w(px(pop_w))
+            .rounded(px(14.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.border)
+            .shadow(vec![BoxShadow {
+                color: hexa(0x000000, if pal.is_dark { 0.48 } else { 0.14 }),
+                offset: point(px(0.0), px(12.0)),
+                blur_radius: px(28.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .p(px(8.0))
             .flex()
             .flex_col()
-            .gap(px(2.0));
+            .gap(px(2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
-        for (idx, p) in profiles.into_iter().enumerate() {
-            let is_active = p.id == active_profile_id;
-            let is_running = is_active || running_ids.contains(&p.id);
-            let sub_name = p
+        // 1. Multi-account header & profile list
+        let count_label = if lang.is_en() {
+            format!("Work accounts ({}/3)", profiles.len().max(1))
+        } else {
+            format!("Tài khoản làm việc ({}/3)", profiles.len().max(1))
+        };
+        panel = panel.child(
+            div()
+                .px(px(10.0))
+                .pt(px(6.0))
+                .pb(px(4.0))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(pal.muted)
+                .child(count_label),
+        );
+
+        for prof in &profiles {
+            let is_cur = prof.id == active_id;
+            let is_running = running_ids.contains(&prof.id);
+            let display_name = prof
                 .last_name
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| (is_active && !me_name.trim().is_empty()).then(|| me_name.to_string()))
-                .unwrap_or_else(|| t(lang, "Chưa đăng nhập", "Not signed in").to_string());
+                .unwrap_or(prof.label.as_str())
+                .to_string();
+            let pid = prof.id.clone();
+            let st_launch = self.store.clone();
+            panel = panel.child(
+                div()
+                    .id(SharedString::from(format!("topbar-prof-{}", prof.id)))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(9.0))
+                    .bg(if is_cur {
+                        pal.accent_soft
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(if is_cur { pal.accent_soft } else { pal.hover_subtle }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_account_menu(cx);
+                        if !is_cur {
+                            profile_actions::launch_or_focus_profile_async(
+                                st_launch.clone(),
+                                pid.clone(),
+                                cx,
+                            );
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(14.0))
+                            .font_weight(if is_cur {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(if is_cur { pal.accent_fg } else { pal.text })
+                            .truncate()
+                            .child(display_name),
+                    )
+                    .when(is_cur || is_running, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if is_cur { pal.accent_fg } else { pal.muted })
+                                .child(if is_cur {
+                                    t(lang, "Đang mở", "Active")
+                                } else {
+                                    t(lang, "Đang chạy", "Running")
+                                }),
+                        )
+                    }),
+            );
+        }
 
-            let dot_color = if is_active {
-                pal.accent
-            } else if is_running {
-                pal.online_dot
-            } else {
-                pal.faint
-            };
-
-            let (status_label, status_bg, status_fg) = if is_active {
-                (
-                    t(lang, "Đang dùng", "Current"),
-                    pal.accent_soft,
-                    pal.accent_fg,
-                )
-            } else if is_running {
-                (
-                    t(lang, "Đang mở", "Running"),
-                    pal.surface2,
-                    pal.green,
-                )
-            } else {
-                (
-                    t(lang, "Chưa mở", "Closed"),
-                    pal.surface2,
-                    pal.muted,
-                )
-            };
-
-            let pid = p.id.clone();
-            let row = div()
-                .id(("ws-profile-item", idx))
+        // Helper for clean 14px menu actions
+        let menu_item = |id: &'static str,
+                         ic: IconKind,
+                         label: &'static str,
+                         on_act: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static>| {
+            div()
+                .id(id)
                 .w_full()
-                .px(px(8.0))
-                .py(px(7.0))
-                .rounded(px(8.0))
-                .bg(if is_active {
-                    pal.surface2
-                } else {
-                    gpui::transparent_black()
-                })
+                .px(px(10.0))
+                .py(px(8.5))
+                .rounded(px(9.0))
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface2))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .hover(move |s| s.bg(pal.hover_subtle))
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.close_profile_menu(cx);
-                    if !is_active {
-                        profile_actions::launch_or_focus_profile_async(
-                            this.store.clone(),
-                            pid.clone(),
-                            cx,
-                        );
-                    }
+                    this.close_account_menu(cx);
+                    on_act(this, window, cx);
                 }))
+                .child(icon(ic, 16.0, pal.muted))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .size(px(7.0))
-                                .rounded_full()
-                                .bg(dot_color)
-                                .flex_shrink_0(),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(1.0))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal.text)
-                                        .whitespace_nowrap()
-                                        .truncate()
-                                        .child(p.label),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(pal.muted)
-                                        .whitespace_nowrap()
-                                        .truncate()
-                                        .child(sub_name),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(6.5))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .bg(status_bg)
-                        .text_size(px(10.5))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(status_fg)
-                        .whitespace_nowrap()
-                        .flex_shrink_0()
-                        .child(status_label),
-                );
-            list = list.child(row);
-        }
+                        .text_color(pal.text)
+                        .truncate()
+                        .child(label),
+                )
+        };
 
-        let mut footer = div()
-            .w_full()
-            .mt(px(4.0))
-            .pt(px(4.0))
-            .border_t_1()
-            .border_color(pal.border)
-            .flex()
-            .flex_col()
-            .gap(px(2.0));
-
-        if can_add {
-            footer = footer.child(
-                div()
-                    .id("ws-profile-add")
-                    .w_full()
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .rounded(px(7.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.0))
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(pal.text)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface2))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.close_profile_menu(cx);
-                        profile_actions::create_and_launch_profile_async(
-                            this.store.clone(),
-                            None,
-                            cx,
-                        );
-                    }))
-                    .child(icon(IconKind::Plus, 13.0, pal.muted))
-                    .child(t(lang, "Thêm tài khoản", "Add account")),
-            );
-        }
-
-        footer = footer.child(
-            div()
-                .id("ws-profile-manage")
-                .w_full()
-                .h(px(30.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(pal.muted)
-                .cursor_pointer()
-                .hover(move |s| s.bg(pal.surface2).text_color(pal.text))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close_profile_menu(cx);
+        panel = panel
+            .child(div().w_full().h(px(1.0)).my(px(4.0)).bg(pal.border))
+            .child(menu_item(
+                "topbar-act-profiles",
+                IconKind::Users,
+                t(lang, "Quản lý đa tài khoản", "Manage accounts"),
+                Box::new(|this, _, cx| {
                     this.store.update(cx, |s, cx| {
                         s.close_popovers();
-                        s.settings_target_tab = Some(4);
+                        s.settings_target_tab = Some(6);
                         s.settings_open = true;
                         cx.notify();
                     });
-                }))
-                .child(icon(IconKind::Users, 13.0, pal.muted))
-                .child(t(lang, "Quản lý đa hồ sơ…", "Manage profiles…")),
-        );
-
-        let menu = div()
-            .id("ws-profile-menu")
-            .occlude()
-            .w(px(276.0))
-            .p(px(6.0))
-            .rounded(px(12.0))
-            .bg(pal.surface)
-            .border_1()
-            .border_color(pal.border_strong)
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
+                    profile_actions::refresh_profiles_async(this.store.clone(), cx);
+                }),
+            ))
+            .child(menu_item(
+                "topbar-act-cloud",
+                IconKind::Cloud,
+                t(lang, "Cloud của tôi", "My Cloud"),
+                Box::new(|this, _, cx| {
+                    let cid = chat_actions::resolve_cloud_id(this.store.read(cx));
+                    if let Some(cid) = cid {
+                        this.store.update(cx, |s, cx| {
+                            s.work_nav = WorkNavView::AllChats;
+                            s.rail_tab = 0;
+                            s.chat_menu = false;
+                            cx.notify();
+                        });
+                        chat_actions::select_thread(this.store.clone(), cid, cx);
+                    } else {
+                        this.store.update(cx, |s, cx| {
+                            let l = s.lang();
+                            s.show_toast(
+                                t(l, "Chưa tìm thấy hội thoại Cloud", "My Cloud chat not found"),
+                                true,
+                                cx,
+                            );
+                        });
+                    }
+                }),
+            ))
+            .child(menu_item(
+                "topbar-act-backup",
+                IconKind::Shield,
+                t(lang, "Sao lưu mã hóa", "Encrypted backup"),
+                Box::new(|this, _, cx| {
+                    this.store.update(cx, |s, cx| {
+                        s.close_popovers();
+                        s.backup_error = None;
+                        s.backup_result = None;
+                        s.backup_restore_report = None;
+                        s.backup_modal_open = true;
+                        cx.notify();
+                    });
+                }),
+            ))
+            .when(app_lock_enabled, |d| {
+                d.child(menu_item(
+                    "topbar-act-lock",
+                    IconKind::Lock,
+                    t(lang, "Khóa ứng dụng", "Lock app"),
+                    Box::new(|this, _, cx| {
+                        this.store.update(cx, |s, cx| {
+                            if s.app_lock.enabled {
+                                s.app_lock.shortcut();
+                                if s.app_lock.locked() {
+                                    s.emit_incoming_call_window(cx);
+                                }
+                                cx.notify();
+                            }
+                        });
+                    }),
+                ))
             })
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.close_profile_menu(cx);
-            }))
-            .child(
-                div()
-                    .px(px(8.0))
-                    .pt(px(4.0))
-                    .pb(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.muted)
-                            .child(t(lang, "TÀI KHOẢN & HỒ SƠ", "ACCOUNTS & PROFILES")),
-                    )
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded(px(5.0))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(pal.muted)
-                            .child(format!("{count}/{}", zalo_app::profile::MAX_PROFILES)),
-                    ),
-            )
-            .child(list)
-            .child(footer);
+            .child(div().w_full().h(px(1.0)).my(px(4.0)).bg(pal.border))
+            .child(menu_item(
+                "topbar-act-theme",
+                if pal.is_dark {
+                    IconKind::Sun
+                } else {
+                    IconKind::Moon
+                },
+                if pal.is_dark {
+                    t(lang, "Chuyển sang giao diện Sáng", "Switch to Light mode")
+                } else {
+                    t(lang, "Chuyển sang giao diện Tối", "Switch to Dark mode")
+                },
+                Box::new(|this, window, cx| {
+                    let dark_now = palette(&this.store.read(cx).shell_settings.theme).is_dark;
+                    settings::apply_shell_patch(
+                        &this.store,
+                        json!({ "theme": if dark_now { "light" } else { "dark" } }),
+                        Some(window),
+                        cx,
+                    );
+                }),
+            ))
+            .child(menu_item(
+                "topbar-act-profile",
+                IconKind::Edit,
+                t(lang, "Hồ sơ cá nhân", "My profile"),
+                Box::new(|this, _, cx| {
+                    this.store.update(cx, |s, cx| {
+                        s.close_popovers();
+                        s.profile_modal_open = true;
+                        cx.notify();
+                    });
+                }),
+            ))
+            .child(menu_item(
+                "topbar-act-settings",
+                IconKind::Settings,
+                t(lang, "Thiết lập", "Settings"),
+                Box::new(|this, _, cx| {
+                    this.store.update(cx, |s, cx| {
+                        s.close_popovers();
+                        s.settings_target_tab = None;
+                        s.settings_open = true;
+                        cx.notify();
+                    });
+                }),
+            ));
+
+        let scrim = anchored().position(point(px(0.0), px(0.0))).child(
+            div()
+                .id("topbar-account-scrim")
+                .w(px(vw))
+                .h(px(vh))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_account_menu(cx);
+                })),
+        );
 
         deferred(
             div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .child(
-                    anchored()
-                        .anchor(gpui::Anchor::TopLeft)
-                        .offset(point(px(0.0), px(31.0)))
-                        .child(menu),
-                ),
+                .child(scrim)
+                .child(anchored().position(point(px(pop_x), px(pop_y))).child(panel)),
         )
-        .with_priority(52)
+        .with_priority(3)
         .into_any_element()
     }
 }
 
 impl Render for WorkspaceBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (
-            lang,
-            theme_name,
-            me_name,
-            active_profile_id,
-            profiles_raw,
-            running_ids,
-            conn_state,
-            settings_open,
-            backup_modal_open,
-            app_lock_enabled,
-        ) = {
-            let s = self.store.read(cx);
-            (
-                s.lang(),
-                s.shell_settings.theme.clone(),
-                s.me.name.trim().to_string(),
-                s.active_profile_id.clone(),
-                s.profiles.clone(),
-                s.running_profile_ids.clone(),
-                s.connection_state.clone(),
-                s.settings_open,
-                s.backup_modal_open,
-                s.app_lock.enabled,
-            )
-        };
+        let snap = &self.last_snapshot;
+        if !snap.logged_in || snap.mobile_layout {
+            return div().into_any_element();
+        }
 
-        let pal = palette(&theme_name);
+        let pal: Palette = palette(&snap.theme);
+        let lang = snap.lang;
         let vw = logical(window.viewport_size().width);
-        let cmd_w = if vw > 100.0 {
-            (vw - 450.0).clamp(184.0, 340.0)
+        let show_labels = vw >= 980.0;
+
+        let is_tasks = matches!(snap.work_nav, WorkNavView::TasksHub);
+        let is_contacts = matches!(snap.work_nav, WorkNavView::Contacts) || snap.rail_tab == 1;
+        let is_inbox = !is_tasks && !is_contacts;
+
+        let display_name = if !snap.me_name.trim().is_empty() {
+            snap.me_name.trim().to_string()
+        } else if !snap.account.trim().is_empty() {
+            snap.account.trim().to_string()
         } else {
-            340.0
+            t(lang, "Tài khoản", "Account").to_string()
         };
 
-        let profiles: Vec<zalo_app::profile::ProfileMeta> = if profiles_raw.is_empty() {
-            vec![zalo_app::profile::ProfileMeta {
-                id: active_profile_id.clone(),
-                label: zalo_app::profile::active_profile_label(),
-                last_uid: None,
-                last_name: (!me_name.is_empty()).then_some(me_name.clone()),
-                last_avatar: None,
-                created_at_ms: 0,
-            }]
-        } else {
-            profiles_raw
+        let conn_dot = match snap.connection_state {
+            ConnectionState::Connected => pal.online_dot,
+            ConnectionState::Connecting => pal.amber,
+            ConnectionState::Disconnected { .. } => pal.danger,
         };
 
-        let active_meta_label = profiles
-            .iter()
-            .find(|p| p.id == active_profile_id)
-            .map(|p| p.label.trim().to_string())
-            .filter(|l| !l.is_empty());
-
-        let profile_pill_label: SharedString = if zalo_app::profile::is_default_profile() {
-            if !me_name.is_empty() {
-                me_name.clone().into()
-            } else {
-                active_meta_label
-                    .unwrap_or_else(zalo_app::profile::active_profile_label)
-                    .into()
-            }
-        } else {
-            active_meta_label
-                .or_else(|| (!me_name.is_empty()).then_some(me_name.clone()))
-                .unwrap_or_else(zalo_app::profile::active_profile_label)
-                .into()
-        };
-
-        let logo_el: AnyElement = if let Some(logo) = media_cache::zelo_logo() {
-            img(ImageSource::Render(logo))
-                .size(px(20.0))
-                .rounded(px(5.0))
-                .object_fit(ObjectFit::Cover)
-                .flex_shrink_0()
-                .into_any_element()
-        } else {
+        let nav_tab = |id: &'static str,
+                       label: &'static str,
+                       active: bool,
+                       badge: Option<(String, bool)>,
+                       on_click: Box<dyn Fn(&mut App) + 'static>| {
             div()
-                .size(px(20.0))
-                .rounded(px(5.0))
-                .bg(pal.surface2)
-                .border_1()
-                .border_color(pal.border)
+                .id(id)
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(10.0))
+                .bg(if active {
+                    pal.accent_soft
+                } else {
+                    gpui::transparent_black()
+                })
                 .flex()
                 .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .text_size(px(10.5))
-                .font_weight(FontWeight::BOLD)
-                .text_color(pal.text)
-                .child("Z")
-                .into_any_element()
+                .gap(px(7.0))
+                .cursor_pointer()
+                .hover(move |s| {
+                    if active {
+                        s.bg(pal.accent_soft)
+                    } else {
+                        s.bg(pal.hover_subtle)
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    on_click(cx);
+                })
+                .child(
+                    div()
+                        .text_size(px(14.5))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active { pal.accent_fg } else { pal.muted })
+                        .child(label),
+                )
+                .when_some(badge, |d, (txt, is_urgent)| {
+                    d.child(
+                        div()
+                            .px(px(6.5))
+                            .py(px(1.5))
+                            .rounded(px(6.0))
+                            .bg(if is_urgent {
+                                pal.danger_soft
+                            } else {
+                                pal.amber_soft
+                            })
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_urgent { pal.danger } else { pal.amber })
+                            .child(txt),
+                    )
+                })
         };
 
-        let menu_open = self.profile_menu_open;
-        let profile_popover = menu_open.then(|| {
-            self.render_profile_popover(profiles, &running_ids, lang, pal, cx)
-        });
+        let st_inbox = self.store.clone();
+        let st_tasks = self.store.clone();
+        let st_contacts = self.store.clone();
+        let st_cmd = self.store.clone();
+        let st_split = self.store.clone();
 
-        let left_cluster = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(9.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.0))
-                    .flex_shrink_0()
-                    .child(logo_el)
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(pal.text)
-                            .whitespace_nowrap()
-                            .child("Zelo"),
-                    ),
-            )
-            .child(div().w(px(1.0)).h(px(14.0)).bg(pal.border).flex_shrink_0())
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .id("ws-profile-pill")
-                            .h(px(26.0))
-                            .max_w(px(210.0))
-                            .px(px(8.0))
-                            .rounded(px(8.0))
-                            .bg(if menu_open { pal.surface2 } else { pal.surface })
-                            .border_1()
-                            .border_color(if menu_open {
-                                pal.border_strong
-                            } else {
-                                pal.border
-                            })
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface2).border_color(pal.border_strong))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_profile_menu(cx);
-                            }))
-                            .child(
-                                div()
-                                    .size(px(6.0))
-                                    .rounded_full()
-                                    .bg(pal.online_dot)
-                                    .flex_shrink_0(),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.text)
-                                    .whitespace_nowrap()
-                                    .truncate()
-                                    .child(profile_pill_label),
-                            )
-                            .child(icon(
-                                if menu_open {
-                                    IconKind::ChevronUp
-                                } else {
-                                    IconKind::ChevronDown
-                                },
-                                12.0,
-                                pal.muted,
-                            )),
-                    )
-                    .children(profile_popover),
-            );
+        let tasks_badge = if snap.open_tasks > 0 {
+            Some((
+                if snap.open_tasks > 99 {
+                    "99+".to_string()
+                } else {
+                    snap.open_tasks.to_string()
+                },
+                snap.overdue_tasks > 0,
+            ))
+        } else {
+            None
+        };
 
-        let keycap_label = if cfg!(target_os = "macos") {
+        let cmd_shortcut = if cfg!(target_os = "macos") {
             "Cmd K"
         } else {
             "Ctrl K"
         };
 
-        let center_cluster = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("ws-cmd-pill")
-                    .w(px(cmd_w))
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(pal.surface)
-                    .border_1()
-                    .border_color(pal.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(pal.surface2).border_color(pal.border_strong))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.close_profile_menu(cx);
-                        this.store.update(cx, |s, cx| {
-                            if !s.app_lock.locked() {
-                                s.close_popovers();
-                                s.command_palette_open = true;
-                                cx.notify();
-                            }
-                        });
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(7.0))
-                            .child(icon(IconKind::Search, 13.0, pal.muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(12.0))
-                                    .text_color(pal.muted)
-                                    .whitespace_nowrap()
-                                    .truncate()
-                                    .child(t(
-                                        lang,
-                                        "Tìm hội thoại hoặc chạy lệnh…",
-                                        "Search chats or commands…",
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.5))
-                            .rounded(px(5.0))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(pal.muted)
-                            .whitespace_nowrap()
-                            .flex_shrink_0()
-                            .child(keycap_label),
-                    ),
-            );
+        let left_pad = if cfg!(target_os = "macos") { 86.0 } else { 20.0 };
 
-        let net_status_el: AnyElement = match conn_state {
-            ConnectionState::Connected => {
-                let tip = t(lang, "Đã kết nối", "Connected");
-                div()
-                    .id("ws-net-status")
-                    .size(px(22.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                    .child(div().size(px(7.0)).rounded_full().bg(pal.online_dot))
-                    .into_any_element()
-            }
-            ConnectionState::Connecting => div()
-                .id("ws-net-status")
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .bg(pal.amber_soft)
-                .border_1()
-                .border_color(pal.amber_border)
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .flex_shrink_0()
-                .child(div().size(px(7.0)).rounded_full().bg(pal.amber))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(pal.amber)
-                        .whitespace_nowrap()
-                        .child(t(lang, "Đang kết nối lại", "Reconnecting")),
-                )
-                .into_any_element(),
-            ConnectionState::Disconnected { .. } => div()
-                .id("ws-net-status")
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(7.0))
-                .bg(pal.danger_soft)
-                .border_1()
-                .border_color(pal.danger_border)
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .flex_shrink_0()
-                .child(div().size(px(7.0)).rounded_full().bg(pal.danger))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(pal.danger)
-                        .whitespace_nowrap()
-                        .child(t(lang, "Ngoại tuyến", "Offline")),
-                )
-                .into_any_element(),
-        };
-
-        let st_theme = self.store.clone();
-        let next_theme = if pal.is_dark { "light" } else { "dark" };
-        let theme_btn = Self::render_icon_action(
-            "ws-theme-btn",
-            if pal.is_dark {
-                IconKind::Sun
-            } else {
-                IconKind::Moon
-            },
-            false,
-            t(lang, "Đổi Sáng / Tối", "Toggle Light / Dark"),
-            pal,
-            move |window, cx| {
-                settings::apply_shell_patch(&st_theme, json!({ "theme": next_theme }), Some(window), cx);
-            },
-        );
-
-        let st_backup = self.store.clone();
-        let backup_btn = Self::render_icon_action(
-            "ws-backup-btn",
-            IconKind::Cloud,
-            backup_modal_open,
-            t(
-                lang,
-                "Sao lưu & Khôi phục (.zelo-backup)",
-                "Encrypted Backup & Restore (.zelo-backup)",
-            ),
-            pal,
-            move |_, cx| {
-                st_backup.update(cx, |s, cx| {
-                    s.close_popovers();
-                    s.backup_error = None;
-                    s.backup_result = None;
-                    s.backup_restore_report = None;
-                    s.backup_modal_open = true;
-                    cx.notify();
-                });
-            },
-        );
-
-        let st_lock = self.store.clone();
-        let lock_tip = if cfg!(target_os = "macos") {
-            t(lang, "Khoá ứng dụng (Cmd+L)", "Lock app (Cmd+L)")
-        } else {
-            t(lang, "Khoá ứng dụng (Ctrl+L)", "Lock app (Ctrl+L)")
-        };
-        let lock_btn = Self::render_icon_action(
-            "ws-lock-btn",
-            IconKind::Lock,
-            false,
-            lock_tip,
-            pal,
-            move |_, cx| {
-                if app_lock_enabled {
-                    crate::ui::app_lock::lock(&st_lock, cx);
-                } else {
-                    st_lock.update(cx, |s, cx| {
-                        s.close_popovers();
-                        s.settings_target_tab = Some(1);
-                        s.settings_open = true;
-                        cx.notify();
-                    });
-                }
-            },
-        );
-
-        let st_settings = self.store.clone();
-        let settings_tip = if cfg!(target_os = "macos") {
-            t(lang, "Thiết lập (Cmd+,)", "Settings (Cmd+,)")
-        } else {
-            t(lang, "Thiết lập (Ctrl+,)", "Settings (Ctrl+,)")
-        };
-        let settings_btn = Self::render_icon_action(
-            "ws-settings-btn",
-            IconKind::Settings,
-            settings_open,
-            settings_tip,
-            pal,
-            move |_, cx| {
-                st_settings.update(cx, |s, cx| {
-                    s.close_popovers();
-                    s.settings_open = !s.settings_open;
-                    cx.notify();
-                });
-            },
-        );
-
-        let right_cluster = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(4.0))
-            .child(net_status_el)
-            .child(
-                div()
-                    .mx(px(2.0))
-                    .w(px(1.0))
-                    .h(px(14.0))
-                    .bg(pal.border)
-                    .flex_shrink_0(),
-            )
-            .child(theme_btn)
-            .child(backup_btn)
-            .child(lock_btn)
-            .child(settings_btn);
-
-        div()
-            .id("zelo-workspace-bar")
+        let bar = div()
+            .id("zelo-editorial-topbar")
             .w_full()
             .h(px(WORKSPACE_BAR_HEIGHT_PX))
             .flex_shrink_0()
-            .px(px(12.0))
-            .bg(pal.bg)
+            .pl(px(left_pad))
+            .pr(px(20.0))
+            .bg(pal.bg2)
             .border_b_1()
             .border_color(pal.border)
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
-            .child(left_cluster)
-            .child(center_cluster)
-            .child(right_cluster)
+            .gap(px(16.0))
+            .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                if ev.click_count == 2 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            })
+            // Left: Zelo wordmark + ONLY 3 clean spacious tabs
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(20.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_size(px(16.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(pal.text)
+                            .child("Zelo"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(nav_tab(
+                                "topbar-tab-inbox",
+                                t(lang, "Hộp thư", "Inbox"),
+                                is_inbox,
+                                None,
+                                Box::new(move |cx| {
+                                    let cur_nav = st_inbox.read(cx).work_nav.clone();
+                                    let target = match cur_nav {
+                                        WorkNavView::TasksHub | WorkNavView::Contacts => {
+                                            WorkNavView::AllChats
+                                        }
+                                        other => other,
+                                    };
+                                    work_actions::set_work_nav(st_inbox.clone(), target, cx);
+                                }),
+                            ))
+                            .child(nav_tab(
+                                "topbar-tab-tasks",
+                                t(lang, "Đầu việc", "Tasks"),
+                                is_tasks,
+                                tasks_badge,
+                                Box::new(move |cx| {
+                                    work_actions::set_work_nav(
+                                        st_tasks.clone(),
+                                        WorkNavView::TasksHub,
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .child(nav_tab(
+                                "topbar-tab-contacts",
+                                t(lang, "Danh bạ", "Contacts"),
+                                is_contacts,
+                                None,
+                                Box::new(move |cx| {
+                                    work_actions::set_work_nav(
+                                        st_contacts.clone(),
+                                        WorkNavView::Contacts,
+                                        cx,
+                                    );
+                                    social_actions::load_contacts_now(st_contacts.clone(), cx);
+                                    social_actions::load_friend_requests_now(
+                                        st_contacts.clone(),
+                                        cx,
+                                    );
+                                }),
+                            )),
+                    ),
+            )
+            // Center: ONE calm Command/Search pill
+            .child(
+                div()
+                    .id("topbar-cmd-pill")
+                    .flex_1()
+                    .max_w(px(360.0))
+                    .min_w(px(180.0))
+                    .h(px(36.0))
+                    .px(px(14.0))
+                    .rounded(px(11.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.surface3))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        st_cmd.update(cx, |s, cx| {
+                            s.close_popovers();
+                            s.command_palette_open = true;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .min_w_0()
+                            .child(icon(IconKind::Search, 15.5, pal.muted))
+                            .child(
+                                div()
+                                    .text_size(px(14.0))
+                                    .text_color(pal.muted)
+                                    .truncate()
+                                    .child(t(
+                                        lang,
+                                        "Tìm hội thoại hoặc lệnh...",
+                                        "Search chats or commands...",
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(7.0))
+                            .py(px(2.0))
+                            .rounded(px(6.0))
+                            .bg(pal.surface)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.muted)
+                            .child(cmd_shortcut),
+                    ),
+            )
+            // Right: ONLY 2 calm controls (Split-View + Account Avatar Menu)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("topbar-split-btn")
+                            .h(px(36.0))
+                            .px(px(12.0))
+                            .rounded(px(10.0))
+                            .bg(if snap.split_open {
+                                pal.accent_soft
+                            } else {
+                                pal.surface
+                            })
+                            .border_1()
+                            .border_color(if snap.split_open {
+                                pal.accent_border
+                            } else {
+                                pal.border
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .cursor_pointer()
+                            .hover(move |s| {
+                                s.bg(if snap.split_open {
+                                    pal.accent_soft
+                                } else {
+                                    pal.hover_subtle
+                                })
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let next_tid = {
+                                    let s = st_split.read(cx);
+                                    if s.split_thread_id.is_some() {
+                                        None
+                                    } else {
+                                        let ids =
+                                            crate::ui::sidebar::visible_thread_ids_in_order(s);
+                                        ids.into_iter()
+                                            .find(|id| Some(id.as_str()) != s.active.as_deref())
+                                            .or_else(|| s.active.clone())
+                                    }
+                                };
+                                match next_tid {
+                                    Some(tid) => {
+                                        if matches!(
+                                            st_split.read(cx).work_nav,
+                                            WorkNavView::TasksHub | WorkNavView::Contacts
+                                        ) {
+                                            work_actions::set_work_nav(
+                                                st_split.clone(),
+                                                WorkNavView::AllChats,
+                                                cx,
+                                            );
+                                        }
+                                        work_actions::open_split_thread(st_split.clone(), tid, cx);
+                                    }
+                                    None => {
+                                        work_actions::close_split_thread(st_split.clone(), cx);
+                                    }
+                                }
+                            })
+                            .child(icon(
+                                IconKind::SplitPane,
+                                16.0,
+                                if snap.split_open {
+                                    pal.accent_fg
+                                } else {
+                                    pal.text2
+                                },
+                            ))
+                            .when(show_labels, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(if snap.split_open {
+                                            pal.accent_fg
+                                        } else {
+                                            pal.text2
+                                        })
+                                        .child(t(lang, "Chia đôi", "Split")),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("topbar-account-btn")
+                            .h(px(36.0))
+                            .pl(px(6.0))
+                            .pr(px(12.0))
+                            .rounded(px(10.0))
+                            .bg(if self.account_menu_open {
+                                pal.surface2
+                            } else {
+                                pal.surface
+                            })
+                            .border_1()
+                            .border_color(if self.account_menu_open {
+                                pal.accent_border
+                            } else {
+                                pal.border
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.hover_subtle))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_account_menu(cx);
+                            }))
+                            .child(
+                                div().relative().child(avatar_squircle(
+                                    &self.store,
+                                    &snap.me_avatar,
+                                    &display_name,
+                                    24.0,
+                                    7.0,
+                                    false,
+                                    pal,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(-1.0))
+                                        .right(px(-1.0))
+                                        .size(px(8.0))
+                                        .rounded_full()
+                                        .bg(conn_dot)
+                                        .border_1()
+                                        .border_color(pal.surface),
+                                ),
+                            )
+                            .when(show_labels, |d| {
+                                d.child(
+                                    div()
+                                        .max_w(px(120.0))
+                                        .truncate()
+                                        .text_size(px(14.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(pal.text)
+                                        .child(display_name.clone()),
+                                )
+                            })
+                            .child(icon(IconKind::ChevronDown, 14.0, pal.muted)),
+                    ),
+            );
+
+        if self.account_menu_open {
+            div()
+                .w_full()
+                .child(bar)
+                .child(self.render_account_popover(pal, lang, window, cx))
+                .into_any_element()
+        } else {
+            bar.into_any_element()
+        }
     }
 }

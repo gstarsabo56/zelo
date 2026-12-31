@@ -151,12 +151,24 @@ fn open_main_window(
         }
     };
 
+    #[cfg(target_os = "macos")]
+    let main_titlebar = {
+        let _ = &initial_title;
+        Some(TitlebarOptions {
+            title: None,
+            appears_transparent: true,
+            traffic_light_position: Some(gpui::point(gpui::px(18.0), gpui::px(21.0))),
+        })
+    };
+    #[cfg(not(target_os = "macos"))]
+    let main_titlebar = Some(TitlebarOptions {
+        title: Some(initial_title.into()),
+        ..Default::default()
+    });
+
     let opts = WindowOptions {
         window_bounds: Some(window_bounds),
-        titlebar: Some(TitlebarOptions {
-            title: Some(initial_title.into()),
-            ..Default::default()
-        }),
+        titlebar: main_titlebar,
         focus: !selftest::is_headless_self_test(),
         show: !selftest::is_headless_self_test(),
         is_resizable: true,
